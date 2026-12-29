@@ -1,64 +1,123 @@
-/** @jsxImportSource solid-js */
+/** @jsxImportSource @solidjs/web */
 
-import type { CivBlitzPartialKit, DraftState, LeaderDataVersion, MapScriptId, MapTypeId, MapVoteMapId, RankedChoiceRound, RevealedMapVoteSeatBallot } from '@civup/game'
 import type { LeaderTagCategory } from '../src/client/lib/leader-tags'
 import type { LobbyArrangeStrategy, LobbySnapshot, RankedRoleOptionSnapshot } from '../src/client/stores'
-import { getPickSeatForPlayer } from '@civup/game'
-import { mock } from 'bun:test'
-import { createMutable } from 'solid-js/store'
+import type {
+  CivBlitzPartialKit,
+  DraftState,
+  LeaderDataVersion,
+  MapScriptId,
+  MapTypeId,
+  MapVotePosition,
+  MapVoteSelection,
+  RankedChoiceRound,
+  RevealedMapVoteSeatBallot,
+} from '@civup/game'
+import { createStore, flush, untrack } from 'solid-js'
+import { vi } from 'vitest'
+import { getPickSeatForPlayer, inferGameMode } from '@civup/game'
 import { getTagCategory } from '../src/client/lib/leader-tags'
 
 export const storeSpies = {
-  sendStart: mock(() => true),
-  sendCancel: mock(() => {}),
-  sendScrub: mock(() => true),
-  sendRevert: mock(() => true),
-  sendBan: mock((_civIds: string[]) => {}),
-  sendPick: mock((_civId: string) => {}),
-  sendCivBlitzSubmit: mock((_kit: CivBlitzPartialKit) => {}),
-  sendPreview: mock((_kind: 'ban' | 'pick', _civIds: string[]) => {}),
-  sendMapVoteConfirm: mock(() => true),
-  sendMapVoteSelection: mock((_selection: { maps: MapVoteMapId[] }) => true),
-  sendLeaderSwap: mock((_seatIndex: number) => {}),
-  updateDraftSteamLobbyLink: mock((steamLobbyLink: string | null) => {
-    uiMockState.steamLobbyLink = steamLobbyLink
+  sendStart: vi.fn(() => true),
+  sendLobbyReady: vi.fn(
+    async (_lobbyId: string, _mode: string, _ready: boolean): Promise<boolean | { retryAfterMs: number }> => true,
+  ),
+  sendCancel: vi.fn(() => {}),
+  sendScrub: vi.fn(() => true),
+  sendRevert: vi.fn(() => true),
+  sendBan: vi.fn((_civIds: string[]) => {}),
+  sendPick: vi.fn((_civId: string) => {}),
+  sendCivBlitzSubmit: vi.fn((_kit: CivBlitzPartialKit) => {}),
+  sendPreview: vi.fn((_kind: 'ban' | 'pick', _civIds: string[]) => {}),
+  sendMapVoteConfirm: vi.fn(() => true),
+  sendMapVoteSelection: vi.fn((_selection: MapVoteSelection) => true),
+  sendLeaderSwap: vi.fn((_seatIndex: number) => {}),
+  updateDraftSteamLobbyLink: vi.fn((steamLobbyLink: string | null) => {
+    setUiMockState(draft => {
+      draft.steamLobbyLink = steamLobbyLink
+    })
   }),
-  reportMatchResult: mock(async (_matchId: string, _reporterId: string, _placements: string, _leaderAssignments?: Record<string, string>) => ({ ok: true })),
-  scrubMatchResult: mock(async () => ({ ok: true })),
-  toggleFfaPlacement: mock((seatIndex: number) => {
-    const existingIndex = uiMockState.ffaPlacementOrder.indexOf(seatIndex)
-    if (existingIndex >= 0) uiMockState.ffaPlacementOrder.splice(existingIndex, 1)
-    else uiMockState.ffaPlacementOrder.push(seatIndex)
+  reportMatchResult: vi.fn(
+    async (
+      _matchId: string,
+      _reporterId: string,
+      _placements: string,
+      _leaderAssignments?: Record<string, string>,
+    ): Promise<{ ok: boolean; held?: boolean }> => ({ ok: true }),
+  ),
+  scrubMatchResult: vi.fn(async () => ({ ok: true })),
+  toggleFfaPlacement: vi.fn((seatIndex: number) => {
+    setUiMockState(draft => {
+      const existingIndex = draft.ffaPlacementOrder.indexOf(seatIndex)
+      if (existingIndex >= 0) draft.ffaPlacementOrder.splice(existingIndex, 1)
+      else draft.ffaPlacementOrder.push(seatIndex)
+    })
   }),
-  toggleTeamPlacement: mock((team: number) => {
-    const existingIndex = uiMockState.teamPlacementOrder.indexOf(team)
-    if (existingIndex >= 0) uiMockState.teamPlacementOrder.splice(existingIndex, 1)
-    else uiMockState.teamPlacementOrder.push(team)
+  toggleTeamPlacement: vi.fn((team: number) => {
+    setUiMockState(draft => {
+      const existingIndex = draft.teamPlacementOrder.indexOf(team)
+      if (existingIndex >= 0) draft.teamPlacementOrder.splice(existingIndex, 1)
+      else draft.teamPlacementOrder.push(team)
+    })
   }),
-  arrangeLobbySlots: mock(async (_mode: string, _lobbyId: string, _userId: string, _strategy: LobbyArrangeStrategy) => uiMockState.arrangeLobbySlotsResult),
-  cancelLobby: mock(async (_mode: string, _lobbyId: string, _userId: string) => uiMockState.cancelLobbyResult),
-  canFillLobbyWithTestPlayers: mock(async (_mode: string) => uiMockState.canFillLobbyWithTestPlayersResult),
-  fetchLobbyRankedRoles: mock(async (_mode: string, _lobbyId: string) => uiMockState.fetchLobbyRankedRolesResult),
-  fillLobbyWithTestPlayers: mock(async (_mode: string, _lobbyId: string, _userId: string) => uiMockState.fillLobbyWithTestPlayersResult),
-  placeLobbySlot: mock(async (_mode: string, _payload: { lobbyId: string, userId: string, targetSlot: number, playerId?: string, displayName?: string, avatarUrl?: string | null }) => uiMockState.placeLobbySlotResult),
-  removeLobbySlot: mock(async (_mode: string, _payload: { lobbyId: string, userId: string, slot: number }) => uiMockState.removeLobbySlotResult),
-  transferLobbyHost: mock(async (_mode: string, _payload: { lobbyId: string, userId: string, targetPlayerId: string }) => uiMockState.transferLobbyHostResult),
-  repeatLobbyDraft: mock(async (_mode: string, _lobbyId: string, _userId: string) => uiMockState.repeatLobbyDraftResult),
-  startLobbyDraft: mock(async (_mode: string, _lobbyId: string, _userId: string) => uiMockState.startLobbyDraftResult),
-  updateLobbyConfig: mock(async (_mode: string, _lobbyId: string, _userId: string, patch: Record<string, unknown>) => {
+  arrangeLobbySlots: vi.fn(
+    async (_mode: string, _lobbyId: string, _userId: string, _strategy: LobbyArrangeStrategy) =>
+      uiMockState.arrangeLobbySlotsResult,
+  ),
+  cancelLobby: vi.fn(async (_mode: string, _lobbyId: string, _userId: string) => uiMockState.cancelLobbyResult),
+  canFillLobbyWithTestPlayers: vi.fn(async (_mode: string) =>
+    untrack(() => uiMockState.canFillLobbyWithTestPlayersResult),
+  ),
+  fetchLobbyRankedRoles: vi.fn(async (_mode: string, _lobbyId: string) =>
+    untrack(() => uiMockState.fetchLobbyRankedRolesResult),
+  ),
+  fillLobbyWithTestPlayers: vi.fn(
+    async (_mode: string, _lobbyId: string, _userId: string) => uiMockState.fillLobbyWithTestPlayersResult,
+  ),
+  placeLobbySlot: vi.fn(
+    async (
+      _mode: string,
+      _payload: {
+        lobbyId: string
+        userId: string
+        targetSlot: number
+        playerId?: string
+        displayName?: string
+        avatarUrl?: string | null
+      },
+    ) => uiMockState.placeLobbySlotResult,
+  ),
+  removeLobbySlot: vi.fn(
+    async (_mode: string, _payload: { lobbyId: string; userId: string; slot: number }) =>
+      uiMockState.removeLobbySlotResult,
+  ),
+  transferLobbyHost: vi.fn(
+    async (_mode: string, _payload: { lobbyId: string; userId: string; targetPlayerId: string }) =>
+      uiMockState.transferLobbyHostResult,
+  ),
+  repeatLobbyDraft: vi.fn(
+    async (_mode: string, _lobbyId: string, _userId: string) => uiMockState.repeatLobbyDraftResult,
+  ),
+  startLobbyDraft: vi.fn(async (_mode: string, _lobbyId: string, _userId: string) => uiMockState.startLobbyDraftResult),
+  updateLobbyConfig: vi.fn(async (mode: string, lobbyId: string, _userId: string, patch: Record<string, unknown>) => {
     const result = uiMockState.updateLobbyConfigResult
     if (!result.ok) return result
-    return { ok: true, lobby: mockLobbySnapshotFromConfigPatch(patch) }
+    return { ok: true, lobby: { ...mockLobbySnapshotFromConfigPatch(patch), mode, id: lobbyId } }
   }),
-  updateLobbyMode: mock(async (_mode: string, _lobbyId: string, _userId: string, _nextMode: string) => uiMockState.updateLobbyModeResult),
+  updateLobbyMode: vi.fn(async (_mode: string, lobbyId: string, _userId: string, nextMode: string) => {
+    const result = uiMockState.updateLobbyModeResult
+    if (!result.ok) return result
+    return { ok: true, lobby: { ...mockLobbySnapshot(), id: lobbyId, mode: nextMode, revision: 2 } }
+  }),
 }
 
 export const discordSpies = {
-  openExternalLink: mock(async () => ({ opened: true })),
+  openExternalLink: vi.fn(async () => ({ opened: true })),
 }
 
 export const clipboardSpies = {
-  copyTextToClipboard: mock(async () => true),
+  copyTextToClipboard: vi.fn(async () => true),
 }
 
 interface MockState {
@@ -85,6 +144,7 @@ interface MockState {
   selectedLeaderId: string | null
   detailLeaderId: string | null
   pickSelections: string[]
+  hydratedPickPreviewToken: string | null
   banSelections: string[]
   banSelectionStepToken: string | null
   isRandomSelected: boolean
@@ -95,9 +155,12 @@ interface MockState {
   canOpenLeaderGrid: boolean
   canSendPickPreview: boolean
   sendStartResult: boolean
+  lobbyReady: { lobbyId: string; playerIds: string[] } | null
   mapVoteEnabled: boolean
   mapVotePhase: 'idle' | 'voting' | 'reveal' | 'done'
-  mapVoteSelectedMaps: MapVoteMapId[]
+  mapVoteSelectedMaps: MapScriptId[]
+  mapVoteTeammatePicks: Record<number, MapVoteSelection['maps']>
+  mapVotePositions: Partial<Record<MapScriptId, MapVotePosition>>
   mapVoteHasConfirmed: boolean
   mapVoteConfirmedSeatIndices: number[]
   mapVoteSeatVotes: RevealedMapVoteSeatBallot[]
@@ -120,18 +183,20 @@ interface MockState {
   swapFlashSeatIndices: number[]
   swapWindowOpen: boolean
   tagFiltersState: Record<LeaderTagCategory, string[]>
-  arrangeLobbySlotsResult: { ok: true } | { ok: false, error: string }
-  cancelLobbyResult: { ok: true } | { ok: false, error: string }
+  arrangeLobbySlotsResult: { ok: true } | { ok: false; error: string }
+  cancelLobbyResult: { ok: true } | { ok: false; error: string }
   canFillLobbyWithTestPlayersResult: boolean
   fetchLobbyRankedRolesResult: { options: RankedRoleOptionSnapshot[] } | null
-  fillLobbyWithTestPlayersResult: { ok: true, addedCount: number } | { ok: false, error: string }
-  placeLobbySlotResult: { ok: true, lobby: LobbySnapshot, transferNotice: string | null } | { ok: false, error: string }
-  removeLobbySlotResult: { ok: true, lobby: LobbySnapshot } | { ok: false, error: string }
-  transferLobbyHostResult: { ok: true, lobby: LobbySnapshot } | { ok: false, error: string }
-  repeatLobbyDraftResult: { ok: true, kind: 'resume' | 'complete', matchId: string, sessionAccessToken: string | null } | { ok: false, error: string }
-  startLobbyDraftResult: { ok: true, matchId: string, sessionAccessToken: string | null } | { ok: false, error: string }
-  updateLobbyConfigResult: { ok: true } | { ok: false, error: string }
-  updateLobbyModeResult: { ok: true } | { ok: false, error: string }
+  fillLobbyWithTestPlayersResult: { ok: true; addedCount: number } | { ok: false; error: string }
+  placeLobbySlotResult: { ok: true; lobby: LobbySnapshot; transferNotice: string | null } | { ok: false; error: string }
+  removeLobbySlotResult: { ok: true; lobby: LobbySnapshot } | { ok: false; error: string }
+  transferLobbyHostResult: { ok: true; lobby: LobbySnapshot } | { ok: false; error: string }
+  repeatLobbyDraftResult:
+    | { ok: true; kind: 'resume' | 'complete'; matchId: string; sessionAccessToken: string | null }
+    | { ok: false; error: string }
+  startLobbyDraftResult: { ok: true; matchId: string; sessionAccessToken: string | null } | { ok: false; error: string }
+  updateLobbyConfigResult: { ok: true } | { ok: false; error: string }
+  updateLobbyModeResult: { ok: true } | { ok: false; error: string }
 }
 
 function emptyTagFilters(): Record<LeaderTagCategory, string[]> {
@@ -161,7 +226,7 @@ function mockLobbySnapshot(): LobbySnapshot {
     draftConfig: {
       banTimerSeconds: 60,
       pickTimerSeconds: 90,
-      leaderPoolSize: 6,
+      leaderPoolSize: 12,
       leaderDataVersion: 'live',
       mapVoteEnabled: false,
       blindBans: true,
@@ -189,29 +254,64 @@ function mockLobbySnapshotFromConfigPatch(patch: Record<string, unknown>): Lobby
   return {
     ...snapshot,
     revision: snapshot.revision + 1,
-    steamLobbyLink: typeof patch.steamLobbyLink === 'string' || patch.steamLobbyLink === null ? patch.steamLobbyLink : snapshot.steamLobbyLink,
-    minRole: patch.minRole === null || typeof patch.minRole === 'string' ? patch.minRole as LobbySnapshot['minRole'] : snapshot.minRole,
-    maxRole: patch.maxRole === null || typeof patch.maxRole === 'string' ? patch.maxRole as LobbySnapshot['maxRole'] : snapshot.maxRole,
+    steamLobbyLink:
+      typeof patch.steamLobbyLink === 'string' || patch.steamLobbyLink === null
+        ? patch.steamLobbyLink
+        : snapshot.steamLobbyLink,
+    minRole:
+      patch.minRole === null || typeof patch.minRole === 'string'
+        ? (patch.minRole as LobbySnapshot['minRole'])
+        : snapshot.minRole,
+    maxRole:
+      patch.maxRole === null || typeof patch.maxRole === 'string'
+        ? (patch.maxRole as LobbySnapshot['maxRole'])
+        : snapshot.maxRole,
     targetSize: typeof patch.targetSize === 'number' ? patch.targetSize : snapshot.targetSize,
     draftConfig: {
       ...snapshot.draftConfig,
-      banTimerSeconds: typeof patch.banTimerSeconds === 'number' || patch.banTimerSeconds === null ? patch.banTimerSeconds : snapshot.draftConfig.banTimerSeconds,
-      pickTimerSeconds: typeof patch.pickTimerSeconds === 'number' || patch.pickTimerSeconds === null ? patch.pickTimerSeconds : snapshot.draftConfig.pickTimerSeconds,
-      leaderPoolSize: typeof patch.leaderPoolSize === 'number' || patch.leaderPoolSize === null ? patch.leaderPoolSize : snapshot.draftConfig.leaderPoolSize,
-      leaderDataVersion: patch.leaderDataVersion === 'beta' || patch.leaderDataVersion === 'live' ? patch.leaderDataVersion : snapshot.draftConfig.leaderDataVersion,
-      mapVoteEnabled: typeof patch.mapVoteEnabled === 'boolean' ? patch.mapVoteEnabled : snapshot.draftConfig.mapVoteEnabled,
+      banTimerSeconds:
+        typeof patch.banTimerSeconds === 'number' || patch.banTimerSeconds === null
+          ? patch.banTimerSeconds
+          : snapshot.draftConfig.banTimerSeconds,
+      pickTimerSeconds:
+        typeof patch.pickTimerSeconds === 'number' || patch.pickTimerSeconds === null
+          ? patch.pickTimerSeconds
+          : snapshot.draftConfig.pickTimerSeconds,
+      leaderPoolSize:
+        typeof patch.leaderPoolSize === 'number' || patch.leaderPoolSize === null
+          ? patch.leaderPoolSize
+          : snapshot.draftConfig.leaderPoolSize,
+      leaderDataVersion:
+        patch.leaderDataVersion === 'beta' || patch.leaderDataVersion === 'live'
+          ? patch.leaderDataVersion
+          : snapshot.draftConfig.leaderDataVersion,
+      mapVoteEnabled:
+        typeof patch.mapVoteEnabled === 'boolean' ? patch.mapVoteEnabled : snapshot.draftConfig.mapVoteEnabled,
+      banCount: typeof patch.banCount === 'number' ? patch.banCount : snapshot.draftConfig.banCount,
       blindBans: typeof patch.blindBans === 'boolean' ? patch.blindBans : snapshot.draftConfig.blindBans,
       blindPicks: typeof patch.blindPicks === 'boolean' ? patch.blindPicks : snapshot.draftConfig.blindPicks,
-      simultaneousPick: typeof patch.simultaneousPick === 'boolean' ? patch.simultaneousPick : snapshot.draftConfig.simultaneousPick,
-      permanentAlly: typeof patch.permanentAlly === 'boolean' ? patch.permanentAlly : snapshot.draftConfig.permanentAlly,
+      simultaneousPick:
+        typeof patch.simultaneousPick === 'boolean' ? patch.simultaneousPick : snapshot.draftConfig.simultaneousPick,
+      permanentAlly:
+        typeof patch.permanentAlly === 'boolean' ? patch.permanentAlly : snapshot.draftConfig.permanentAlly,
       redDeath: typeof patch.redDeath === 'boolean' ? patch.redDeath : snapshot.draftConfig.redDeath,
-      dealOptionsSize: typeof patch.dealOptionsSize === 'number' || patch.dealOptionsSize === null ? patch.dealOptionsSize : snapshot.draftConfig.dealOptionsSize,
+      dealOptionsSize:
+        typeof patch.dealOptionsSize === 'number' || patch.dealOptionsSize === null
+          ? patch.dealOptionsSize
+          : snapshot.draftConfig.dealOptionsSize,
       civBlitz: typeof patch.civBlitz === 'boolean' ? patch.civBlitz : snapshot.draftConfig.civBlitz,
-      civBlitzOptionCount: typeof patch.civBlitzOptionCount === 'number' || patch.civBlitzOptionCount === null ? patch.civBlitzOptionCount : snapshot.draftConfig.civBlitzOptionCount,
-      civBlitzExcludeBbgExpanded: typeof patch.civBlitzExcludeBbgExpanded === 'boolean' ? patch.civBlitzExcludeBbgExpanded : snapshot.draftConfig.civBlitzExcludeBbgExpanded,
+      civBlitzOptionCount:
+        typeof patch.civBlitzOptionCount === 'number' || patch.civBlitzOptionCount === null
+          ? patch.civBlitzOptionCount
+          : snapshot.draftConfig.civBlitzOptionCount,
+      civBlitzExcludeBbgExpanded:
+        typeof patch.civBlitzExcludeBbgExpanded === 'boolean'
+          ? patch.civBlitzExcludeBbgExpanded
+          : snapshot.draftConfig.civBlitzExcludeBbgExpanded,
       randomDraft: typeof patch.randomDraft === 'boolean' ? patch.randomDraft : snapshot.draftConfig.randomDraft,
       hiddenDraft: typeof patch.hiddenDraft === 'boolean' ? patch.hiddenDraft : snapshot.draftConfig.hiddenDraft,
-      duplicateFactions: typeof patch.duplicateFactions === 'boolean' ? patch.duplicateFactions : snapshot.draftConfig.duplicateFactions,
+      duplicateFactions:
+        typeof patch.duplicateFactions === 'boolean' ? patch.duplicateFactions : snapshot.draftConfig.duplicateFactions,
       closed: typeof patch.closed === 'boolean' ? patch.closed : snapshot.draftConfig.closed,
     },
   }
@@ -242,6 +342,7 @@ function defaults(): MockState {
     selectedLeaderId: null,
     detailLeaderId: null,
     pickSelections: [],
+    hydratedPickPreviewToken: null,
     banSelections: [],
     banSelectionStepToken: null,
     isRandomSelected: false,
@@ -252,9 +353,12 @@ function defaults(): MockState {
     canOpenLeaderGrid: true,
     canSendPickPreview: false,
     sendStartResult: true,
+    lobbyReady: null,
     mapVoteEnabled: true,
     mapVotePhase: 'idle',
     mapVoteSelectedMaps: [],
+    mapVoteTeammatePicks: {},
+    mapVotePositions: {},
     mapVoteHasConfirmed: false,
     mapVoteConfirmedSeatIndices: [],
     mapVoteSeatVotes: [],
@@ -292,56 +396,45 @@ function defaults(): MockState {
   }
 }
 
-export const uiMockState: MockState = createMutable(defaults())
+const [mockStore, setUiMockState] = createStore(defaults())
+
+// Preserve the suites' concise top-level fixture assignments. These are
+// explicit draft-setter updates, not mutable store proxies. Mocked app actions
+// below use the staged setter directly, just like the real stores.
+export const uiMockState = Object.defineProperties(
+  {} as MockState,
+  Object.fromEntries(
+    Object.keys(defaults()).map(key => [
+      key,
+      {
+        enumerable: true,
+        get: () => mockStore[key as keyof MockState],
+        set: (value: unknown) =>
+          updateUiMocks(draft => {
+            Reflect.set(draft, key, value)
+          }),
+      },
+    ]),
+  ),
+)
+
+export function updateUiMocks(update: (draft: MockState) => void) {
+  flush(() => setUiMockState(update))
+}
 
 export function resetUiMocks() {
-  Object.assign(uiMockState, defaults())
-  uiMockState.gridOpen = false
-  uiMockState.gridExpanded = false
-  uiMockState.gridViewMode = 'grid'
-  uiMockState.resultSelectionsLocked = false
-  uiMockState.selectedWinningTeam = null
-  uiMockState.selectedLeaderId = null
-  uiMockState.detailLeaderId = null
-  uiMockState.pickSelections = []
-  uiMockState.banSelections = []
-  uiMockState.banSelectionStepToken = null
-  uiMockState.isRandomSelected = false
-  uiMockState.favoriteLeaderIds = []
-  uiMockState.ffaPlacementOrder = []
-  uiMockState.teamPlacementOrder = []
-  uiMockState.hiddenDraftLeaderSelections = []
-  uiMockState.canOpenLeaderGrid = true
-  uiMockState.canSendPickPreview = false
-  uiMockState.sendStartResult = true
-  uiMockState.mapVoteEnabled = true
-  uiMockState.mapVotePhase = 'idle'
-  uiMockState.mapVoteSelectedMaps = []
-  uiMockState.mapVoteHasConfirmed = false
-  uiMockState.mapVoteConfirmedSeatIndices = []
-  uiMockState.mapVoteSeatVotes = []
-  uiMockState.mapVoteWinningType = null
-  uiMockState.mapVoteWinningScript = null
-  uiMockState.mapVoteWinningTypeCandidate = null
-  uiMockState.mapVoteWinningScriptCandidate = null
-  uiMockState.mapVoteTypeRounds = []
-  uiMockState.mapVoteScriptRounds = []
-  uiMockState.mapVoteVotingEndsAt = null
-  uiMockState.mapVoteRevealEndsAt = null
-  uiMockState.searchQuery = ''
-  uiMockState.previewPicks = {}
-  uiMockState.draftPreviewBans = {}
-  uiMockState.draftPreviewPicks = {}
-  uiMockState.steamLobbyLink = null
-  uiMockState.hiddenDraft = false
-  uiMockState.canSwapLeaderSeatIndices = []
-  uiMockState.swapFlashSeatIndices = []
-  uiMockState.swapWindowOpen = false
-  uiMockState.tagFiltersState = emptyTagFilters()
-  for (const spy of Object.values(discordSpies)) spy.mockClear()
-  for (const spy of Object.values(clipboardSpies)) spy.mockClear()
-  for (const spy of Object.values(storeSpies)) spy.mockClear()
-  storeSpies.sendStart.mockImplementation(() => uiMockState.sendStartResult)
+  updateUiMocks(draft => Object.assign(draft, defaults()))
+  for (const spy of Object.values(discordSpies)) spy.mockReset()
+  for (const spy of Object.values(clipboardSpies)) spy.mockReset()
+  for (const spy of Object.values(storeSpies)) spy.mockReset()
+  storeSpies.sendStart.mockImplementation(() => untrack(() => uiMockState.sendStartResult))
+  storeSpies.sendLobbyReady.mockImplementation(async (lobbyId, _mode, ready) => {
+    const playerId = untrack(() => uiMockState.userId)!
+    const current = untrack(() => uiMockState.lobbyReady)
+    const playerIds = current?.lobbyId === lobbyId ? current.playerIds.filter(id => id !== playerId) : []
+    uiMockState.lobbyReady = { lobbyId, playerIds: ready ? [...playerIds, playerId] : playerIds }
+    return true
+  })
   storeSpies.sendScrub.mockImplementation(() => true)
   storeSpies.sendRevert.mockImplementation(() => true)
 }
@@ -363,7 +456,9 @@ function isMyOwnPickTurn() {
   const step = currentStep()
   const seatIndex = uiMockState.draftSeatIndex
   const targetSeatIndex = currentPickTargetSeatIndex()
-  return Boolean(step?.action === 'pick' && seatIndex != null && targetSeatIndex != null && targetSeatIndex === seatIndex)
+  return Boolean(
+    step?.action === 'pick' && seatIndex != null && targetSeatIndex != null && targetSeatIndex === seatIndex,
+  )
 }
 
 function isMyTurn() {
@@ -383,9 +478,7 @@ function hasSubmitted() {
   const step = currentStep()
   if (!step) return false
 
-  const targetSeatIndex = step.action === 'pick'
-    ? currentPickTargetSeatIndex() ?? seatIndex
-    : seatIndex
+  const targetSeatIndex = step.action === 'pick' ? (currentPickTargetSeatIndex() ?? seatIndex) : seatIndex
 
   return (state.submissions[targetSeatIndex]?.length ?? 0) >= step.count
 }
@@ -408,32 +501,41 @@ function phaseAccentColor() {
 }
 
 function setPickSelections(next: string[]) {
-  uiMockState.pickSelections = [...next]
-  uiMockState.selectedLeaderId = uiMockState.pickSelections[0] ?? null
+  setUiMockState(draft => {
+    draft.pickSelections = [...next]
+    draft.selectedLeaderId = next[0] ?? null
+  })
 }
 
 function clearSelections() {
   setPickSelections([])
-  uiMockState.banSelections = []
-  uiMockState.banSelectionStepToken = null
-  uiMockState.isRandomSelected = false
-  uiMockState.searchQuery = ''
-  uiMockState.tagFiltersState = emptyTagFilters()
-  uiMockState.detailLeaderId = null
-  uiMockState.selectedWinningTeam = null
-  uiMockState.ffaPlacementOrder = []
-  uiMockState.teamPlacementOrder = []
-  uiMockState.hiddenDraftLeaderSelections = []
+  setUiMockState(draft => {
+    draft.hydratedPickPreviewToken = null
+    draft.banSelections = []
+    draft.banSelectionStepToken = null
+    draft.isRandomSelected = false
+    draft.searchQuery = ''
+    draft.tagFiltersState = emptyTagFilters()
+    draft.detailLeaderId = null
+    draft.selectedWinningTeam = null
+    draft.ffaPlacementOrder = []
+    draft.teamPlacementOrder = []
+    draft.hiddenDraftLeaderSelections = []
+  })
 }
 
 function clearHiddenDraftLeaderSelections() {
-  uiMockState.hiddenDraftLeaderSelections = []
+  setUiMockState(draft => {
+    draft.hiddenDraftLeaderSelections = []
+  })
 }
 
 function toggleHiddenDraftLeaderSelection(leaderId: string) {
-  uiMockState.hiddenDraftLeaderSelections = uiMockState.hiddenDraftLeaderSelections.includes(leaderId)
-    ? uiMockState.hiddenDraftLeaderSelections.filter(current => current !== leaderId)
-    : [...uiMockState.hiddenDraftLeaderSelections, leaderId]
+  setUiMockState(draft => {
+    draft.hiddenDraftLeaderSelections = draft.hiddenDraftLeaderSelections.includes(leaderId)
+      ? draft.hiddenDraftLeaderSelections.filter(current => current !== leaderId)
+      : [...draft.hiddenDraftLeaderSelections, leaderId]
+  })
 }
 
 function phaseHeaderBg() {
@@ -468,98 +570,130 @@ function toggleRankedChoice<T extends string>(current: readonly T[], next: T, ma
   return [...current, next]
 }
 
+function mapVotePicks() {
+  return uiMockState.mapVoteSelectedMaps.map(map => ({
+    map,
+    position: uiMockState.mapVotePositions[map] ?? 'standard',
+  }))
+}
+
 function mapVoteReadyToConfirm() {
-  return uiMockState.mapVotePhase === 'voting'
-    && uiMockState.draftSeatIndex != null
-    && uiMockState.mapVoteSelectedMaps.length > 0
-    && !uiMockState.mapVoteHasConfirmed
+  return (
+    uiMockState.mapVotePhase === 'voting' &&
+    uiMockState.draftSeatIndex != null &&
+    uiMockState.mapVoteSelectedMaps.length > 0 &&
+    !uiMockState.mapVoteHasConfirmed
+  )
 }
 
 function startMapVote(_matchId: string) {
   if (uiMockState.mapVotePhase !== 'idle') return
-  uiMockState.mapVotePhase = 'voting'
-  uiMockState.mapVoteSelectedMaps = []
-  uiMockState.mapVoteHasConfirmed = false
-  uiMockState.mapVoteConfirmedSeatIndices = []
-  uiMockState.mapVoteSeatVotes = []
-  uiMockState.mapVoteWinningType = null
-  uiMockState.mapVoteWinningScript = null
-  uiMockState.mapVoteWinningTypeCandidate = null
-  uiMockState.mapVoteWinningScriptCandidate = null
-  uiMockState.mapVoteTypeRounds = []
-  uiMockState.mapVoteScriptRounds = []
-  uiMockState.mapVoteVotingEndsAt = Date.now() + 90_000
-  uiMockState.mapVoteRevealEndsAt = null
+  resetMapVote()
+  setUiMockState(draft => {
+    draft.mapVotePhase = 'voting'
+    draft.mapVoteVotingEndsAt = Date.now() + 90_000
+  })
 }
 
 function confirmMapVote() {
   if (!mapVoteReadyToConfirm()) return false
-  uiMockState.mapVoteHasConfirmed = true
-  if (uiMockState.draftSeatIndex != null && !uiMockState.mapVoteConfirmedSeatIndices.includes(uiMockState.draftSeatIndex)) {
-    uiMockState.mapVoteConfirmedSeatIndices = [...uiMockState.mapVoteConfirmedSeatIndices, uiMockState.draftSeatIndex].sort((left, right) => left - right)
-  }
+  setUiMockState(draft => {
+    draft.mapVoteHasConfirmed = true
+    if (draft.draftSeatIndex != null && !draft.mapVoteConfirmedSeatIndices.includes(draft.draftSeatIndex)) {
+      draft.mapVoteConfirmedSeatIndices = [...draft.mapVoteConfirmedSeatIndices, draft.draftSeatIndex].sort(
+        (left, right) => left - right,
+      )
+    }
+  })
   return storeSpies.sendMapVoteConfirm()
 }
 
 function finishMapVote() {
   if (uiMockState.mapVotePhase !== 'reveal') return
-  uiMockState.mapVotePhase = 'done'
-  uiMockState.mapVoteVotingEndsAt = null
-  uiMockState.mapVoteRevealEndsAt = null
+  setUiMockState(draft => {
+    draft.mapVotePhase = 'done'
+    draft.mapVoteVotingEndsAt = null
+    draft.mapVoteRevealEndsAt = null
+  })
 }
 
 function resetMapVote() {
-  uiMockState.mapVotePhase = 'idle'
-  uiMockState.mapVoteSelectedMaps = []
-  uiMockState.mapVoteHasConfirmed = false
-  uiMockState.mapVoteConfirmedSeatIndices = []
-  uiMockState.mapVoteSeatVotes = []
-  uiMockState.mapVoteWinningType = null
-  uiMockState.mapVoteWinningScript = null
-  uiMockState.mapVoteWinningTypeCandidate = null
-  uiMockState.mapVoteWinningScriptCandidate = null
-  uiMockState.mapVoteTypeRounds = []
-  uiMockState.mapVoteScriptRounds = []
-  uiMockState.mapVoteVotingEndsAt = null
-  uiMockState.mapVoteRevealEndsAt = null
+  setUiMockState(draft => {
+    draft.mapVotePhase = 'idle'
+    draft.mapVoteSelectedMaps = []
+    draft.mapVotePositions = {}
+    draft.mapVoteHasConfirmed = false
+    draft.mapVoteConfirmedSeatIndices = []
+    draft.mapVoteSeatVotes = []
+    draft.mapVoteWinningType = null
+    draft.mapVoteWinningScript = null
+    draft.mapVoteWinningTypeCandidate = null
+    draft.mapVoteWinningScriptCandidate = null
+    draft.mapVoteTypeRounds = []
+    draft.mapVoteScriptRounds = []
+    draft.mapVoteVotingEndsAt = null
+    draft.mapVoteRevealEndsAt = null
+  })
 }
 
-mock.module('~/client/discord', () => ({
-  discordSdk: {
+// Each UI suite imports this helper before dynamically importing components.
+// doMock registers these factories after state initialization, without hoisting
+// mutable Solid state or leaking these module replacements to real-store suites.
+vi.doMock('~/client/discord', () => ({
+  getDiscordSdk: () => ({
     commands: {
-      openExternalLink: (...args: Parameters<typeof discordSpies.openExternalLink>) => discordSpies.openExternalLink(...args),
+      openExternalLink: (...args: Parameters<typeof discordSpies.openExternalLink>) =>
+        discordSpies.openExternalLink(...args),
     },
-  },
+  }),
 }))
 
-mock.module('~/client/lib/clipboard', () => ({
-  copyTextToClipboard: (...args: Parameters<typeof clipboardSpies.copyTextToClipboard>) => clipboardSpies.copyTextToClipboard(...args),
+vi.doMock('~/client/lib/clipboard', () => ({
+  copyTextToClipboard: (...args: Parameters<typeof clipboardSpies.copyTextToClipboard>) =>
+    clipboardSpies.copyTextToClipboard(...args),
 }))
 
-mock.module('~/client/stores', () => ({
+vi.doMock('~/client/stores', () => ({
   BLIND_PICK_SUBMISSION_PLACEHOLDER: '__blind__',
   MAP_VOTE_REVEAL_DURATION_SECONDS: 10,
   MAP_VOTE_VOTING_DURATION_SECONDS: 90,
-  activeTagFilterCount: () => Object.values(uiMockState.tagFiltersState).reduce((count, tags) => count + tags.length, 0),
-  arrangeLobbySlots: (...args: Parameters<typeof storeSpies.arrangeLobbySlots>) => storeSpies.arrangeLobbySlots(...args),
+  activeTagFilterCount: () =>
+    Object.values(uiMockState.tagFiltersState).reduce((count, tags) => count + tags.length, 0),
+  arrangeLobbySlots: (...args: Parameters<typeof storeSpies.arrangeLobbySlots>) =>
+    storeSpies.arrangeLobbySlots(...args),
   banSelectionStepToken: () => uiMockState.banSelectionStepToken,
   banSelections: () => uiMockState.banSelections,
-  clearLeaderFavorites: () => { uiMockState.favoriteLeaderIds = [] },
+  clearLeaderFavorites: () =>
+    setUiMockState(draft => {
+      draft.favoriteLeaderIds = []
+    }),
   clearHiddenDraftLeaderSelections,
-  clearWinningTeam: () => { uiMockState.selectedWinningTeam = null },
+  clearWinningTeam: () =>
+    setUiMockState(draft => {
+      draft.selectedWinningTeam = null
+    }),
   cancelLobby: (...args: Parameters<typeof storeSpies.cancelLobby>) => storeSpies.cancelLobby(...args),
-  canFillLobbyWithTestPlayers: (...args: Parameters<typeof storeSpies.canFillLobbyWithTestPlayers>) => storeSpies.canFillLobbyWithTestPlayers(...args),
+  canFillLobbyWithTestPlayers: (...args: Parameters<typeof storeSpies.canFillLobbyWithTestPlayers>) =>
+    storeSpies.canFillLobbyWithTestPlayers(...args),
   canSwapLeadersWith: (seatIndex: number) => uiMockState.canSwapLeaderSeatIndices.includes(seatIndex),
   canSendPickPreview: () => uiMockState.canSendPickPreview,
   avatarUrl: () => uiMockState.avatarUrl,
   canOpenLeaderGrid: () => uiMockState.canOpenLeaderGrid,
   clearSelections,
-  clearTagFilters: () => { uiMockState.tagFiltersState = emptyTagFilters() },
-  clearFfaPlacements: () => { uiMockState.ffaPlacementOrder = [] },
+  clearTagFilters: () =>
+    setUiMockState(draft => {
+      draft.tagFiltersState = emptyTagFilters()
+    }),
+  clearFfaPlacements: () =>
+    setUiMockState(draft => {
+      draft.ffaPlacementOrder = []
+    }),
   clearResultSelections: () => {
-    uiMockState.selectedWinningTeam = null
-    uiMockState.ffaPlacementOrder = []
-    uiMockState.teamPlacementOrder = []
+    setUiMockState(draft => {
+      draft.selectedWinningTeam = null
+      draft.ffaPlacementOrder = []
+      draft.teamPlacementOrder = []
+    })
   },
   connectionError: () => uiMockState.connectionError,
   connectionStatus: () => uiMockState.connectionStatus,
@@ -589,11 +723,13 @@ mock.module('~/client/stores', () => ({
     get mapVote() {
       const hasResult = uiMockState.mapVoteWinningType != null && uiMockState.mapVoteWinningScript != null
       return {
-        endsAt: uiMockState.mapVotePhase === 'voting'
-          ? uiMockState.mapVoteVotingEndsAt
-          : uiMockState.mapVotePhase === 'reveal'
-            ? uiMockState.mapVoteRevealEndsAt
-            : null,
+        teammatePicks: uiMockState.mapVoteTeammatePicks,
+        endsAt:
+          uiMockState.mapVotePhase === 'voting'
+            ? uiMockState.mapVoteVotingEndsAt
+            : uiMockState.mapVotePhase === 'reveal'
+              ? uiMockState.mapVoteRevealEndsAt
+              : null,
         result: hasResult
           ? {
               mapType: uiMockState.mapVoteWinningType!,
@@ -631,19 +767,24 @@ mock.module('~/client/stores', () => ({
     initVersion: 1,
   },
   favoriteLeaderIds: () => uiMockState.favoriteLeaderIds,
-  fetchLobbyRankedRoles: (...args: Parameters<typeof storeSpies.fetchLobbyRankedRoles>) => storeSpies.fetchLobbyRankedRoles(...args),
+  fetchLobbyRankedRoles: (...args: Parameters<typeof storeSpies.fetchLobbyRankedRoles>) =>
+    storeSpies.fetchLobbyRankedRoles(...args),
   ffaPlacementOrder: () => uiMockState.ffaPlacementOrder,
-  fillLobbyWithTestPlayers: (...args: Parameters<typeof storeSpies.fillLobbyWithTestPlayers>) => storeSpies.fillLobbyWithTestPlayers(...args),
+  fillLobbyWithTestPlayers: (...args: Parameters<typeof storeSpies.fillLobbyWithTestPlayers>) =>
+    storeSpies.fillLobbyWithTestPlayers(...args),
   finishMapVote,
   getSeatMapVote,
   getOptimisticSeatPick: () => null,
   getPreviewPickForSeat: (seatIndex: number) => uiMockState.previewPicks[seatIndex] ?? null,
-  getPreviewPicksForSeat: (seatIndex: number) => uiMockState.draftPreviewPicks[seatIndex] ?? (uiMockState.previewPicks[seatIndex] ? [uiMockState.previewPicks[seatIndex]!] : []),
+  getPreviewPicksForSeat: (seatIndex: number) =>
+    uiMockState.draftPreviewPicks[seatIndex] ??
+    (uiMockState.previewPicks[seatIndex] ? [uiMockState.previewPicks[seatIndex]!] : []),
   gridOpen: () => uiMockState.gridOpen,
   gridExpanded: () => uiMockState.gridExpanded,
   gridViewMode: () => uiMockState.gridViewMode,
   hasSubmitted,
   hiddenDraftLeaderSelections: () => uiMockState.hiddenDraftLeaderSelections,
+  hydratedPickPreviewToken: () => uiMockState.hydratedPickPreviewToken,
   isHiddenDraftComplete,
   isHiddenDraftMode,
   isCivBlitzDraft: () => uiMockState.isCivBlitzDraft,
@@ -666,7 +807,14 @@ mock.module('~/client/stores', () => ({
   mapVoteRevealEndsAt: () => uiMockState.mapVoteRevealEndsAt,
   mapVoteSeatVotes: () => uiMockState.mapVoteSeatVotes,
   mapVoteSelectedMapCount: () => uiMockState.mapVoteSelectedMaps.length,
+  currentMode: () => inferGameMode(uiMockState.draftState?.formatId),
   mapVoteSelectedMaps: () => uiMockState.mapVoteSelectedMaps,
+  mapVotePicks,
+  getNextMapVoteSelection: (selection: MapVoteSelection) => ({
+    selection,
+    changed: selection.maps.some((pick, index) => pick.position !== mapVotePicks()[index]?.position),
+    readyToConfirm: mapVoteReadyToConfirm(),
+  }),
   mapVoteVotingEndsAt: () => uiMockState.mapVoteVotingEndsAt,
   mapVoteWinningScriptCandidate: () => uiMockState.mapVoteWinningScriptCandidate,
   mapVoteWinningScript: () => uiMockState.mapVoteWinningScript,
@@ -679,9 +827,11 @@ mock.module('~/client/stores', () => ({
   pickSelections: () => uiMockState.pickSelections,
   placeLobbySlot: (...args: Parameters<typeof storeSpies.placeLobbySlot>) => storeSpies.placeLobbySlot(...args),
   removeLobbySlot: (...args: Parameters<typeof storeSpies.removeLobbySlot>) => storeSpies.removeLobbySlot(...args),
-  transferLobbyHost: (...args: Parameters<typeof storeSpies.transferLobbyHost>) => storeSpies.transferLobbyHost(...args),
+  transferLobbyHost: (...args: Parameters<typeof storeSpies.transferLobbyHost>) =>
+    storeSpies.transferLobbyHost(...args),
   repeatLobbyDraft: (...args: Parameters<typeof storeSpies.repeatLobbyDraft>) => storeSpies.repeatLobbyDraft(...args),
-  reportMatchResult: (...args: Parameters<typeof storeSpies.reportMatchResult>) => storeSpies.reportMatchResult(...args),
+  reportMatchResult: (...args: Parameters<typeof storeSpies.reportMatchResult>) =>
+    storeSpies.reportMatchResult(...args),
   resetMapVote,
   resultSelectionsLocked: () => uiMockState.resultSelectionsLocked,
   seatJustSwapped: (seatIndex: number) => uiMockState.swapFlashSeatIndices.includes(seatIndex),
@@ -691,62 +841,135 @@ mock.module('~/client/stores', () => ({
   selectedLeader: () => uiMockState.selectedLeaderId,
   sendCancel: (...args: Parameters<typeof storeSpies.sendCancel>) => storeSpies.sendCancel(...args),
   sendBan: (...args: Parameters<typeof storeSpies.sendBan>) => storeSpies.sendBan(...args),
-  sendCivBlitzSubmit: (...args: Parameters<typeof storeSpies.sendCivBlitzSubmit>) => storeSpies.sendCivBlitzSubmit(...args),
+  sendCivBlitzSubmit: (...args: Parameters<typeof storeSpies.sendCivBlitzSubmit>) =>
+    storeSpies.sendCivBlitzSubmit(...args),
   confirmMapVote,
   sendConfig: async () => {},
-  sendMapVoteConfirm: (...args: Parameters<typeof storeSpies.sendMapVoteConfirm>) => storeSpies.sendMapVoteConfirm(...args),
-  sendMapVoteSelection: (...args: Parameters<typeof storeSpies.sendMapVoteSelection>) => storeSpies.sendMapVoteSelection(...args),
+  sendMapVoteConfirm: (...args: Parameters<typeof storeSpies.sendMapVoteConfirm>) =>
+    storeSpies.sendMapVoteConfirm(...args),
+  sendMapVoteSelection: (selection: MapVoteSelection) => {
+    setUiMockState(draft => {
+      draft.mapVotePositions = Object.fromEntries(selection.maps.map(({ map, position }) => [map, position]))
+    })
+    return storeSpies.sendMapVoteSelection(selection)
+  },
   sendPick: (...args: Parameters<typeof storeSpies.sendPick>) => storeSpies.sendPick(...args),
   sendPreview: (...args: Parameters<typeof storeSpies.sendPreview>) => storeSpies.sendPreview(...args),
   sendRevert: (...args: Parameters<typeof storeSpies.sendRevert>) => storeSpies.sendRevert(...args),
   sendScrub: (...args: Parameters<typeof storeSpies.sendScrub>) => storeSpies.sendScrub(...args),
   sendStart: (...args: Parameters<typeof storeSpies.sendStart>) => storeSpies.sendStart(...args),
+  lobbyReady: () => uiMockState.lobbyReady,
+  lobbyModChecks: () => null,
+  sendModCheck: () => false,
+  sendLobbyReady: (...args: Parameters<typeof storeSpies.sendLobbyReady>) => storeSpies.sendLobbyReady(...args),
   sendLeaderSwap: (...args: Parameters<typeof storeSpies.sendLeaderSwap>) => storeSpies.sendLeaderSwap(...args),
-  setBanSelections: (next: string[]) => { uiMockState.banSelections = [...next] },
-  setDetailLeaderId: (leaderId: string | null) => { uiMockState.detailLeaderId = leaderId },
+  setBanSelections: (next: string[]) =>
+    setUiMockState(draft => {
+      draft.banSelections = [...next]
+    }),
+  setDetailLeaderId: (leaderId: string | null) =>
+    setUiMockState(draft => {
+      draft.detailLeaderId = leaderId
+    }),
   setIsMiniView: () => {},
   setIsMobileLayout: () => {},
-  setGridExpanded: (next: boolean) => { uiMockState.gridExpanded = next },
-  setGridOpen: (next: boolean) => { uiMockState.gridOpen = next },
-  setGridViewMode: (next: 'grid' | 'multi-list' | 'list') => { uiMockState.gridViewMode = next },
-  setIsRandomSelected: (next: boolean) => { uiMockState.isRandomSelected = next },
-  setMapVoteEnabled: (next: boolean) => { uiMockState.mapVoteEnabled = next },
-  toggleMapVoteSelectedMap: (next: MapVoteMapId | null) => {
-    if (uiMockState.mapVotePhase !== 'voting' || uiMockState.mapVoteHasConfirmed || uiMockState.draftSeatIndex == null || next == null) return { changed: false, readyToConfirm: false }
+  setGridExpanded: (next: boolean) =>
+    setUiMockState(draft => {
+      draft.gridExpanded = next
+    }),
+  setGridOpen: (next: boolean) =>
+    setUiMockState(draft => {
+      draft.gridOpen = next
+    }),
+  setGridViewMode: (next: 'grid' | 'multi-list' | 'list') =>
+    setUiMockState(draft => {
+      draft.gridViewMode = next
+    }),
+  setIsRandomSelected: (next: boolean) =>
+    setUiMockState(draft => {
+      draft.isRandomSelected = next
+    }),
+  setMapVoteEnabled: (next: boolean) =>
+    setUiMockState(draft => {
+      draft.mapVoteEnabled = next
+    }),
+  toggleMapVoteSelectedMap: (next: MapScriptId | null) => {
+    if (
+      uiMockState.mapVotePhase !== 'voting' ||
+      uiMockState.mapVoteHasConfirmed ||
+      uiMockState.draftSeatIndex == null ||
+      next == null
+    )
+      return { changed: false, readyToConfirm: false }
     const currentMaps = uiMockState.mapVoteSelectedMaps
     const nextMaps = toggleRankedChoice(currentMaps, next, 3)
     if (nextMaps.join('|') === currentMaps.join('|')) return { changed: false, readyToConfirm: mapVoteReadyToConfirm() }
-    uiMockState.mapVoteSelectedMaps = nextMaps
-    storeSpies.sendMapVoteSelection({ maps: nextMaps })
-    return { changed: true, readyToConfirm: mapVoteReadyToConfirm() }
+    setUiMockState(draft => {
+      draft.mapVoteSelectedMaps = nextMaps
+      delete draft.mapVotePositions[next]
+    })
+    storeSpies.sendMapVoteSelection({
+      maps: nextMaps.map(map => ({ map, position: uiMockState.mapVotePositions[map] ?? 'standard' })),
+    })
+    return { changed: true, readyToConfirm: nextMaps.length > 0 }
   },
   setPickSelections,
-  setResultSelectionsLocked: (next: boolean) => { uiMockState.resultSelectionsLocked = next },
-  setSearchQuery: (next: string) => { uiMockState.searchQuery = next },
-  setSelectedLeader: (leaderId: string | null) => { setPickSelections(leaderId ? [leaderId] : []) },
-  selectWinningTeam: (team: number | null) => { uiMockState.selectedWinningTeam = team },
+  setHydratedPickPreviewToken: (token: string | null) =>
+    setUiMockState(draft => {
+      draft.hydratedPickPreviewToken = token
+    }),
+  setResultSelectionsLocked: (next: boolean) =>
+    setUiMockState(draft => {
+      draft.resultSelectionsLocked = next
+    }),
+  setSearchQuery: (next: string) =>
+    setUiMockState(draft => {
+      draft.searchQuery = next
+    }),
+  setSelectedLeader: (leaderId: string | null) => {
+    setPickSelections(leaderId ? [leaderId] : [])
+  },
+  selectWinningTeam: (team: number | null) =>
+    setUiMockState(draft => {
+      draft.selectedWinningTeam = team
+    }),
   startLobbyDraft: (...args: Parameters<typeof storeSpies.startLobbyDraft>) => storeSpies.startLobbyDraft(...args),
   startMapVote,
-  setBanSelectionStepToken: (next: string | null) => { uiMockState.banSelectionStepToken = next },
+  setBanSelectionStepToken: (next: string | null) =>
+    setUiMockState(draft => {
+      draft.banSelectionStepToken = next
+    }),
   tagFilters: () => uiMockState.tagFiltersState,
   teamPlacementOrder: () => uiMockState.teamPlacementOrder,
-  toggleDetail: (leaderId: string) => { uiMockState.detailLeaderId = uiMockState.detailLeaderId === leaderId ? null : leaderId },
+  toggleDetail: (leaderId: string) =>
+    setUiMockState(draft => {
+      draft.detailLeaderId = draft.detailLeaderId === leaderId ? null : leaderId
+    }),
   toggleBanSelection: (leaderId: string, maxBans: number) => {
     if (uiMockState.banSelections.includes(leaderId)) {
-      uiMockState.banSelections = uiMockState.banSelections.filter(id => id !== leaderId)
+      setUiMockState(draft => {
+        draft.banSelections = draft.banSelections.filter(id => id !== leaderId)
+      })
       return
     }
     if (uiMockState.banSelections.length >= maxBans) return
-    uiMockState.banSelections = [...uiMockState.banSelections, leaderId]
+    setUiMockState(draft => {
+      draft.banSelections.push(leaderId)
+    })
   },
-  toggleFfaPlacement: (...args: Parameters<typeof storeSpies.toggleFfaPlacement>) => storeSpies.toggleFfaPlacement(...args),
+  toggleFfaPlacement: (...args: Parameters<typeof storeSpies.toggleFfaPlacement>) =>
+    storeSpies.toggleFfaPlacement(...args),
   toggleHiddenDraftLeaderSelection,
   toggleLeaderFavorite: (leaderId: string) => {
     if (uiMockState.favoriteLeaderIds.includes(leaderId)) {
-      uiMockState.favoriteLeaderIds = uiMockState.favoriteLeaderIds.filter(id => id !== leaderId)
+      setUiMockState(draft => {
+        draft.favoriteLeaderIds = draft.favoriteLeaderIds.filter(id => id !== leaderId)
+      })
       return
     }
-    uiMockState.favoriteLeaderIds = [...uiMockState.favoriteLeaderIds, leaderId]
+    setUiMockState(draft => {
+      draft.favoriteLeaderIds.push(leaderId)
+    })
   },
   togglePickSelection: (leaderId: string) => {
     setPickSelections(uiMockState.pickSelections[0] === leaderId ? [] : [leaderId])
@@ -757,15 +980,17 @@ mock.module('~/client/stores', () => ({
     const nextTags = uiMockState.tagFiltersState[category].includes(tag)
       ? uiMockState.tagFiltersState[category].filter(current => current !== tag)
       : [...uiMockState.tagFiltersState[category], tag]
-    uiMockState.tagFiltersState = {
-      ...uiMockState.tagFiltersState,
-      [category]: nextTags,
-    }
+    setUiMockState(draft => {
+      draft.tagFiltersState[category] = nextTags
+    })
   },
-  toggleTeamPlacement: (...args: Parameters<typeof storeSpies.toggleTeamPlacement>) => storeSpies.toggleTeamPlacement(...args),
+  toggleTeamPlacement: (...args: Parameters<typeof storeSpies.toggleTeamPlacement>) =>
+    storeSpies.toggleTeamPlacement(...args),
   toggleLobbyPremadeLink: async () => ({ ok: true }),
-  updateDraftSteamLobbyLink: (...args: Parameters<typeof storeSpies.updateDraftSteamLobbyLink>) => storeSpies.updateDraftSteamLobbyLink(...args),
-  updateLobbyConfig: (...args: Parameters<typeof storeSpies.updateLobbyConfig>) => storeSpies.updateLobbyConfig(...args),
+  updateDraftSteamLobbyLink: (...args: Parameters<typeof storeSpies.updateDraftSteamLobbyLink>) =>
+    storeSpies.updateDraftSteamLobbyLink(...args),
+  updateLobbyConfig: (...args: Parameters<typeof storeSpies.updateLobbyConfig>) =>
+    storeSpies.updateLobbyConfig(...args),
   updateLobbyMode: (...args: Parameters<typeof storeSpies.updateLobbyMode>) => storeSpies.updateLobbyMode(...args),
   userId: () => uiMockState.userId,
 }))

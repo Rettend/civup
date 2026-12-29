@@ -1,16 +1,26 @@
+import type { SeasonSelection } from '../services/season/selection.ts'
 import type { Database } from '@civup/db'
 import type { GameMode } from '@civup/game'
+import type { PublicRatingSnapshot } from '@civup/rating'
+import { Embed } from 'discord-hono'
+import { and, desc, eq, inArray, or, sql } from 'drizzle-orm'
 import { matches, matchParticipants, players, tournamentMatches } from '@civup/db'
 import { formatModeLabel } from '@civup/game'
 import { displayRating } from '@civup/rating'
-import { Embed } from 'discord-hono'
-import { and, desc, eq, inArray, or, sql } from 'drizzle-orm'
 import { leaderEmojiMention } from '../constants/leader-emojis.ts'
 import { getStoredGameModeContext } from '../services/match/draft-data.ts'
 import { hydrateModeRatingSnapshotsFromEvents } from '../services/match/rating-events.ts'
-import { getDisplaySeason } from '../services/season/index.ts'
+import { participantLineupConditions } from '../services/public-statistics/query.ts'
+import { summarizePlayerMatches } from '../services/public-statistics/summary.ts'
 import { clampPageIndex } from '../services/response/pagination.ts'
-import { formatDisplayRatingChange, formatUnrankedResultMarker } from './rating-change.ts'
+import { resolveSeasonSelection } from '../services/season/selection.ts'
+import { formatPlacementCode, formatTournamentResultEmoji, formatPlainPlayerName, escapeMarkdown } from './format.ts'
+import { formatNameList, formatRecord } from './head-to-head.ts'
+import {
+  formatDisplayRatingChange,
+  formatPublicRatingSnapshotChange,
+  formatUnrankedResultMarker,
+} from './rating-change.ts'
 
 export type PlayerHistoryModeFilter = 'all' | GameMode
 
@@ -144,7 +154,7 @@ const CHARACTER_WIDTHS: Readonly<Record<string, number>> = {
   '~': 7.5,
 } as const
 
-interface PlayerHistoryTargetRow {
+interface PlayerHistoryTargetRow extends PublicRatingSnapshot {
   matchId: string
   playerId: string
   team: number | null
@@ -188,30 +198,66 @@ export async function playerHistoryPageEmbed(
   options: {
     pageIndex?: number
     pageSize?: number
+    season?: SeasonSelection
+    withIds?: readonly string[]
+    againstIds?: readonly string[]
   } = {},
-): Promise<{ embed: Embed, pageIndex: number, pageCount: number, totalRows: number }> {
+): Promise<{ embed: Embed; pageIndex: number; pageCount: number; totalRows: number }> {
   const pageSize = normalizePageSize(options.pageSize)
-  const displaySeason = await getDisplaySeason(db)
-  const seasonId = displaySeason?.id ?? null
-  const targetRows = await loadPlayerHistoryRows(db, playerId, modeFilter, seasonId)
-  const layoutCosts = await loadHistoryLayoutCosts(db, targetRows.map(row => row.matchId))
+  const season = options.season ?? 'current'
+  const withIds = [...(options.withIds ?? [])]
+  const againstIds = [...(options.againstIds ?? [])]
+  const selected = await resolveSeasonSelection(db, season)
+  const seasonId = selected.season?.id ?? null
+  const targetRows = await loadPlayerHistoryRows(db, playerId, modeFilter, seasonId, withIds, againstIds)
+  const layoutCosts = await loadHistoryLayoutCosts(
+    db,
+    targetRows.map(row => row.matchId),
+  )
   const pages = paginateHistoryRows(targetRows, layoutCosts, pageSize)
   const totalRows = targetRows.length
   const pageCount = Math.max(1, pages.length)
   const pageIndex = clampPageIndex(options.pageIndex ?? 0, pageCount)
   const page = pages[pageIndex] ?? { startIndex: 0, rows: [] }
   const hydratedRows = await hydrateModeRatingSnapshotsFromEvents(db, page.rows)
-  const participants = await loadHistoryParticipants(db, hydratedRows.map(row => row.matchId))
+  const participants = await loadHistoryParticipants(
+    db,
+    hydratedRows.map(row => row.matchId),
+  )
   const player = await loadPlayerProfile(db, playerId)
   const modeLabel = modeFilter === 'all' ? null : formatModeLabel(modeFilter, modeFilter)
-  const title = modeLabel ? `Match History (${modeLabel})` : 'Match History'
-  const embed = new Embed()
-    .title(title)
-    .color(0xC8AA6E)
+  const baseTitle = season === 'current' ? 'Match History' : `Match History - ${selected.label}`
+  const title = modeLabel ? `${baseTitle} (${modeLabel})` : baseTitle
+  const embed = new Embed().title(title).color(0xc8aa6e)
 
   const fields = formatHistoryFields(hydratedRows, participants, playerId)
   if (fields.length > 0) embed.fields(...fields)
-  else embed.description('No completed matches yet.')
+  if (withIds.length > 0 || againstIds.length > 0) {
+    if (totalRows === 0) {
+      embed.description(
+        modeFilter !== 'all' || season !== 'current'
+          ? 'No matches found between these players with these filters.'
+          : 'No matches found between these players.',
+      )
+    } else {
+      const summary = await summarizePlayerMatches(db, {
+        season,
+        mode: modeFilter,
+        playType: 'all',
+        playerId,
+        withIds,
+        againstIds,
+        limit: 1,
+      })
+      const names = await loadPlayerNames(db, [...withIds, ...againstIds])
+      const nameOf = (id: string) => escapeMarkdown(names.get(id) ?? id)
+      embed.description(
+        formatLineupRecordLine(withIds.map(nameOf), againstIds.map(nameOf), modeLabel, summary.wins, summary.losses),
+      )
+    }
+  } else if (fields.length === 0) {
+    embed.description('No completed matches yet.')
+  }
   embed.footer({
     text: formatHistoryFooter(player.displayName, pageIndex, pageCount, totalRows, page.rows.length, page.startIndex),
     icon_url: player.avatarUrl ?? undefined,
@@ -229,6 +275,8 @@ async function loadPlayerHistoryRows(
   playerId: string,
   modeFilter: PlayerHistoryModeFilter,
   seasonId: string | null,
+  withIds: readonly string[],
+  againstIds: readonly string[],
 ): Promise<PlayerHistoryTargetRow[]> {
   const rows = await db
     .select({
@@ -250,9 +298,16 @@ async function loadPlayerHistoryRows(
     })
     .from(matchParticipants)
     .innerJoin(matches, eq(matchParticipants.matchId, matches.id))
-    .leftJoin(tournamentMatches, or(eq(tournamentMatches.matchId, matches.id), eq(tournamentMatches.sessionId, matches.id)))
-    .where(buildPlayerHistoryWhere(playerId, modeFilter, seasonId))
-    .orderBy(desc(sql`coalesce(${matches.completedAt}, ${matches.createdAt})`), desc(matches.createdAt), desc(matches.id))
+    .leftJoin(
+      tournamentMatches,
+      or(eq(tournamentMatches.matchId, matches.id), eq(tournamentMatches.sessionId, matches.id)),
+    )
+    .where(buildPlayerHistoryWhere(playerId, modeFilter, seasonId, withIds, againstIds))
+    .orderBy(
+      desc(sql`coalesce(${matches.completedAt}, ${matches.createdAt})`),
+      desc(matches.createdAt),
+      desc(matches.id),
+    )
 
   return rows.map(({ tournamentSessionId, ...row }) => ({
     ...row,
@@ -275,25 +330,35 @@ async function loadHistoryLayoutCosts(db: Database, matchIds: readonly string[])
     }
   }
 
-  return new Map([...participantsByMatchId.entries()].map(([matchId, participants]) => [matchId, estimateHistoryRowCost(participants)]))
+  return new Map(
+    [...participantsByMatchId.entries()].map(([matchId, participants]) => [
+      matchId,
+      estimateHistoryRowCost(participants),
+    ]),
+  )
 }
 
-async function loadHistoryParticipants(db: Database, matchIds: readonly string[]): Promise<PlayerHistoryParticipantRow[]> {
+async function loadHistoryParticipants(
+  db: Database,
+  matchIds: readonly string[],
+): Promise<PlayerHistoryParticipantRow[]> {
   const uniqueMatchIds = [...new Set(matchIds)]
   const rows: PlayerHistoryParticipantRow[] = []
   for (const batch of chunk(uniqueMatchIds, 90)) {
-    rows.push(...await db
-      .select({
-        matchId: matchParticipants.matchId,
-        playerId: matchParticipants.playerId,
-        team: matchParticipants.team,
-        placement: matchParticipants.placement,
-        civId: matchParticipants.civId,
-        displayName: players.displayName,
-      })
-      .from(matchParticipants)
-      .leftJoin(players, eq(matchParticipants.playerId, players.id))
-      .where(inArray(matchParticipants.matchId, batch)))
+    rows.push(
+      ...(await db
+        .select({
+          matchId: matchParticipants.matchId,
+          playerId: matchParticipants.playerId,
+          team: matchParticipants.team,
+          placement: matchParticipants.placement,
+          civId: matchParticipants.civId,
+          displayName: players.displayName,
+        })
+        .from(matchParticipants)
+        .leftJoin(players, eq(matchParticipants.playerId, players.id))
+        .where(inArray(matchParticipants.matchId, batch))),
+    )
   }
   return rows
 }
@@ -310,14 +375,43 @@ async function loadPlayerProfile(db: Database, playerId: string): Promise<Player
   }
 }
 
-function buildPlayerHistoryWhere(playerId: string, modeFilter: PlayerHistoryModeFilter, seasonId: string | null) {
-  const conditions = [
-    eq(matchParticipants.playerId, playerId),
-    eq(matches.status, 'completed'),
-  ]
+function buildPlayerHistoryWhere(
+  playerId: string,
+  modeFilter: PlayerHistoryModeFilter,
+  seasonId: string | null,
+  withIds: readonly string[],
+  againstIds: readonly string[],
+) {
+  const conditions = [eq(matchParticipants.playerId, playerId), eq(matches.status, 'completed')]
   if (seasonId) conditions.push(eq(matches.seasonId, seasonId))
   if (modeFilter !== 'all') conditions.push(eq(matches.gameMode, modeFilter))
+  conditions.push(
+    ...participantLineupConditions(matchParticipants.matchId, matchParticipants.team, withIds, againstIds),
+  )
   return and(...conditions)
+}
+
+async function loadPlayerNames(db: Database, playerIds: readonly string[]): Promise<Map<string, string>> {
+  if (playerIds.length === 0) return new Map()
+  const rows = await db
+    .select({ id: players.id, displayName: players.displayName })
+    .from(players)
+    .where(inArray(players.id, [...playerIds]))
+  return new Map(rows.map(row => [row.id, formatPlainPlayerName(row.displayName, row.id)]))
+}
+
+function formatLineupRecordLine(
+  withNames: readonly string[],
+  againstNames: readonly string[],
+  modeLabel: string | null,
+  wins: number,
+  losses: number,
+): string {
+  const parts: string[] = []
+  if (withNames.length > 0) parts.push(`With ${formatNameList(withNames)}`)
+  if (againstNames.length > 0) parts.push(`${parts.length > 0 ? 'against' : 'Against'} ${formatNameList(againstNames)}`)
+  const scope = modeLabel ? `${parts.join(' ')} in ${modeLabel}` : parts.join(' ')
+  return `${scope}: ${formatRecord(wins, losses)}`
 }
 
 function paginateHistoryRows(
@@ -367,7 +461,7 @@ function formatHistoryFields(
   rows: readonly PlayerHistoryTargetRow[],
   participants: readonly PlayerHistoryParticipantRow[],
   targetPlayerId: string,
-): Array<{ name: string, value: string, inline: false }> {
+): Array<{ name: string; value: string; inline: false }> {
   const participantsByMatchId = new Map<string, PlayerHistoryParticipantRow[]>()
   for (const participant of participants) {
     const list = participantsByMatchId.get(participant.matchId) ?? []
@@ -375,12 +469,11 @@ function formatHistoryFields(
     participantsByMatchId.set(participant.matchId, list)
   }
 
-  return rows
-    .map(row => ({
-      name: formatHistoryFieldName(row),
-      value: preserveLeadingIndent(formatPlayerList(row, participantsByMatchId.get(row.matchId) ?? [], targetPlayerId)),
-      inline: false,
-    }))
+  return rows.map(row => ({
+    name: formatHistoryFieldName(row),
+    value: preserveLeadingIndent(formatPlayerList(row, participantsByMatchId.get(row.matchId) ?? [], targetPlayerId)),
+    inline: false,
+  }))
 }
 
 function formatHistoryFieldName(row: PlayerHistoryTargetRow): string {
@@ -405,7 +498,10 @@ function formatPlayerList(
   const grouped = groupParticipantsByTeam(sorted)
   if (grouped.length <= 1) {
     return sorted
-      .map(participant => `${PLAYER_ROW_INDENT}${formatPlacementCode(participant.placement)} ${formatPlayerEntry(participant, row.isOld, targetPlayerId).text}`)
+      .map(
+        participant =>
+          `${PLAYER_ROW_INDENT}${formatPlacementCode(participant.placement)} ${formatPlayerEntry(participant, row.isOld, targetPlayerId).text}`,
+      )
       .join('\n')
   }
 
@@ -413,35 +509,57 @@ function formatPlayerList(
 }
 
 function formatTeamColumns(
-  groups: Array<{ team: number | null, participants: PlayerHistoryParticipantRow[] }>,
+  groups: Array<{ team: number | null; participants: PlayerHistoryParticipantRow[] }>,
   targetPlayerId: string,
   isOld: boolean,
 ): string {
-  const columns = groups.map(group => sortTeamParticipants(group.participants, targetPlayerId).map(participant => formatPlayerEntry(participant, isOld, targetPlayerId)))
-  const columnWidths = columns.slice(0, -1).map(column => Math.max(MIN_TEAM_COLUMN_WIDTH_PX, Math.max(0, ...column.map(entry => entry.visibleWidth)) + INTER_TEAM_COLUMN_GAP_PX))
+  const columns = groups.map(group =>
+    sortTeamParticipants(group.participants, targetPlayerId).map(participant =>
+      formatPlayerEntry(participant, isOld, targetPlayerId),
+    ),
+  )
+  const columnWidths = columns
+    .slice(0, -1)
+    .map(column =>
+      Math.max(
+        MIN_TEAM_COLUMN_WIDTH_PX,
+        Math.max(0, ...column.map(entry => entry.visibleWidth)) + INTER_TEAM_COLUMN_GAP_PX,
+      ),
+    )
   const maxRows = Math.max(0, ...columns.map(column => column.length))
   const lines: string[] = []
 
   for (let rowIndex = 0; rowIndex < maxRows; rowIndex += 1) {
     const cells = columns.map(column => column[rowIndex] ?? null)
-    lines.push(`${PLAYER_ROW_INDENT}${cells.map((cell, index) => {
-      if (index === cells.length - 1) return cell?.text ?? ''
-      return padColumn(cell, columnWidths[index] ?? MIN_TEAM_COLUMN_WIDTH_PX)
-    }).join('')}`.trimEnd())
+    lines.push(
+      `${PLAYER_ROW_INDENT}${cells
+        .map((cell, index) => {
+          if (index === cells.length - 1) return cell?.text ?? ''
+          return padColumn(cell, columnWidths[index] ?? MIN_TEAM_COLUMN_WIDTH_PX)
+        })
+        .join('')}`.trimEnd(),
+    )
   }
 
   return lines.join('\n')
 }
 
-function sortTeamParticipants(participants: readonly PlayerHistoryParticipantRow[], targetPlayerId: string): PlayerHistoryParticipantRow[] {
+function sortTeamParticipants(
+  participants: readonly PlayerHistoryParticipantRow[],
+  targetPlayerId: string,
+): PlayerHistoryParticipantRow[] {
   return [...participants].sort((left, right) => {
     if (left.playerId === targetPlayerId) return -1
     if (right.playerId === targetPlayerId) return 1
-    return formatPlainPlayerName(left.displayName, left.playerId).localeCompare(formatPlainPlayerName(right.displayName, right.playerId))
+    return formatPlainPlayerName(left.displayName, left.playerId).localeCompare(
+      formatPlainPlayerName(right.displayName, right.playerId),
+    )
   })
 }
 
-function groupParticipantsByTeam(participants: readonly PlayerHistoryParticipantRow[]): Array<{ team: number | null, participants: PlayerHistoryParticipantRow[] }> {
+function groupParticipantsByTeam(
+  participants: readonly PlayerHistoryParticipantRow[],
+): Array<{ team: number | null; participants: PlayerHistoryParticipantRow[] }> {
   const groups = new Map<number | null, PlayerHistoryParticipantRow[]>()
   for (const participant of participants) {
     const list = groups.get(participant.team) ?? []
@@ -459,11 +577,17 @@ function sortParticipants(participants: readonly PlayerHistoryParticipantRow[]):
     if (placementDiff !== 0) return placementDiff
     const teamDiff = normalizePlacement(left.team) - normalizePlacement(right.team)
     if (teamDiff !== 0) return teamDiff
-    return formatPlainPlayerName(left.displayName, left.playerId).localeCompare(formatPlainPlayerName(right.displayName, right.playerId))
+    return formatPlainPlayerName(left.displayName, left.playerId).localeCompare(
+      formatPlainPlayerName(right.displayName, right.playerId),
+    )
   })
 }
 
-function formatPlayerEntry(participant: PlayerHistoryParticipantRow, isOld: boolean, targetPlayerId: string): { text: string, visibleWidth: number } {
+function formatPlayerEntry(
+  participant: PlayerHistoryParticipantRow,
+  isOld: boolean,
+  targetPlayerId: string,
+): { text: string; visibleWidth: number } {
   const rawName = formatPlainPlayerName(participant.displayName, participant.playerId)
   const escapedName = escapeMarkdown(rawName)
   const name = participant.playerId === targetPlayerId ? `**${escapedName}**` : escapedName
@@ -473,7 +597,7 @@ function formatPlayerEntry(participant: PlayerHistoryParticipantRow, isOld: bool
   }
 }
 
-function padColumn(entry: { text: string, visibleWidth: number } | null, widthPx: number): string {
+function padColumn(entry: { text: string; visibleWidth: number } | null, widthPx: number): string {
   if (!entry) return formatPadding(widthPx)
   const padWidthPx = Math.max(INTER_TEAM_COLUMN_GAP_PX, widthPx - entry.visibleWidth)
   return `${entry.text}${formatPadding(padWidthPx)}`
@@ -493,7 +617,7 @@ function formatPadding(widthPx: number): string {
 function preserveLeadingIndent(value: string): string {
   return value
     .split('\n')
-    .map(line => line.startsWith(PLAYER_ROW_INDENT) ? `${LEADING_INDENT_GUARD}${line}` : line)
+    .map(line => (line.startsWith(PLAYER_ROW_INDENT) ? `${LEADING_INDENT_GUARD}${line}` : line))
     .join('\n')
 }
 
@@ -511,7 +635,8 @@ function estimateNaturalNameAdjustment(value: string): number {
   if (spaceCount > 0 && isSpacedInitialism(value)) return spaceCount * INITIALISM_SPACE_EXTRA_WIDTH
   if (spaceCount > 0) return spaceCount * NAME_SPACE_EXTRA_WIDTH
   if (/^[A-Za-z0-9]+$/u.test(value)) return estimateAlnumNameAdjustment(chars.length)
-  if (/^[A-Za-z0-9_-]+$/u.test(value)) return estimateCompoundNameAdjustment(chars.length, chars.filter(char => char === '_' || char === '-').length)
+  if (/^[A-Za-z0-9_-]+$/u.test(value))
+    return estimateCompoundNameAdjustment(chars.length, chars.filter(char => char === '_' || char === '-').length)
   return 0
 }
 
@@ -523,7 +648,10 @@ function estimateAlnumNameAdjustment(length: number): number {
 }
 
 function estimateCompoundNameAdjustment(length: number, separatorCount: number): number {
-  return Math.max(0, length - COMPOUND_NAME_LENGTH_BASE) * COMPOUND_NAME_LENGTH_EXTRA_WIDTH + separatorCount * COMPOUND_NAME_SEPARATOR_EXTRA_WIDTH
+  return (
+    Math.max(0, length - COMPOUND_NAME_LENGTH_BASE) * COMPOUND_NAME_LENGTH_EXTRA_WIDTH +
+    separatorCount * COMPOUND_NAME_SEPARATOR_EXTRA_WIDTH
+  )
 }
 
 function isSpacedInitialism(value: string): boolean {
@@ -549,23 +677,23 @@ function estimateCharacterWidth(char: string): number {
 
 function isEmojiLikeCharacter(char: string): boolean {
   const codePoint = char.codePointAt(0) ?? 0
-  return (codePoint >= 0x1F1E6 && codePoint <= 0x1FAFF)
+  return codePoint >= 0x1f1e6 && codePoint <= 0x1faff
 }
 
 function isHangulCharacter(char: string): boolean {
   const codePoint = char.codePointAt(0) ?? 0
-  return (codePoint >= 0x1100 && codePoint <= 0x11FF) || (codePoint >= 0xAC00 && codePoint <= 0xD7AF)
+  return (codePoint >= 0x1100 && codePoint <= 0x11ff) || (codePoint >= 0xac00 && codePoint <= 0xd7af)
 }
 
 function isWideNameCharacter(char: string): boolean {
   const codePoint = char.codePointAt(0) ?? 0
   return (
-    (codePoint >= 0x1100 && codePoint <= 0x11FF)
-    || (codePoint >= 0x2E80 && codePoint <= 0xA4CF)
-    || (codePoint >= 0xAC00 && codePoint <= 0xD7AF)
-    || (codePoint >= 0xF900 && codePoint <= 0xFAFF)
-    || (codePoint >= 0xFF01 && codePoint <= 0xFF60)
-    || (codePoint >= 0xFFE0 && codePoint <= 0xFFE6)
+    (codePoint >= 0x1100 && codePoint <= 0x11ff) ||
+    (codePoint >= 0x2e80 && codePoint <= 0xa4cf) ||
+    (codePoint >= 0xac00 && codePoint <= 0xd7af) ||
+    (codePoint >= 0xf900 && codePoint <= 0xfaff) ||
+    (codePoint >= 0xff01 && codePoint <= 0xff60) ||
+    (codePoint >= 0xffe0 && codePoint <= 0xffe6)
   )
 }
 
@@ -573,19 +701,16 @@ function normalizePlacement(value: number | null): number {
   return value == null ? Number.MAX_SAFE_INTEGER : value
 }
 
-function formatPlacementCode(placement: number | null): string {
-  if (placement == null) return '`#? `'
-  return `\`${`#${placement}`.padEnd(3, ' ')}\``
-}
-
 function formatRatingChange(row: PlayerHistoryTargetRow): string {
   if (row.isTournament) return `${formatTournamentResultEmoji(row.placement)} \`Tournament\``
   if (getStoredGameModeContext(row.gameMode, row.draftData)?.civBlitz) return formatUnrankedResultMarker(row.placement)
+  const publicChange = formatPublicRatingSnapshotChange(row)
+  if (publicChange != null) return publicChange
   if (
-    row.ratingBeforeMu == null
-    || row.ratingBeforeSigma == null
-    || row.ratingAfterMu == null
-    || row.ratingAfterSigma == null
+    row.ratingBeforeMu == null ||
+    row.ratingBeforeSigma == null ||
+    row.ratingAfterMu == null ||
+    row.ratingAfterSigma == null
   ) {
     return '` ? ` ❔ `(   ?)`'
   }
@@ -593,11 +718,6 @@ function formatRatingChange(row: PlayerHistoryTargetRow): string {
   const before = displayRating(row.ratingBeforeMu, row.ratingBeforeSigma)
   const after = displayRating(row.ratingAfterMu, row.ratingAfterSigma)
   return formatDisplayRatingChange(before, after)
-}
-
-function formatTournamentResultEmoji(placement: number | null): string {
-  if (placement == null) return '❔'
-  return placement === 1 ? '📈' : '📉'
 }
 
 function formatHistoryModeLabel(row: PlayerHistoryTargetRow): string {
@@ -615,30 +735,23 @@ function formatLeaderIcon(civId: string | null, isOld: boolean): string {
   return leaderEmojiMention(civId) ?? '▫️'
 }
 
-function formatHistoryFooter(playerName: string, pageIndex: number, pageCount: number, totalRows: number, rowCount: number, pageStartIndex: number): string {
+function formatHistoryFooter(
+  playerName: string,
+  pageIndex: number,
+  pageCount: number,
+  totalRows: number,
+  rowCount: number,
+  pageStartIndex: number,
+): string {
   if (totalRows <= 0) return `${playerName} - Page 1/1 - 0 matches`
   const start = pageStartIndex + 1
   const end = start + rowCount - 1
   return `${playerName} - Page ${pageIndex + 1}/${pageCount} - ${start}-${end} of ${totalRows}`
 }
 
-function formatPlainPlayerName(displayName: string | null, playerId: string): string {
-  const normalized = displayName?.replace(/\s+/g, ' ').trim()
-  return normalized && normalized.length > 0 ? normalized : playerId
-}
-
 function normalizePageSize(value: number | undefined): number {
   if (value == null || !Number.isFinite(value)) return PLAYER_HISTORY_PAGE_SIZE
   return Math.max(PLAYER_HISTORY_PAGE_SIZE, Math.floor(value))
-}
-
-function escapeMarkdown(value: string): string {
-  return value.replace(/([\\*_`~|])/g, '\\$1')
-}
-
-function normalizeCount(value: unknown): number {
-  const numeric = typeof value === 'number' ? value : Number(value ?? 0)
-  return Number.isFinite(numeric) ? Math.max(0, Math.round(numeric)) : 0
 }
 
 function chunk<T>(values: T[], size: number): T[][] {

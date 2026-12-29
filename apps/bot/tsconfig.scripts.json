@@ -1,0 +1,27 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": ["@cloudflare/workers-types", "node", "bun"]
+  },
+  "include": [
+    "src/globals.d.ts",
+    "scripts/activity-features.ts",
+    "scripts/backfill-civ-leaderboard.ts",
+    "scripts/game-analysis-worker.ts",
+    "scripts/benchmarks.ts",
+    "scripts/backfill-player-civ-stats.ts",
+    "scripts/backfill-tournament-trophies.ts",
+    "scripts/generate-tournament-emoji-icons.ts",
+    "scripts/kv-local.ts",
+    "scripts/local-storage.ts",
+    "scripts/maintenance-cloudflare.ts",
+    "scripts/prepare-rating-read-models.ts",
+    "scripts/preview-rank-role-updates.ts",
+    "scripts/rank-role-preview.ts",
+    "scripts/seed-dev-leaders.ts",
+    "scripts/voice-snapshot.ts",
+    "tests/maintenance-targets.test.ts",
+    "tests/scripts/rank-role-preview.test.ts",
+    "tests/scripts/development-script-options.test.ts"
+  ]
+}

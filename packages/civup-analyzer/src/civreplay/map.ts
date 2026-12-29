@@ -1,20 +1,17 @@
 import { CivReplayStateReader } from './state-reader.ts'
 
 const MAP_BEGIN = [
-  0x0A, 0, 0, 0,
-  0x0B, 0, 0, 0,
-  0x0C, 0, 0, 0,
-  0x0D, 0, 0, 0,
-  0x0E, 0, 0, 0,
-  0x0F, 0, 0, 0,
-  0x06, 0, 0, 0,
+  0x0a, 0, 0, 0, 0x0b, 0, 0, 0, 0x0c, 0, 0, 0, 0x0d, 0, 0, 0, 0x0e, 0, 0, 0, 0x0f, 0, 0, 0, 0x06, 0, 0, 0,
 ] as const
+
+const edgeCounts = Array.from({ length: 64 }, (_, mask) => mask.toString(2).split('1').length - 1)
 
 export interface CivReplayMapSnapshot {
   startOffset: number
   endOffset: number
   width: number
   height: number | null
+  wrapX?: boolean
   tileCount: number
   tiles: CivReplayMapTileSnapshot[]
   ownedTileCount: number
@@ -42,6 +39,7 @@ export interface CivReplayMapTileSnapshot {
   road: number
   roadLevel: number
   appeal: number
+  riverEdges?: number
   pillage: number
   found: number
   cityId: number | null
@@ -66,9 +64,12 @@ export function parseCivReplayMap(bytes: Uint8Array): CivReplayMapSnapshot {
 
   reader.skip(4)
   summary.width = reader.readU32()
-  summary.height = summary.width > 0 && summary.tileCount % summary.width === 0
-    ? summary.tileCount / summary.width
-    : null
+  summary.height =
+    summary.width > 0 && summary.tileCount % summary.width === 0 ? summary.tileCount / summary.width : null
+  if (reader.length >= reader.offset + 12 && reader.peekU32() === summary.height) {
+    const wrapX = reader.peekU32(reader.offset + 4)
+    if (wrapX <= 1 && reader.peekU32(reader.offset + 8) === 0) summary.wrapX = wrapX === 1
+  }
   for (const tile of summary.tiles) {
     tile.x = summary.width > 0 ? tile.index % summary.width : tile.index
     tile.y = summary.width > 0 ? Math.floor(tile.index / summary.width) : 0
@@ -77,7 +78,11 @@ export function parseCivReplayMap(bytes: Uint8Array): CivReplayMapSnapshot {
   return summary
 }
 
-function parseTile(reader: CivReplayStateReader, summary: CivReplayMapSnapshot, index: number): CivReplayMapTileSnapshot {
+function parseTile(
+  reader: CivReplayStateReader,
+  summary: CivReplayMapSnapshot,
+  index: number,
+): CivReplayMapTileSnapshot {
   reader.readU32()
   reader.readU32()
 
@@ -104,8 +109,8 @@ function parseTile(reader: CivReplayStateReader, summary: CivReplayMapSnapshot, 
 
   const appeal = reader.readI16()
   reader.skip(3)
-  reader.readU8()
-  reader.readU8()
+  const riverCount = reader.readU8()
+  const riverEdges = reader.readU8()
   reader.readU8()
   const pillage = reader.readU8()
   if (pillage) summary.pillagedTileCount += 1
@@ -135,16 +140,16 @@ function parseTile(reader: CivReplayStateReader, summary: CivReplayMapSnapshot, 
     reader.readU8()
     const wonderRaw = reader.readU32()
 
-    cityId = city !== 0xFFFF ? city : null
-    cityToken = cityTokenRaw !== 0xFFFF ? cityTokenRaw : null
-    ownershipToken = ownershipTokenRaw !== 0xFFFFFFFF ? ownershipTokenRaw : null
-    districtId = district !== 0xFFFF ? district : null
-    districtToken = districtTokenRaw !== 0xFFFF ? districtTokenRaw : null
-    wonder = wonderRaw !== 0xFFFFFFFF ? wonderRaw : null
+    cityId = city !== 0xffff ? city : null
+    cityToken = cityTokenRaw !== 0xffff ? cityTokenRaw : null
+    ownershipToken = ownershipTokenRaw !== 0xffffffff ? ownershipTokenRaw : null
+    districtId = district !== 0xffff ? district : null
+    districtToken = districtTokenRaw !== 0xffff ? districtTokenRaw : null
+    wonder = wonderRaw !== 0xffffffff ? wonderRaw : null
 
-    if (city !== 0xFFFF) summary.cityTileCount += 1
-    if (district !== 0xFFFF) summary.districtTileCount += 1
-    if (wonderRaw !== 0xFFFFFFFF) summary.wonderTileCount += 1
+    if (city !== 0xffff) summary.cityTileCount += 1
+    if (district !== 0xffff) summary.districtTileCount += 1
+    if (wonderRaw !== 0xffffffff) summary.wonderTileCount += 1
   }
 
   return {
@@ -159,6 +164,7 @@ function parseTile(reader: CivReplayStateReader, summary: CivReplayMapSnapshot, 
     road,
     roadLevel,
     appeal,
+    riverEdges: edgeCounts[riverEdges] === riverCount ? riverEdges : undefined,
     pillage,
     found,
     cityId,

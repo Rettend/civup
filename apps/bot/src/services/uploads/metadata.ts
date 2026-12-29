@@ -1,9 +1,13 @@
 import type { Env } from '../../env.ts'
 import type { ZipByteReader } from '@civup/civ6-save-metadata'
-import { createAutosaveZipIndex, parseCiv6SaveMetadata, parseZipEntriesFromReader, pickLatestAutosaveZipEntry, readZipEntryDataFromReader } from '@civup/civ6-save-metadata'
+import { eq } from 'drizzle-orm'
+import {
+  parseAutosaveZipIndexFromReader,
+  parseCiv6SaveMetadata,
+  readZipEntryDataFromReader,
+} from '@civup/civ6-save-metadata'
 import { autosaveUploads, createDb } from '@civup/db'
 import { betaLeaderDataVersionLabel, liveLeaderDataVersionLabel } from '@civup/game'
-import { eq } from 'drizzle-orm'
 
 export const AUTOSAVE_METADATA_PARSE_CONCURRENCY = 1
 
@@ -37,7 +41,11 @@ export async function runAutosaveMetadataParseQueue(
   await Promise.all(Array.from({ length: workerCount }, worker))
 }
 
-export async function parseAndStoreAutosaveUploadMetadata(env: Env['Bindings'], uploadId: string, key: string): Promise<void> {
+export async function parseAndStoreAutosaveUploadMetadata(
+  env: Env['Bindings'],
+  uploadId: string,
+  key: string,
+): Promise<void> {
   const db = createDb(env.DB)
   try {
     const bucket = env.AUTOSAVE_UPLOADS
@@ -47,9 +55,8 @@ export async function parseAndStoreAutosaveUploadMetadata(env: Env['Bindings'], 
     if (!object) throw new Error('Upload object not found')
 
     const reader = createR2ZipReader(bucket, key, object.size)
-    const zipEntries = await parseZipEntriesFromReader(reader)
-    const zipIndex = createAutosaveZipIndex(zipEntries)
-    const latestSave = pickLatestAutosaveZipEntry(zipEntries)
+    const zipIndex = await parseAutosaveZipIndexFromReader(reader, { includeEntries: true })
+    const latestSave = zipIndex.saveEntries?.at(-1)
     if (!latestSave) throw new Error('No .Civ6Save entries found in zip')
 
     const saveBytes = await readZipEntryDataFromReader(reader, latestSave)
@@ -86,8 +93,7 @@ export async function parseAndStoreAutosaveUploadMetadata(env: Env['Bindings'], 
       bbgTitle: metadata.bbgTitle,
       bbgVersion,
     })
-  }
-  catch (error) {
+  } catch (error) {
     const message = error instanceof Error && error.message.trim().length > 0 ? error.message : 'Parse failed'
     console.warn('[autosave-parse] failed', { id: uploadId, key, error: message })
     await db
@@ -117,6 +123,10 @@ function resolveBbgVersion(detected: boolean, title: string | null, parsedVersio
 }
 
 function normalizeMetadataValue(value: string | null | undefined): string | null {
-  const normalized = value?.trim().replace(/[^\x20-\x7E]/g, '_').slice(0, 200) ?? ''
+  const normalized =
+    value
+      ?.trim()
+      .replace(/[^\x20-\x7E]/g, '_')
+      .slice(0, 200) ?? ''
   return normalized.length > 0 ? normalized : null
 }

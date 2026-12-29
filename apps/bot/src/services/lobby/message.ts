@@ -1,31 +1,12 @@
 import type { LobbySessionProjectionOptions } from './mutations.ts'
 import type { LobbyState } from './types.ts'
 import { createChannelMessage, editChannelMessage, isDiscordApiError } from '../discord/index.ts'
+import { matchVoiceLinksForMessage, withMatchVoiceLinks } from '../match-voice/index.ts'
 import { setLobbyMessage } from './mutations.ts'
-import { getLobbyById } from './store.ts'
 
 interface LobbyRenderPayload {
   embeds: unknown[]
   components?: unknown
-}
-
-export function canApplyQueuedLobbyMessageUpdate(
-  expectedLobby: Pick<LobbyState, 'id' | 'revision' | 'status' | 'messageId'>,
-  currentLobby: Pick<LobbyState, 'id' | 'revision' | 'status' | 'messageId'> | null,
-): currentLobby is Pick<LobbyState, 'id' | 'revision' | 'status' | 'messageId'> {
-  if (!currentLobby) return false
-  return currentLobby.id === expectedLobby.id
-    && currentLobby.revision === expectedLobby.revision
-    && currentLobby.status === expectedLobby.status
-    && currentLobby.messageId === expectedLobby.messageId
-}
-
-export async function getCurrentLobbyForQueuedMessageUpdate(
-  kv: KVNamespace,
-  expectedLobby: Pick<LobbyState, 'id' | 'revision' | 'status' | 'messageId'>,
-): Promise<LobbyState | null> {
-  const currentLobby = await getLobbyById(kv, expectedLobby.id)
-  return canApplyQueuedLobbyMessageUpdate(expectedLobby, currentLobby) ? currentLobby : null
 }
 
 /**
@@ -38,31 +19,35 @@ export async function upsertLobbyMessage(
   payload: LobbyRenderPayload,
   options?: LobbySessionProjectionOptions,
 ): Promise<LobbyState> {
-  try {
-    await editChannelMessage(token, lobby.channelId, lobby.messageId, {
-      content: null,
-      embeds: payload.embeds,
-      components: payload.components,
-      allowed_mentions: { parse: [] },
-    })
-    return lobby
+  if (!lobby.channelId) return lobby
+  const embeds = withMatchVoiceLinks(payload.embeds, await matchVoiceLinksForMessage(kv, lobby))
+  if (lobby.messageId) {
+    try {
+      await editChannelMessage(token, lobby.channelId, lobby.messageId, {
+        content: null,
+        embeds,
+        components: payload.components,
+        allowed_mentions: { parse: [] },
+      })
+      return lobby
+    } catch (error) {
+      if (!isDiscordApiError(error, 404)) throw error
+    }
   }
-  catch (error) {
-    if (!isDiscordApiError(error, 404)) throw error
+  const created = await createChannelMessage(token, lobby.channelId, {
+    embeds,
+    components: payload.components,
+    allowed_mentions: { parse: [] },
+  })
 
-    const created = await createChannelMessage(token, lobby.channelId, {
-      embeds: payload.embeds,
-      components: payload.components,
-      allowed_mentions: { parse: [] },
-    })
-
-    const updated = await setLobbyMessage(kv, lobby.id, lobby.channelId, created.id, options)
-    return updated ?? {
+  const updated = await setLobbyMessage(kv, lobby.id, lobby.channelId, created.id, options)
+  return (
+    updated ?? {
       ...lobby,
       messageId: created.id,
       updatedAt: Date.now(),
     }
-  }
+  )
 }
 
 /** Create a fresh message for the lobby and rebind the stored message ID. */
@@ -72,11 +57,11 @@ export async function repostLobbyMessage(
   lobby: LobbyState,
   payload: LobbyRenderPayload,
   options?: LobbySessionProjectionOptions,
-): Promise<{ lobby: LobbyState, previousMessageId: string }> {
+): Promise<{ lobby: LobbyState; previousMessageId: string | null }> {
   const previousMessageId = lobby.messageId
+  if (!lobby.channelId) return { lobby, previousMessageId }
   const created = await createChannelMessage(token, lobby.channelId, {
-    content: null,
-    embeds: payload.embeds,
+    embeds: withMatchVoiceLinks(payload.embeds, await matchVoiceLinksForMessage(kv, lobby)),
     components: payload.components,
     allowed_mentions: { parse: [] },
   })

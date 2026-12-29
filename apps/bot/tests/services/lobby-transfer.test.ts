@@ -1,7 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 import { getLobbyForUser } from '../../src/services/activity/index.ts'
 import { leaveOpenLobbyForLobbyJoin } from '../../src/services/lobby/transfer.ts'
-import { createLobby, getLobbyById, getTestLobbyRuntime, setLobbyMemberPlayerIds, setLobbySlots } from '../helpers/lobby-runtime.ts'
+import {
+  createLobby,
+  getLobbyById,
+  getTestLobbyRuntime,
+  setLobbyMemberPlayerIds,
+  setLobbySlots,
+} from '../helpers/lobby-runtime.ts'
 import { seedRosterEntry as addToQueue } from '../helpers/session-roster.ts'
 import { createTrackedKv } from '../helpers/tracked-kv.ts'
 
@@ -92,7 +98,6 @@ describe('lobby transfer', () => {
         mode: '1v1',
       },
     })
-    expect('deferredSource' in result && result.deferredSource).toBe(false)
     expect(await getLobbyForUser(runtime.db, 'host-1')).toBeNull()
     expect((await getLobbyById(kv, sourceLobby.id))?.status).toBe('cancelled')
   })

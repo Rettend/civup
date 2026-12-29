@@ -2,12 +2,13 @@ import type { GameMode } from './types.ts'
 import { isTeamMode } from './mode.ts'
 import { createSeededRandom } from './random.ts'
 
-export const MAP_TYPE_IDS = ['standard', 'east-vs-west', 'random'] as const
+export const MAP_TYPE_IDS = ['standard', 'east-vs-west', 'close-teammates', 'random'] as const
 export type MapTypeId = (typeof MAP_TYPE_IDS)[number]
 
 export const MAP_SCRIPT_IDS = [
   'pangaea-ultima',
   'pangaea-ultima-no-wrap',
+  'mesopotamia',
   'seven-seas',
   'rich-highlands',
   'rich-riverlands',
@@ -17,27 +18,37 @@ export const MAP_SCRIPT_IDS = [
   'inland-sea',
   'continents',
   'random',
+  'pangaea',
 ] as const
 export type MapScriptId = (typeof MAP_SCRIPT_IDS)[number]
 
-export const MAP_VOTE_MAP_IDS = [
-  'random',
-  'pangaea-ultima',
-  'pangaea-ultima-no-wrap',
-  'pangaea-ultima-east-vs-west',
-  'pangaea-ultima-no-wrap-east-vs-west',
-  'seven-seas',
-  'rich-highlands',
-  'rich-riverlands',
-  'lakes',
-  'tilted-axis',
-  'primordial',
-  'inland-sea',
-  'inland-sea-east-vs-west',
-  'continents',
-  'continents-east-vs-west',
-] as const
-export type MapVoteMapId = (typeof MAP_VOTE_MAP_IDS)[number]
+export type MapVotePosition = Exclude<MapTypeId, 'random'>
+
+const both = ['east-vs-west', 'close-teammates'] as const
+const extraPositions = {
+  'random': [],
+  'pangaea-ultima': both,
+  'pangaea-ultima-no-wrap': both,
+  'mesopotamia': both,
+  'seven-seas': [],
+  'rich-highlands': both,
+  'rich-riverlands': both,
+  'lakes': ['close-teammates'],
+  'tilted-axis': [],
+  'primordial': [],
+  'inland-sea': both,
+  'continents': both,
+  'pangaea': both,
+} as const satisfies Record<MapScriptId, readonly MapVotePosition[]>
+
+type ExtraPosition<M extends MapScriptId> = (typeof extraPositions)[M][number]
+export type MapVoteMapId = MapScriptId | { [M in MapScriptId]: `${M}-${ExtraPosition<M>}` }[MapScriptId]
+
+export interface MapVotePositionOption {
+  id: MapVotePosition
+  name: string
+  badge: string
+}
 
 export interface MapTypeOption {
   id: MapTypeId
@@ -64,8 +75,13 @@ export interface MapVoteMapOption {
   icon?: string
 }
 
+export interface MapVotePick {
+  map: MapScriptId
+  position: MapVotePosition
+}
+
 export interface MapVoteSelection {
-  maps: MapVoteMapId[]
+  maps: MapVotePick[]
 }
 
 export interface RevealedMapVoteSeatBallot extends MapVoteSelection {
@@ -97,6 +113,7 @@ export interface RankedChoiceRound<T extends string> {
 export interface ResolvedMapVoteResult {
   mapType: Exclude<MapTypeId, 'random'>
   mapScript: Exclude<MapScriptId, 'random'>
+  positionTally?: { position: MapVotePosition; votes: number }[]
   winningSeatCount: number
   seed: string
   mapTypeWinner: MapTypeId
@@ -115,6 +132,7 @@ export interface MapVoteSnapshot {
   phase: MapVotePhase
   endsAt: number | null
   selection: MapVoteSelection | null
+  teammatePicks?: Record<number, MapVotePick[]>
   hasConfirmed: boolean
   confirmedSeatIndices: number[]
   revealedVotes: RevealedMapVoteSeatBallot[] | null
@@ -145,39 +163,29 @@ export const MAX_MAP_VOTE_MAP_SCRIPT_PICKS = MAX_MAP_VOTE_MAP_PICKS
 export const MAP_TYPES: readonly MapTypeOption[] = [
   { id: 'standard', name: 'Standard', description: 'Teams scattered across the map' },
   { id: 'east-vs-west', name: 'East vs West', description: 'Teams on opposite sides' },
+  { id: 'close-teammates', name: 'Close teammates', description: 'Teammates start near each other' },
   { id: 'random', name: 'Random', description: 'Picks one at random' },
 ]
 
 export const MAP_SCRIPTS: readonly MapScriptOption[] = [
-  { id: 'pangaea-ultima', name: 'Pangaea Ultima', hint: 'Wrap', imageUrl: '/assets/maps/Map_Pangaea.webp' },
-  { id: 'pangaea-ultima-no-wrap', name: 'Pangaea Ultima', hint: 'No Wrap', imageUrl: '/assets/maps/Map_Pangaea.webp' },
+  { id: 'pangaea-ultima', name: 'Pangaea Ultima', hint: 'Wrap', imageUrl: '/assets/maps/Map_Pangaea_Ultima.webp' },
+  {
+    id: 'pangaea-ultima-no-wrap',
+    name: 'Pangaea Ultima',
+    hint: 'No Wrap',
+    imageUrl: '/assets/maps/Map_Pangaea_Ultima.webp',
+  },
+  { id: 'mesopotamia', name: 'Mesopotamia', imageUrl: '/assets/maps/Map_Mesopotamia.webp' },
   { id: 'seven-seas', name: 'Seven Seas', imageUrl: '/assets/maps/Map_Seven_Seas.webp' },
-  { id: 'rich-highlands', name: 'Rich Highlands', imageUrl: '/assets/maps/Map_4_Leaf.webp' },
-  { id: 'rich-riverlands', name: 'Rich Riverlands', imageUrl: '/assets/maps/Map_4_Leaf.webp' },
+  { id: 'rich-highlands', name: 'Rich Highlands', imageUrl: '/assets/maps/Map_Rich_Highlands.webp' },
+  { id: 'rich-riverlands', name: 'Rich Riverlands', imageUrl: '/assets/maps/Map_Rich_Riverlands.webp' },
   { id: 'lakes', name: 'Lakes', imageUrl: '/assets/maps/Map_Lakes.webp' },
   { id: 'tilted-axis', name: 'Tilted Axis', imageUrl: '/assets/maps/Map_Tilted_Axis.webp' },
   { id: 'primordial', name: 'Primordial', imageUrl: '/assets/maps/Map_Primodial.webp' },
   { id: 'inland-sea', name: 'Inland Sea', imageUrl: '/assets/maps/Map_Inland_Sea.webp' },
   { id: 'continents', name: 'Continents', imageUrl: '/assets/maps/Map_Continents.webp' },
   { id: 'random', name: 'Random', icon: 'i-ph-dice-five-bold' },
-]
-
-export const MAP_VOTE_MAPS: readonly MapVoteMapOption[] = [
-  { id: 'random', name: 'Random', mapType: 'random', mapScript: 'random', icon: 'i-ph-dice-five-bold' },
-  { id: 'pangaea-ultima', name: 'Pangaea Ultima', mapType: 'standard', mapScript: 'pangaea-ultima', badgeLeft: 'Wrap', imageUrl: '/assets/maps/Map_Pangaea.webp' },
-  { id: 'pangaea-ultima-no-wrap', name: 'Pangaea Ultima', mapType: 'standard', mapScript: 'pangaea-ultima-no-wrap', badgeLeft: 'No Wrap', imageUrl: '/assets/maps/Map_Pangaea.webp' },
-  { id: 'pangaea-ultima-east-vs-west', name: 'Pangaea Ultima', mapType: 'east-vs-west', mapScript: 'pangaea-ultima', badgeLeft: 'Wrap', badgeRight: 'EvW', imageUrl: '/assets/maps/Map_Pangaea.webp' },
-  { id: 'pangaea-ultima-no-wrap-east-vs-west', name: 'Pangaea Ultima', mapType: 'east-vs-west', mapScript: 'pangaea-ultima-no-wrap', badgeLeft: 'No Wrap', badgeRight: 'EvW', imageUrl: '/assets/maps/Map_Pangaea.webp' },
-  { id: 'seven-seas', name: 'Seven Seas', mapType: 'standard', mapScript: 'seven-seas', imageUrl: '/assets/maps/Map_Seven_Seas.webp' },
-  { id: 'rich-highlands', name: 'Rich Highlands', mapType: 'standard', mapScript: 'rich-highlands', imageUrl: '/assets/maps/Map_4_Leaf.webp' },
-  { id: 'rich-riverlands', name: 'Rich Riverlands', mapType: 'standard', mapScript: 'rich-riverlands', imageUrl: '/assets/maps/Map_4_Leaf.webp' },
-  { id: 'lakes', name: 'Lakes', mapType: 'standard', mapScript: 'lakes', imageUrl: '/assets/maps/Map_Lakes.webp' },
-  { id: 'tilted-axis', name: 'Tilted Axis', mapType: 'standard', mapScript: 'tilted-axis', imageUrl: '/assets/maps/Map_Tilted_Axis.webp' },
-  { id: 'primordial', name: 'Primordial', mapType: 'standard', mapScript: 'primordial', imageUrl: '/assets/maps/Map_Primodial.webp' },
-  { id: 'inland-sea', name: 'Inland Sea', mapType: 'standard', mapScript: 'inland-sea', imageUrl: '/assets/maps/Map_Inland_Sea.webp' },
-  { id: 'inland-sea-east-vs-west', name: 'Inland Sea', mapType: 'east-vs-west', mapScript: 'inland-sea', badgeRight: 'EvW', imageUrl: '/assets/maps/Map_Inland_Sea.webp' },
-  { id: 'continents', name: 'Continents', mapType: 'standard', mapScript: 'continents', imageUrl: '/assets/maps/Map_Continents.webp' },
-  { id: 'continents-east-vs-west', name: 'Continents', mapType: 'east-vs-west', mapScript: 'continents', badgeRight: 'EvW', imageUrl: '/assets/maps/Map_Continents.webp' },
+  { id: 'pangaea', name: 'Pangaea', imageUrl: '/assets/maps/Map_Pangaea.webp' },
 ]
 
 export const MAP_TYPE_BY_ID: Record<MapTypeId, MapTypeOption> = Object.fromEntries(
@@ -187,6 +195,52 @@ export const MAP_TYPE_BY_ID: Record<MapTypeId, MapTypeOption> = Object.fromEntri
 export const MAP_SCRIPT_BY_ID: Record<MapScriptId, MapScriptOption> = Object.fromEntries(
   MAP_SCRIPTS.map(option => [option.id, option]),
 ) as Record<MapScriptId, MapScriptOption>
+
+export const MAP_VOTE_POSITIONS: readonly MapVotePositionOption[] = [
+  { id: 'standard', name: MAP_TYPE_BY_ID.standard.name, badge: 'Stnd' },
+  { id: 'east-vs-west', name: MAP_TYPE_BY_ID['east-vs-west'].name, badge: 'EvW' },
+  { id: 'close-teammates', name: MAP_TYPE_BY_ID['close-teammates'].name, badge: 'Close' },
+]
+
+const tiles = (Object.keys(extraPositions) as MapScriptId[]).map(id => {
+  const { name, hint, imageUrl, icon } = MAP_SCRIPT_BY_ID[id]
+  return {
+    id,
+    name,
+    mapScript: id,
+    mapType: id === 'random' ? 'random' : 'standard',
+    badgeLeft: hint,
+    imageUrl,
+    icon,
+  } as const
+})
+
+export function getMapVoteTiles(mode: GameMode, options: { redDeath?: boolean } = {}) {
+  return isMapVoteSupportedForMode(mode, options) ? tiles : []
+}
+
+export function getMapVotePositions(map: MapScriptId, mode?: GameMode): MapVotePositionOption[] {
+  const supported: readonly MapVotePosition[] = extraPositions[map]
+  return MAP_VOTE_POSITIONS.filter(({ id }) => {
+    if (id === 'standard') return true
+    if (mode === 'ffa' || !supported.includes(id)) return false
+    return id !== 'close-teammates' || mode !== '1v1'
+  })
+}
+
+export const MAP_VOTE_MAPS: readonly MapVoteMapOption[] = tiles.flatMap(tile =>
+  getMapVotePositions(tile.id).map(({ id, badge }) =>
+    id === 'standard'
+      ? tile
+      : {
+          ...tile,
+          id: `${tile.id}-${id}` as MapVoteMapId,
+          mapType: id,
+          badgeRight: badge,
+        },
+  ),
+)
+export const MAP_VOTE_MAP_IDS: readonly MapVoteMapId[] = MAP_VOTE_MAPS.map(option => option.id)
 
 export const MAP_VOTE_MAP_BY_ID: Record<MapVoteMapId, MapVoteMapOption> = Object.fromEntries(
   MAP_VOTE_MAPS.map(option => [option.id, option]),
@@ -229,24 +283,30 @@ export function isMapVoteSupportedForMode(mode: GameMode, options: { redDeath?: 
   return mode === 'ffa' || mode === '1v1' || isTeamMode(mode)
 }
 
-export function normalizeMapVoteEnabled(mode: GameMode, enabled: boolean, options: { redDeath?: boolean } = {}): boolean {
+export function normalizeMapVoteEnabled(
+  mode: GameMode,
+  enabled: boolean,
+  options: { redDeath?: boolean } = {},
+): boolean {
   return isMapVoteSupportedForMode(mode, options) && enabled === true
 }
 
-export function formatMapVoteResultLabel(mapType: MapTypeId | null | undefined, mapScript: MapScriptId | null | undefined): string {
+export function formatMapVoteResultLabel(
+  mapType: MapTypeId | null | undefined,
+  mapScript: MapScriptId | null | undefined,
+): string {
   const scriptLabel = formatMapScriptLabel(mapScript)
-  if (!scriptLabel) {
-    if (mapType === 'standard') return 'Stnd'
-    if (mapType === 'east-vs-west') return 'EvW'
-    return mapTypeLabel(mapType)
-  }
-  if (mapType === 'east-vs-west') return `${scriptLabel} EvW`
-  if (mapType === 'standard') return `${scriptLabel} Stnd`
+  const badge = MAP_VOTE_POSITIONS.find(option => option.id === mapType)?.badge
+  if (badge) return scriptLabel ? `${scriptLabel} ${badge}` : badge
+  if (!scriptLabel) return mapTypeLabel(mapType)
   const typeLabel = mapTypeLabel(mapType)
   return typeLabel ? `${typeLabel} ${scriptLabel}` : scriptLabel
 }
 
-export function formatMapVoteResultTitle(mapType: MapTypeId | null | undefined, mapScript: MapScriptId | null | undefined): string {
+export function formatMapVoteResultTitle(
+  mapType: MapTypeId | null | undefined,
+  mapScript: MapScriptId | null | undefined,
+): string {
   const scriptLabel = formatMapScriptLabel(mapScript)
   const typeLabel = mapTypeLabel(mapType)
   if (!scriptLabel) return typeLabel
@@ -258,118 +318,138 @@ export function createMapVoteRng(seed: string): () => number {
   return createSeededRandom(seed)
 }
 
-export function getMapVoteMapIdForResult(mapType: MapTypeId | null | undefined, mapScript: MapScriptId | null | undefined): MapVoteMapId | null {
+export function getMapVoteMapIdForResult(
+  mapType: MapTypeId | null | undefined,
+  mapScript: MapScriptId | null | undefined,
+): MapVoteMapId | null {
   if (mapType === 'random' || mapScript === 'random') return 'random'
   if (!mapType || !mapScript) return null
   return MAP_VOTE_MAP_ID_BY_RESULT[`${mapType}:${mapScript}`] ?? null
 }
 
-export function getMapVoteMapOptionForResult(mapType: MapTypeId | null | undefined, mapScript: MapScriptId | null | undefined): MapVoteMapOption | null {
+export function getMapVoteMapOptionForResult(
+  mapType: MapTypeId | null | undefined,
+  mapScript: MapScriptId | null | undefined,
+): MapVoteMapOption | null {
   const id = getMapVoteMapIdForResult(mapType, mapScript)
-  return id ? MAP_VOTE_MAP_BY_ID[id] ?? null : null
+  return id ? (MAP_VOTE_MAP_BY_ID[id] ?? null) : null
 }
 
 export function pickRandomMapType(rng: () => number, exclude: readonly MapTypeId[] = []): Exclude<MapTypeId, 'random'> {
   return pickRandomId<Exclude<MapTypeId, 'random'>>(
-    MAP_TYPES.map(option => option.id).filter((id): id is Exclude<MapTypeId, 'random'> => id !== 'random' && !exclude.includes(id)),
+    MAP_TYPES.map(option => option.id).filter(
+      (id): id is Exclude<MapTypeId, 'random'> => id !== 'random' && !exclude.includes(id),
+    ),
     'standard',
     rng,
   )
 }
 
-export function pickRandomMapScript(rng: () => number, exclude: readonly MapScriptId[] = []): Exclude<MapScriptId, 'random'> {
+export function pickRandomMapScript(
+  rng: () => number,
+  exclude: readonly MapScriptId[] = [],
+): Exclude<MapScriptId, 'random'> {
   return pickRandomId<Exclude<MapScriptId, 'random'>>(
-    MAP_SCRIPTS.map(option => option.id).filter((id): id is Exclude<MapScriptId, 'random'> => id !== 'random' && !exclude.includes(id)),
+    MAP_SCRIPTS.map(option => option.id).filter(
+      (id): id is Exclude<MapScriptId, 'random'> => id !== 'random' && !exclude.includes(id),
+    ),
     'pangaea-ultima',
     rng,
   )
 }
 
-export function normalizeMapVoteSelection(selection: MapVoteSelection | LegacyMapVoteSelection | null | undefined): MapVoteSelection {
-  const maps = normalizeRankedIds(extractMaps(selection), isMapVoteMapId, MAX_MAP_VOTE_MAP_PICKS)
-  if (maps.length > 0) return { maps }
-  return { maps: normalizeLegacyMapVoteMapIds(selection) }
+export function normalizeMapVoteSelection(
+  selection: LegacyMapVoteSelection | null | undefined,
+  mode?: GameMode,
+): MapVoteSelection {
+  const maps: MapVotePick[] = []
+  function add(map: MapScriptId, position: unknown) {
+    if (maps.some(pick => pick.map === map)) return
+    const option = getMapVotePositions(map, mode).find(option => option.id === position)
+    maps.push({ map, position: option?.id ?? 'standard' })
+  }
+
+  if (Array.isArray(selection?.maps)) {
+    for (const pick of selection.maps) {
+      if (typeof pick === 'string' && isMapVoteMapId(pick)) {
+        const option = MAP_VOTE_MAP_BY_ID[pick]
+        add(option.mapScript, option.mapType)
+      } else if (typeof pick?.map === 'string' && isMapScriptId(pick.map)) {
+        add(pick.map, pick.position)
+      }
+      if (maps.length === MAX_MAP_VOTE_MAP_PICKS) break
+    }
+  }
+  if (maps.length || !selection) return { maps }
+
+  const types = normalizeRankedIds(
+    Array.isArray(selection.mapTypes) ? selection.mapTypes : [selection.mapType],
+    isMapTypeId,
+    MAX_MAP_VOTE_MAP_TYPE_PICKS,
+  )
+  const scripts = normalizeRankedIds(
+    Array.isArray(selection.mapScripts) ? selection.mapScripts : [],
+    isMapScriptId,
+    MAX_MAP_VOTE_MAP_PICKS,
+  )
+  const primary = types.find(type => type !== 'random') ?? 'standard'
+  if (!scripts.length && types.length) scripts.push(types[0] === 'random' ? 'random' : 'pangaea-ultima')
+  for (const script of scripts) add(script, primary)
+  return { maps }
 }
 
-export function isMapVoteSelectionConfirmable(selection: MapVoteSelection | LegacyMapVoteSelection | null | undefined): boolean {
+export function isMapVoteSelectionConfirmable(
+  selection: MapVoteSelection | LegacyMapVoteSelection | null | undefined,
+): boolean {
   if (selection == null) return false
   const normalizedSelection = normalizeMapVoteSelection(selection)
   return normalizedSelection.maps.length > 0
 }
 
-export function resolveMapVoteWinner(votes: readonly (MapVoteSelection | LegacyMapVoteSelection)[], rng: () => number, seed = ''): ResolvedMapVoteResult {
-  const normalizedVotes = votes.map(vote => normalizeMapVoteSelection(vote))
+export function resolveMapVoteWinner(
+  votes: readonly (MapVoteSelection | LegacyMapVoteSelection)[],
+  rng: () => number,
+  seed = '',
+  mode?: GameMode,
+): ResolvedMapVoteResult {
+  const normalizedVotes = votes.map(vote => normalizeMapVoteSelection(vote, mode))
   const mapResult = resolveRankedChoiceElection(
-    normalizedVotes.map(vote => vote.maps),
-    MAP_VOTE_MAPS.map(option => option.id),
+    normalizedVotes.map(vote => vote.maps.map(pick => pick.map)),
+    tiles.map(tile => tile.id),
     'pangaea-ultima',
     rng,
   )
-
-  const resolvedRandomMapId = mapResult.winnerId === 'random' ? pickRandomMapVoteMap(rng) : null
-  const resolvedMapId = resolvedRandomMapId ?? (mapResult.winnerId === 'random' ? 'pangaea-ultima' : mapResult.winnerId)
-  const resolvedOption = MAP_VOTE_MAP_BY_ID[resolvedMapId]
-  const winnerOption = MAP_VOTE_MAP_BY_ID[mapResult.winnerId]
+  const winner = mapResult.winnerId
+  const mapScript = winner === 'random' ? pickRandomMapScript(rng) : winner
+  const positionTally = getMapVotePositions(winner, mode).map(({ id }) => ({
+    position: id,
+    votes: normalizedVotes.filter(vote => vote.maps.some(pick => pick.map === winner && pick.position === id)).length,
+  }))
+  const maxVotes = Math.max(...positionTally.map(entry => entry.votes))
+  const leaders = positionTally.filter(entry => entry.votes === maxVotes).map(entry => entry.position)
+  const mapType =
+    maxVotes === 0 ? 'standard' : leaders.length === 1 ? leaders[0]! : pickRandomId(leaders, 'standard', rng)
 
   return {
-    mapType: resolvedOption.mapType as Exclude<MapTypeId, 'random'>,
-    mapScript: resolvedOption.mapScript as Exclude<MapScriptId, 'random'>,
+    mapType,
+    mapScript,
+    positionTally,
     winningSeatCount: mapResult.finalVotes,
     seed,
-    mapTypeWinner: winnerOption.mapType,
-    mapScriptWinner: winnerOption.mapScript,
+    mapTypeWinner: winner === 'random' ? 'random' : mapType,
+    mapScriptWinner: winner,
     mapTypeRounds: [],
     mapScriptRounds: [],
-    resolvedRandomMapType: resolvedRandomMapId ? resolvedOption.mapType as Exclude<MapTypeId, 'random'> : null,
-    resolvedRandomMapScript: resolvedRandomMapId ? resolvedOption.mapScript as Exclude<MapScriptId, 'random'> : null,
+    resolvedRandomMapType: winner === 'random' ? mapType : null,
+    resolvedRandomMapScript: winner === 'random' ? mapScript : null,
   }
 }
 
-function extractMaps(selection: MapVoteSelection | LegacyMapVoteSelection | null | undefined): readonly unknown[] {
-  return Array.isArray(selection?.maps) ? selection.maps : []
-}
-
-function extractMapTypes(selection: MapVoteSelection | LegacyMapVoteSelection | null | undefined): readonly unknown[] {
-  const legacySelection = selection as LegacyMapVoteSelection | null | undefined
-  if (Array.isArray(legacySelection?.mapTypes)) return legacySelection.mapTypes
-  const legacyMapType = typeof legacySelection?.mapType === 'string' ? legacySelection.mapType : null
-  return legacyMapType != null ? [legacyMapType] : []
-}
-
-function extractMapScripts(selection: MapVoteSelection | LegacyMapVoteSelection | null | undefined): readonly unknown[] {
-  const legacySelection = selection as LegacyMapVoteSelection | null | undefined
-  return Array.isArray(legacySelection?.mapScripts) ? legacySelection.mapScripts : []
-}
-
-function normalizeLegacyMapVoteMapIds(selection: MapVoteSelection | LegacyMapVoteSelection | null | undefined): MapVoteMapId[] {
-  const mapTypes = normalizeRankedIds(extractMapTypes(selection), isMapTypeId, MAX_MAP_VOTE_MAP_TYPE_PICKS)
-  const mapScripts = normalizeRankedIds(extractMapScripts(selection), isMapScriptId, MAX_MAP_VOTE_MAP_PICKS)
-  if (mapTypes.length === 0 && mapScripts.length === 0) return []
-  const primaryType = mapTypes.find(mapType => mapType !== 'random') ?? 'standard'
-
-  if (mapScripts.length === 0) {
-    if (mapTypes[0] === 'random') return ['random']
-    if (primaryType === 'east-vs-west') return ['pangaea-ultima-east-vs-west']
-    if (primaryType === 'standard') return ['pangaea-ultima']
-    return []
-  }
-
-  const maps: MapVoteMapId[] = []
-  for (const mapScript of mapScripts) {
-    const mapId = getLegacyMapVoteMapId(primaryType, mapScript)
-    if (mapId != null && !maps.includes(mapId)) maps.push(mapId)
-    if (maps.length >= MAX_MAP_VOTE_MAP_PICKS) break
-  }
-  return maps
-}
-
-function getLegacyMapVoteMapId(mapType: Exclude<MapTypeId, 'random'>, mapScript: MapScriptId): MapVoteMapId | null {
-  if (mapScript === 'random') return 'random'
-  return getMapVoteMapIdForResult(mapType, mapScript)
-    ?? getMapVoteMapIdForResult('standard', mapScript)
-}
-
-function normalizeRankedIds<T extends string>(values: readonly unknown[], isValid: (value: string | null | undefined) => value is T, limit: number): T[] {
+function normalizeRankedIds<T extends string>(
+  values: readonly unknown[],
+  isValid: (value: string | null | undefined) => value is T,
+  limit: number,
+): T[] {
   const normalized: T[] = []
   for (const value of values) {
     if (typeof value !== 'string' || !isValid(value) || normalized.includes(value)) continue
@@ -397,7 +477,8 @@ function resolveRankedChoiceElection<T extends string>(
 
   for (const ballot of normalizedBallots) {
     const firstChoice = ballot[0]
-    if (firstChoice != null) originalFirstChoiceVotes.set(firstChoice, (originalFirstChoiceVotes.get(firstChoice) ?? 0) + 1)
+    if (firstChoice != null)
+      originalFirstChoiceVotes.set(firstChoice, (originalFirstChoiceVotes.get(firstChoice) ?? 0) + 1)
     for (const candidateId of ballot) totalMentions.set(candidateId, (totalMentions.get(candidateId) ?? 0) + 1)
   }
 
@@ -470,9 +551,10 @@ function resolveRankedChoiceElection<T extends string>(
 
     const lowestVotes = roundTallies[roundTallies.length - 1]?.votes ?? 0
     const lowestIds = roundTallies.filter(tally => tally.votes === lowestVotes).map(tally => tally.id)
-    const tie = lowestIds.length === 1
-      ? { chosenId: lowestIds[0] ?? fallback, tieBreak: null }
-      : breakRankedChoiceTie(lowestIds, 'eliminate', originalFirstChoiceVotes, totalMentions, rng)
+    const tie =
+      lowestIds.length === 1
+        ? { chosenId: lowestIds[0] ?? fallback, tieBreak: null }
+        : breakRankedChoiceTie(lowestIds, 'eliminate', originalFirstChoiceVotes, totalMentions, rng)
 
     rounds.push({
       round: rounds.length + 1,
@@ -497,7 +579,10 @@ function normalizeRankedCandidateBallot<T extends string>(ballot: readonly T[], 
   return ballot.filter((candidateId, index) => allowed.has(candidateId) && ballot.indexOf(candidateId) === index)
 }
 
-function tallyRankedChoiceRound<T extends string>(ballots: readonly (readonly T[])[], remainingCandidateIds: readonly T[]): Map<T, number> {
+function tallyRankedChoiceRound<T extends string>(
+  ballots: readonly (readonly T[])[],
+  remainingCandidateIds: readonly T[],
+): Map<T, number> {
   const remaining = new Set(remainingCandidateIds)
   const tallies = new Map<T, number>()
 
@@ -516,8 +601,12 @@ function breakRankedChoiceTie<T extends string>(
   originalFirstChoiceVotes: ReadonlyMap<T, number>,
   totalMentions: ReadonlyMap<T, number>,
   rng: () => number,
-): { chosenId: T, tieBreak: RankedChoiceTieBreak<T> } {
-  const firstChoiceSorted = chooseRankedChoiceCandidates(candidateIds, candidateId => originalFirstChoiceVotes.get(candidateId) ?? 0, mode)
+): { chosenId: T; tieBreak: RankedChoiceTieBreak<T> } {
+  const firstChoiceSorted = chooseRankedChoiceCandidates(
+    candidateIds,
+    candidateId => originalFirstChoiceVotes.get(candidateId) ?? 0,
+    mode,
+  )
   if (firstChoiceSorted.length === 1) {
     return {
       chosenId: firstChoiceSorted[0]!,
@@ -525,7 +614,11 @@ function breakRankedChoiceTie<T extends string>(
     }
   }
 
-  const totalMentionSorted = chooseRankedChoiceCandidates(firstChoiceSorted, candidateId => totalMentions.get(candidateId) ?? 0, mode)
+  const totalMentionSorted = chooseRankedChoiceCandidates(
+    firstChoiceSorted,
+    candidateId => totalMentions.get(candidateId) ?? 0,
+    mode,
+  )
   if (totalMentionSorted.length === 1) {
     return {
       chosenId: totalMentionSorted[0]!,
@@ -546,11 +639,14 @@ function chooseRankedChoiceCandidates<T extends string>(
   mode: 'eliminate' | 'winner',
 ): T[] {
   if (candidateIds.length === 0) return []
-  const targetMetric = candidateIds.reduce((current, candidateId) => {
-    const nextMetric = metric(candidateId)
-    if (current == null) return nextMetric
-    return mode === 'eliminate' ? Math.min(current, nextMetric) : Math.max(current, nextMetric)
-  }, null as number | null)
+  const targetMetric = candidateIds.reduce(
+    (current, candidateId) => {
+      const nextMetric = metric(candidateId)
+      if (current == null) return nextMetric
+      return mode === 'eliminate' ? Math.min(current, nextMetric) : Math.max(current, nextMetric)
+    },
+    null as number | null,
+  )
   return candidateIds.filter(candidateId => metric(candidateId) === targetMetric)
 }
 
@@ -564,14 +660,6 @@ function formatMapScriptLabel(mapScript: MapScriptId | null | undefined): string
 function mapTypeLabel(mapType: MapTypeId | null | undefined): string {
   if (!mapType) return ''
   return MAP_TYPE_BY_ID[mapType]?.name ?? mapType
-}
-
-function pickRandomMapVoteMap(rng: () => number, exclude: readonly MapVoteMapId[] = []): Exclude<MapVoteMapId, 'random'> {
-  return pickRandomId<Exclude<MapVoteMapId, 'random'>>(
-    MAP_VOTE_MAPS.map(option => option.id).filter((id): id is Exclude<MapVoteMapId, 'random'> => id !== 'random' && !exclude.includes(id)),
-    'pangaea-ultima',
-    rng,
-  )
 }
 
 function pickRandomId<T extends string>(pool: readonly T[], fallback: T, rng: () => number): T {

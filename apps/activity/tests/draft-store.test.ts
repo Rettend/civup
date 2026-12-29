@@ -1,12 +1,24 @@
 import type { DraftState } from '@civup/game'
-import { allFactionIds, createDraft, default2v2, default2v2BlindPick, default4v4, getDraftFormat, isDraftError, processDraftInput } from '@civup/game'
-import { describe, expect, test } from 'bun:test'
+import { createEffect, createRoot, flush, snapshot } from 'solid-js'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import {
+  allFactionIds,
+  createDraft,
+  default2v2,
+  default2v2BlindPick,
+  default4v4,
+  getDraftFormat,
+  isDraftError,
+  processDraftInput,
+} from '@civup/game'
 import {
   canSendPickPreview,
   canSwapLeadersWith,
   currentStep,
   currentStepDuration,
   draftNow,
+  draftStore,
+  getOptimisticSeatPick,
   getPreviewPickForSeat,
   hasSubmitted,
   initDraft,
@@ -15,6 +27,7 @@ import {
   phaseLabel,
   resetDraft,
   seatJustSwapped,
+  setOptimisticSeatPick,
   syncDraftServerTime,
   updateDraft,
 } from '../src/client/stores/draft-store'
@@ -57,7 +70,13 @@ function create4v4WaitingState() {
 }
 
 function createRedDeathWaitingState() {
-  return createDraft('draft-store-rd-test', getDraftFormat('2v2', { redDeath: true }), create2v2Seats(), allFactionIds, { dealOptionsSize: 2 })
+  return createDraft(
+    'draft-store-rd-test',
+    getDraftFormat('2v2', { redDeath: true }),
+    create2v2Seats(),
+    allFactionIds,
+    { dealOptionsSize: 2 },
+  )
 }
 
 function createActiveBanState() {
@@ -132,18 +151,29 @@ function createComplete4v4State(): DraftState {
 }
 
 describe('draft-store helpers', () => {
+  beforeEach(() => {
+    resetDraft()
+    flush()
+  })
+
+  afterEach(() => {
+    resetDraft()
+    flush()
+  })
+
   test('tracks server time offset for draft countdowns', () => {
     try {
       syncDraftServerTime(112_000, 100_000)
+      flush()
       expect(draftNow(130_000)).toBe(142_000)
-    }
-    finally {
+    } finally {
       resetDraft()
     }
   })
 
   test('phaseLabel returns WAITING before draft starts', () => {
     initDraft(createWaitingState(), 'live', 'a1', 0, null, null, { bans: {}, picks: {} }, null)
+    flush()
     expect(phaseLabel()).toBe('WAITING')
     expect(currentStep()).toBeNull()
   })
@@ -152,11 +182,13 @@ describe('draft-store helpers', () => {
     const active = createActiveBanState()
     initDraft(active, 'live', 'a1', 0, null, null, { bans: {}, picks: {} }, null)
 
+    flush()
     expect(phaseLabel()).toBe('BAN PHASE')
     expect(isMyTurn()).toBe(true)
     expect(currentStepDuration()).toBe(active.steps[0]!.timer ?? 0)
 
     initDraft(active, 'live', 'a1', null, null, null, { bans: {}, picks: {} }, null)
+    flush()
     expect(isMyTurn()).toBe(false)
   })
 
@@ -164,7 +196,9 @@ describe('draft-store helpers', () => {
     const active = createActiveBanState()
     initDraft(active, 'live', 'a1', 0, null, null, { bans: {}, picks: {} }, null)
 
+    flush()
     expect(hasSubmitted()).toBe(false)
+    expect(canSendPickPreview()).toBe(false)
 
     const withSubmission: DraftState = {
       ...active,
@@ -175,7 +209,9 @@ describe('draft-store helpers', () => {
     }
 
     updateDraft(withSubmission, 'live', 'a1', [], null, null, { bans: {}, picks: {} }, null)
+    flush()
     expect(hasSubmitted()).toBe(true)
+    expect(canSendPickPreview()).toBe(true)
   })
 
   test('phaseLabel uses cancelled wording for waiting cancel flow', () => {
@@ -183,6 +219,7 @@ describe('draft-store helpers', () => {
     const cancelled = resolveDraftState(processDraftInput(waiting, { type: 'CANCEL', reason: 'cancel' }))
 
     initDraft(cancelled, 'live', 'a1', 0, null, null, { bans: {}, picks: {} }, null)
+    flush()
     expect(phaseLabel()).toBe('DRAFT CANCELLED')
   })
 
@@ -191,13 +228,21 @@ describe('draft-store helpers', () => {
     const scrubbed = resolveDraftState(processDraftInput(active, { type: 'CANCEL', reason: 'cancel' }))
 
     initDraft(scrubbed, 'live', 'a1', 0, null, null, { bans: {}, picks: {} }, null)
+    flush()
     expect(phaseLabel()).toBe('MATCH SCRUBBED')
   })
 
   test('stores preview picks alongside the draft state', () => {
-    const active = resolveDraftState(processDraftInput(createActiveBanState(), { type: 'BAN', seatIndex: 0, civIds: ['civ-1', 'civ-2', 'civ-3'] }, true))
+    const active = resolveDraftState(
+      processDraftInput(
+        createActiveBanState(),
+        { type: 'BAN', seatIndex: 0, civIds: ['civ-1', 'civ-2', 'civ-3'] },
+        true,
+      ),
+    )
     initDraft(active, 'live', 'a1', 0, null, null, { bans: {}, picks: { 2: ['civ-9', 'civ-10'] } }, null)
 
+    flush()
     expect(getPreviewPickForSeat(2)).toBe('civ-9')
   })
 
@@ -209,14 +254,17 @@ describe('draft-store helpers', () => {
     }
 
     initDraft(pickState, 'live', 'a1', 2, null, null, { bans: {}, picks: {} }, null)
+    flush()
     expect(canSendPickPreview()).toBe(true)
   })
 
   test('blind pick allows previews until the seat submits', () => {
     initDraft(createActiveBlindPickState(), 'live', 'a1', 0, null, null, { bans: {}, picks: {} }, null)
+    flush()
     expect(canSendPickPreview()).toBe(true)
 
     initDraft(createActiveBlindPickState({ 0: ['civ-1'] }), 'live', 'a1', 0, null, null, { bans: {}, picks: {} }, null)
+    flush()
     expect(canSendPickPreview()).toBe(false)
   })
 
@@ -228,18 +276,30 @@ describe('draft-store helpers', () => {
     }
 
     initDraft(dealtState, 'live', 'a1', 0, null, null, { bans: {}, picks: {} }, null)
+    flush()
     expect(canSendPickPreview()).toBe(true)
 
     initDraft(dealtState, 'live', 'a1', 2, null, null, { bans: {}, picks: {} }, null)
+    flush()
     expect(canSendPickPreview()).toBe(false)
   })
 
   test('opens the swap window only for completed team drafts with swap state', () => {
     const complete = createCompleteTeamState()
-    initDraft(complete, 'live', 'a1', 0, null, Date.now(), { bans: {}, picks: {} }, {
-      completedSwaps: [],
-    })
+    initDraft(
+      complete,
+      'live',
+      'a1',
+      0,
+      null,
+      Date.now(),
+      { bans: {}, picks: {} },
+      {
+        completedSwaps: [],
+      },
+    )
 
+    flush()
     expect(isSwapWindowOpen()).toBe(true)
     expect(canSwapLeadersWith(2)).toBe(true)
     expect(canSwapLeadersWith(1)).toBe(false)
@@ -247,10 +307,20 @@ describe('draft-store helpers', () => {
 
   test('opens the swap window for completed red death team drafts with swap state', () => {
     const complete = createCompleteRedDeathTeamState()
-    initDraft(complete, 'live', 'a1', 0, null, Date.now(), { bans: {}, picks: {} }, {
-      completedSwaps: [],
-    })
+    initDraft(
+      complete,
+      'live',
+      'a1',
+      0,
+      null,
+      Date.now(),
+      { bans: {}, picks: {} },
+      {
+        completedSwaps: [],
+      },
+    )
 
+    flush()
     expect(isSwapWindowOpen()).toBe(true)
     expect(canSwapLeadersWith(2)).toBe(true)
     expect(canSwapLeadersWith(1)).toBe(false)
@@ -258,10 +328,20 @@ describe('draft-store helpers', () => {
 
   test('does not allow swapping with yourself or across teams', () => {
     const complete = createCompleteTeamState()
-    initDraft(complete, 'live', 'a1', 2, null, Date.now(), { bans: {}, picks: {} }, {
-      completedSwaps: [],
-    })
+    initDraft(
+      complete,
+      'live',
+      'a1',
+      2,
+      null,
+      Date.now(),
+      { bans: {}, picks: {} },
+      {
+        completedSwaps: [],
+      },
+    )
 
+    flush()
     expect(canSwapLeadersWith(2)).toBe(false)
     expect(canSwapLeadersWith(1)).toBe(false)
     expect(canSwapLeadersWith(0)).toBe(true)
@@ -271,10 +351,20 @@ describe('draft-store helpers', () => {
     const complete = createComplete4v4State()
     const now = Date.now()
 
-    initDraft(complete, 'live', 'a2', 2, null, now, { bans: {}, picks: {} }, {
-      completedSwaps: [{ fromSeat: 0, toSeat: 2 }],
-    })
+    initDraft(
+      complete,
+      'live',
+      'a2',
+      2,
+      null,
+      now,
+      { bans: {}, picks: {} },
+      {
+        completedSwaps: [{ fromSeat: 0, toSeat: 2 }],
+      },
+    )
 
+    flush()
     expect(canSwapLeadersWith(4)).toBe(true)
     expect(canSwapLeadersWith(6)).toBe(true)
   })
@@ -283,27 +373,47 @@ describe('draft-store helpers', () => {
     const complete = createCompleteTeamState()
     const swapped: DraftState = {
       ...complete,
-      picks: complete.picks.map((pick) => {
-        if (pick.seatIndex === 0) return { ...pick, civId: complete.picks.find(current => current.seatIndex === 2)!.civId }
-        if (pick.seatIndex === 2) return { ...pick, civId: complete.picks.find(current => current.seatIndex === 0)!.civId }
+      picks: complete.picks.map(pick => {
+        if (pick.seatIndex === 0)
+          return { ...pick, civId: complete.picks.find(current => current.seatIndex === 2)!.civId }
+        if (pick.seatIndex === 2)
+          return { ...pick, civId: complete.picks.find(current => current.seatIndex === 0)!.civId }
         return pick
       }),
     }
 
     try {
-      initDraft(complete, 'live', 'a1', 0, null, Date.now(), { bans: {}, picks: {} }, {
-        completedSwaps: [],
-      })
+      initDraft(
+        complete,
+        'live',
+        'a1',
+        0,
+        null,
+        Date.now(),
+        { bans: {}, picks: {} },
+        {
+          completedSwaps: [],
+        },
+      )
 
-      updateDraft(swapped, 'live', 'a1', [], null, Date.now(), { bans: {}, picks: {} }, {
-        completedSwaps: [{ fromSeat: 0, toSeat: 2 }],
-      })
+      updateDraft(
+        swapped,
+        'live',
+        'a1',
+        [],
+        null,
+        Date.now(),
+        { bans: {}, picks: {} },
+        {
+          completedSwaps: [{ fromSeat: 0, toSeat: 2 }],
+        },
+      )
 
+      flush()
       expect(seatJustSwapped(0)).toBe(true)
       expect(seatJustSwapped(2)).toBe(true)
       expect(canSwapLeadersWith(2)).toBe(true)
-    }
-    finally {
+    } finally {
       resetDraft()
     }
   })
@@ -312,21 +422,137 @@ describe('draft-store helpers', () => {
     const complete = createCompleteTeamState()
 
     try {
-      initDraft(complete, 'live', 'a1', 0, null, Date.now(), { bans: {}, picks: {} }, {
-        completedSwaps: [],
-      })
+      initDraft(
+        complete,
+        'live',
+        'a1',
+        0,
+        null,
+        Date.now(),
+        { bans: {}, picks: {} },
+        {
+          completedSwaps: [],
+        },
+      )
+      flush()
       expect(isSwapWindowOpen()).toBe(true)
       expect(canSwapLeadersWith(2)).toBe(true)
 
       updateDraft(complete, 'live', 'a1', [], null, Date.now(), { bans: {}, picks: {} }, null)
 
+      flush()
       expect(isSwapWindowOpen()).toBe(false)
       expect(canSwapLeadersWith(2)).toBe(false)
       expect(seatJustSwapped(0)).toBe(false)
       expect(seatJustSwapped(2)).toBe(false)
-    }
-    finally {
+    } finally {
       resetDraft()
     }
+  })
+
+  test('applies each server snapshot atomically and replaces optimistic picks', () => {
+    const seen: {
+      status: string | undefined
+      host: string | null
+      timer: number | null
+      previews: readonly string[]
+      optimistic: string | null
+    }[] = []
+    const dispose = createRoot(stop => {
+      createEffect(
+        () => ({
+          status: draftStore.state?.status,
+          host: draftStore.hostId,
+          timer: draftStore.timerEndsAt,
+          previews: [...(draftStore.previews.picks[0] ?? [])],
+          optimistic: getOptimisticSeatPick(0),
+        }),
+        value => {
+          seen.push(value)
+        },
+      )
+      return stop
+    })
+    try {
+      flush()
+      const active = createActiveBlindPickState()
+      initDraft(active, 'live', 'a1', 0, 1_000, null, { bans: {}, picks: {} }, null)
+      setOptimisticSeatPick('civ-2')
+      flush()
+      expect(getOptimisticSeatPick(0)).toBe('__blind__')
+      seen.length = 0
+
+      updateDraft(
+        { ...active, status: 'complete', picks: [{ seatIndex: 0, civId: 'civ-3', stepIndex: 1 }] },
+        'beta',
+        'a2',
+        [],
+        null,
+        2_000,
+        { bans: {}, picks: { 0: ['civ-3'] } },
+        null,
+      )
+      flush()
+      expect(seen).toEqual([{ status: 'complete', host: 'a2', timer: null, previews: ['civ-3'], optimistic: null }])
+      expect(draftStore.leaderDataVersion).toBe('beta')
+      expect(snapshot(draftStore.state)?.picks).toEqual([{ seatIndex: 0, civId: 'civ-3', stepIndex: 1 }])
+    } finally {
+      dispose()
+    }
+  })
+
+  test('counts multiple init payloads before a flush and resets every session field', () => {
+    initDraft(createWaitingState(), 'live', 'a1', 0, null, null, { bans: {}, picks: {} }, null)
+    initDraft(
+      createCompleteTeamState(),
+      'beta',
+      'a2',
+      2,
+      1_000,
+      500,
+      { bans: { 0: ['civ-1'] }, picks: {} },
+      { completedSwaps: [] },
+      undefined,
+      'steam://example',
+      true,
+      true,
+    )
+    flush()
+    expect(draftStore.initVersion).toBe(2)
+    resetDraft()
+    flush()
+    expect(draftStore.initVersion).toBe(0)
+    expect(draftStore.state).toBeNull()
+    expect(draftStore.hostId).toBeNull()
+    expect(draftStore.seatIndex).toBeNull()
+    expect(draftStore.timerEndsAt).toBeNull()
+    expect(draftStore.completedAt).toBeNull()
+    expect(draftStore.steamLobbyLink).toBeNull()
+    expect(draftStore.permanentAlly).toBe(false)
+    expect(draftStore.hiddenDraft).toBe(false)
+    expect(snapshot(draftStore.previews)).toEqual({ bans: {}, picks: {} })
+  })
+
+  test('reset cancels a pending swap flash timer', () => {
+    vi.useFakeTimers()
+    const complete = createCompleteTeamState()
+    initDraft(complete, 'live', 'a1', 0, null, 1_000, { bans: {}, picks: {} }, { completedSwaps: [] })
+    updateDraft(
+      { ...complete, picks: complete.picks.map(pick => Object.assign({}, pick, { civId: `${pick.civId}-swapped` })) },
+      'live',
+      'a1',
+      [],
+      null,
+      1_000,
+      { bans: {}, picks: {} },
+      { completedSwaps: [] },
+    )
+    flush()
+    expect(seatJustSwapped(0)).toBe(true)
+    expect(vi.getTimerCount()).toBe(1)
+    resetDraft()
+    flush()
+    expect(vi.getTimerCount()).toBe(0)
+    expect(seatJustSwapped(0)).toBe(false)
   })
 })

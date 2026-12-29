@@ -1,12 +1,23 @@
-import type { Connection, ConnectionContext } from 'partyserver'
-import type { StoredActivityFollowTargetSelection, StoredActivityLaunchTargetSelection } from '../services/activity/launch-target.ts'
+import type {
+  StoredActivityFollowTargetSelection,
+  StoredActivityLaunchTargetSelection,
+} from '../services/activity/launch-target.ts'
 import type { ActivityOverviewSnapshot, LobbySnapshot } from '../services/activity/session-state.ts'
 import type { SessionRecord } from './session-record.ts'
+import type { Connection, ConnectionContext } from 'partyserver'
+import { Server } from 'partyserver'
 import { createDb } from '@civup/db'
 import { CIVUP_ACTIVITY_USER_ID_HEADER, isAuthorizedInternalRequest } from '@civup/utils'
-import { Server } from 'partyserver'
-import { parseStoredActivityFollowTargetSelection, parseStoredActivityLaunchTargetSelection } from '../services/activity/launch-target.ts'
-import { attachTournamentLobbySnapshot, buildActivityOverviewSnapshotFromDirectory, buildLobbySnapshotFromSessionRecord, mergeActivityOverviewSnapshotForSessionUpdate } from '../services/activity/session-state.ts'
+import {
+  parseStoredActivityFollowTargetSelection,
+  parseStoredActivityLaunchTargetSelection,
+} from '../services/activity/launch-target.ts'
+import {
+  attachTournamentLobbySnapshot,
+  buildActivityOverviewSnapshotFromDirectory,
+  buildLobbySnapshotFromSessionRecord,
+  mergeActivityOverviewSnapshotForSessionUpdate,
+} from '../services/activity/session-state.ts'
 
 interface ActivityFeedEnv extends Cloudflare.Env {
   DB?: D1Database
@@ -15,10 +26,10 @@ interface ActivityFeedEnv extends Cloudflare.Env {
   ALLOWED_DISCORD_GUILD_ID?: string
 }
 
-export type ActivityFeedMessage
-  = | { type: 'overview', snapshot: ActivityOverviewSnapshot | null }
-    | { type: 'lobby', lobbyId: string, snapshot: LobbySnapshot | null }
-    | { type: 'error', message: string }
+export type ActivityFeedMessage =
+  | { type: 'overview'; snapshot: ActivityOverviewSnapshot | null }
+  | { type: 'lobby'; lobbyId: string; snapshot: LobbySnapshot | null }
+  | { type: 'error'; message: string }
 
 interface PublishSessionUpdateRequest {
   record?: SessionRecord
@@ -33,6 +44,17 @@ export class Activity extends Server<ActivityFeedEnv> {
     hibernate: true,
   }
 
+  override async fetch(request: Request): Promise<Response> {
+    const response = await super.fetch(request)
+    // PartyServer owns the pair. Drain the client end if the caller left during onConnect.
+    if (response.webSocket && request.signal.aborted) {
+      response.webSocket.accept()
+      response.webSocket.close(1011)
+      return new Response(null, { status: 499 })
+    }
+    return response
+  }
+
   override async onRequest(req: Request): Promise<Response> {
     if (!isAuthorizedInternalRequest(req.headers, this.env.CIVUP_SECRET)) return json({ error: 'Unauthorized' }, 401)
 
@@ -45,8 +67,7 @@ export class Activity extends Server<ActivityFeedEnv> {
     let body: PublishSessionUpdateRequest
     try {
       body = await req.json<PublishSessionUpdateRequest>()
-    }
-    catch {
+    } catch {
       return json({ error: 'Invalid JSON payload' }, 400)
     }
 
@@ -60,7 +81,9 @@ export class Activity extends Server<ActivityFeedEnv> {
   private async handleActivityLaunchTargetRequest(req: Request): Promise<Response> {
     switch (req.method) {
       case 'GET': {
-        const stored = await this.ctx.storage.get<StoredActivityLaunchTargetSelection>(ACTIVITY_LAUNCH_TARGET_STORAGE_KEY)
+        const stored = await this.ctx.storage.get<StoredActivityLaunchTargetSelection>(
+          ACTIVITY_LAUNCH_TARGET_STORAGE_KEY,
+        )
         const target = parseStoredActivityLaunchTargetSelection(stored ?? null)
         if (!target && stored) await this.ctx.storage.delete(ACTIVITY_LAUNCH_TARGET_STORAGE_KEY)
         return json({ target })
@@ -69,8 +92,7 @@ export class Activity extends Server<ActivityFeedEnv> {
         let body: unknown
         try {
           body = await req.json()
-        }
-        catch {
+        } catch {
           return json({ error: 'Invalid JSON payload' }, 400)
         }
         const target = parseStoredActivityLaunchTargetSelection(body)
@@ -89,7 +111,9 @@ export class Activity extends Server<ActivityFeedEnv> {
   private async handleActivityFollowTargetRequest(req: Request): Promise<Response> {
     switch (req.method) {
       case 'GET': {
-        const stored = await this.ctx.storage.get<StoredActivityFollowTargetSelection>(ACTIVITY_FOLLOW_TARGET_STORAGE_KEY)
+        const stored = await this.ctx.storage.get<StoredActivityFollowTargetSelection>(
+          ACTIVITY_FOLLOW_TARGET_STORAGE_KEY,
+        )
         const target = parseStoredActivityFollowTargetSelection(stored ?? null)
         if (!target && stored) await this.ctx.storage.delete(ACTIVITY_FOLLOW_TARGET_STORAGE_KEY)
         return json({ target })
@@ -98,8 +122,7 @@ export class Activity extends Server<ActivityFeedEnv> {
         let body: unknown
         try {
           body = await req.json()
-        }
-        catch {
+        } catch {
           return json({ error: 'Invalid JSON payload' }, 400)
         }
         const target = parseStoredActivityFollowTargetSelection(body)
@@ -127,6 +150,7 @@ export class Activity extends Server<ActivityFeedEnv> {
     }
 
     await this.sendInitialState(connection, readActivityChannelId(ctx.request))
+    if (ctx.request.signal.aborted && connection.readyState < 2) connection.close(1011)
   }
 
   private async sendInitialState(connection: Connection, channelId: string | null): Promise<void> {
@@ -149,6 +173,7 @@ export class Activity extends Server<ActivityFeedEnv> {
     if (connections.length === 0) return
 
     const channelId = record.projectionState.channelId
+    if (!channelId) return
     const baseOverview = await this.getOverviewSnapshot(channelId)
     const overview = mergeActivityOverviewSnapshotForSessionUpdate(baseOverview, record)
     await this.ctx.storage.put(ACTIVITY_OVERVIEW_STORAGE_KEY, overview)
@@ -159,11 +184,12 @@ export class Activity extends Server<ActivityFeedEnv> {
   private async buildLobbyFeedMessage(record: SessionRecord): Promise<ActivityFeedMessage> {
     if (record.phase !== 'open') return { type: 'lobby', lobbyId: record.id, snapshot: null }
     if (!this.env.KV) return { type: 'error', message: 'Activity lobby snapshots are not configured' }
-    const snapshot = await buildLobbySnapshotFromSessionRecord(this.env.KV, record)
+    const db = this.env.DB ? createDb(this.env.DB) : null
+    const snapshot = buildLobbySnapshotFromSessionRecord(db, this.env.KV, record)
     return {
       type: 'lobby',
       lobbyId: record.id,
-      snapshot: this.env.DB ? await attachTournamentLobbySnapshot(createDb(this.env.DB), snapshot) : snapshot,
+      snapshot: db ? await attachTournamentLobbySnapshot(db, record.id, record.roster, snapshot) : await snapshot,
     }
   }
 
@@ -209,8 +235,7 @@ function sendConnectionMessage(connection: Connection, message: string): boolean
   try {
     connection.send(message)
     return true
-  }
-  catch (error) {
+  } catch (error) {
     if (error instanceof Error && error.message.includes("Can't call WebSocket send() after close")) return false
     throw error
   }
@@ -229,8 +254,7 @@ function readActivityChannelId(request: Request): string | null {
   try {
     const channelId = decodeURIComponent(encoded).trim()
     return channelId.length > 0 ? channelId : null
-  }
-  catch {
+  } catch {
     return null
   }
 }

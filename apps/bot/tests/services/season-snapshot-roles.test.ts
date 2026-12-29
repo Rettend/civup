@@ -1,7 +1,14 @@
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { matches, matchParticipants, players, seasonPeakModeRanks, seasonPeakRanks, seasons } from '@civup/db'
-import { afterEach, describe, expect, test } from 'bun:test'
 import { setRankedRoleCurrentRoles } from '../../src/services/ranked/roles.ts'
-import { ensureSeasonSnapshotRoles, finalizeSeasonSnapshotRoles, getSeasonSnapshotRoleMappings, listPlayerSeasonSnapshotHistory } from '../../src/services/season/snapshot-roles.ts'
+import { endRankedSeason, finalizeRankedSeason } from '../../src/services/season/lifecycle.ts'
+import { SEASON_REPORTING_WINDOW_MS } from '../../src/services/season/policy.ts'
+import {
+  ensureSeasonSnapshotRoles,
+  finalizeSeasonSnapshotRoles,
+  getSeasonSnapshotRoleMappings,
+} from '../../src/services/season/snapshot-roles.ts'
+import { createRankedSeasonFixture } from '../helpers/ranked-season.ts'
 import { createTestDatabase, createTestKv } from '../helpers/test-env.ts'
 
 const NOW = 1_700_000_000_000
@@ -67,21 +74,24 @@ describe('season snapshot roles', () => {
       ratingAfterSigma: null,
     })
 
-    await kv.put('ranked-roles:season-snapshots:guild-1', JSON.stringify({
-      bySeasonId: {
-        'season-1': {
-          seasonNumber: 1,
-          seasonName: 'Season 1',
-          roles: {
-            tier5: '71111111111111111',
-            tier4: '72222222222222222',
-            tier3: '73333333333333333',
-            tier2: '74444444444444444',
-            tier1: '75555555555555555',
+    await kv.put(
+      'ranked-roles:season-snapshots:guild-1',
+      JSON.stringify({
+        bySeasonId: {
+          'season-1': {
+            seasonNumber: 1,
+            seasonName: 'Season 1',
+            roles: {
+              tier5: '71111111111111111',
+              tier4: '72222222222222222',
+              tier3: '73333333333333333',
+              tier2: '74444444444444444',
+              tier1: '75555555555555555',
+            },
           },
         },
-      },
-    }))
+      }),
+    )
     await setRankedRoleCurrentRoles(kv, 'guild-1', {
       tier5: '11111111111111111',
       tier4: '12222222222222222',
@@ -90,7 +100,7 @@ describe('season snapshot roles', () => {
       tier1: '15555555555555555',
     })
 
-    const guildRoles = new Map<string, { id: string, name: string, color: number }>([
+    const guildRoles = new Map<string, { id: string; name: string; color: number }>([
       ['11111111111111111', { id: '11111111111111111', name: 'Rank 5 Current', color: 0x111111 }],
       ['12222222222222222', { id: '12222222222222222', name: 'Rank 4 Current', color: 0x222222 }],
       ['13333333333333333', { id: '13333333333333333', name: 'Rank 3 Current', color: 0x333333 }],
@@ -107,7 +117,7 @@ describe('season snapshot roles', () => {
       [heroId, ['unrelated-role']],
     ])
     let createIndex = 0
-    const patchCalls: Array<{ userId: string, roles: string[] }> = []
+    const patchCalls: Array<{ userId: string; roles: string[] }> = []
     const deletedRoleIds: string[] = []
 
     globalThis.fetch = (async (input, init) => {
@@ -120,7 +130,7 @@ describe('season snapshot roles', () => {
 
       if (method === 'POST' && url.endsWith('/roles')) {
         createIndex += 1
-        const payload = JSON.parse(String(init?.body)) as { name: string, color?: number }
+        const payload = JSON.parse(String(init?.body)) as { name: string; color?: number }
         const roleId = `8${String(createIndex).padStart(16, '0')}`
         guildRoles.set(roleId, { id: roleId, name: payload.name, color: payload.color ?? 0 })
         return new Response(JSON.stringify({ id: roleId }), { status: 200 })
@@ -164,7 +174,9 @@ describe('season snapshot roles', () => {
     })
 
     expect(createdRoles.tier4).toMatch(/^8/)
-    expect([...guildRoles.values()].some(role => role.name === 'S5 Rank 4 Current' && role.color === 0x222222)).toBeTrue()
+    expect(
+      [...guildRoles.values()].some(role => role.name === 'S5 Rank 4 Current' && role.color === 0x222222),
+    ).toBeTrue()
 
     await finalizeSeasonSnapshotRoles(db, kv, 'guild-1', 'token', {
       id: 'season-5',
@@ -181,11 +193,91 @@ describe('season snapshot roles', () => {
     expect(patchCalls.find(call => call.userId === veteranId)?.roles).not.toContain('74444444444444444')
     expect(deletedRoleIds).toContain('74444444444444444')
 
-    const history = await listPlayerSeasonSnapshotHistory(db, kv, 'guild-1', heroId)
-    expect(history[0]?.modes.ffa?.tierRoleId).toBe('12222222222222222')
-    expect(history[0]?.modes.ffa?.rating).toBe(642)
-
     sqlite.close()
+  })
+})
+
+describe('ranked season history roles', () => {
+  test('are handed out only for a finished ranked season whose reporting window has closed', async () => {
+    const f = await createRankedSeasonFixture()
+    const season = { id: 's2', seasonNumber: 2, name: 'Season 2' }
+    const kv = createTestKv()
+    const clock = spyOn(Date, 'now')
+    try {
+      await f.reportGame('m0', 'p0', 'p1', 2000, 2500)
+      const deadline = 5000 + SEASON_REPORTING_WINDOW_MS
+      // A running season has no history yet.
+      await expect(finalizeSeasonSnapshotRoles(f.db, kv, 'guild-1', 'token', season)).rejects.toThrow(
+        'Finish the reporting window',
+      )
+      await endRankedSeason(f.db, { now: 5000 })
+      clock.mockReturnValue(deadline + 1)
+      // The window has closed, but the season's results are not saved yet.
+      await expect(finalizeSeasonSnapshotRoles(f.db, kv, 'guild-1', 'token', season)).rejects.toThrow(
+        'Finish the reporting window',
+      )
+      await finalizeRankedSeason(f.db, { now: deadline })
+      clock.mockReturnValue(deadline - 1)
+      // Saved, but the clock says the window is still open.
+      await expect(finalizeSeasonSnapshotRoles(f.db, kv, 'guild-1', 'token', season)).rejects.toThrow(
+        'Finish the reporting window',
+      )
+      expect((await f.db.select().from(seasonPeakModeRanks)).length).toBeGreaterThan(0)
+
+      clock.mockReturnValue(deadline + 1)
+      const memberRoles = new Map<string, string[]>()
+      const roles = new Map<string, { id: string; name: string; color: number; position: number }>()
+      const liveIds = [
+        '11111111111111111',
+        '12222222222222222',
+        '13333333333333333',
+        '14444444444444444',
+        '15555555555555555',
+      ]
+      liveIds.forEach((id, index) => roles.set(id, { id, name: `Rank ${5 - index}`, color: 0, position: 50 + index }))
+      await setRankedRoleCurrentRoles(kv, 'guild-1', {
+        tier5: liveIds[0]!,
+        tier4: liveIds[1]!,
+        tier3: liveIds[2]!,
+        tier2: liveIds[3]!,
+        tier1: liveIds[4]!,
+      })
+      let created = 0
+      globalThis.fetch = (async (input, init) => {
+        const url = String(input)
+        const method = init?.method ?? 'GET'
+        if (method === 'GET' && url.endsWith('/roles'))
+          return new Response(JSON.stringify([...roles.values()]), { status: 200 })
+        if (method === 'POST' && url.endsWith('/roles')) {
+          const payload = JSON.parse(String(init?.body)) as { name: string }
+          const id = `8${String(++created).padStart(16, '0')}`
+          roles.set(id, { id, name: payload.name, color: 0, position: created })
+          return new Response(JSON.stringify({ id }), { status: 200 })
+        }
+        if (method === 'GET' && url.includes('/members/'))
+          return new Response(JSON.stringify({ roles: memberRoles.get(url.split('/').pop() ?? '') ?? [] }), {
+            status: 200,
+          })
+        const memberRole = url.match(/\/members\/([^/]+)\/roles\/([^/]+)$/)
+        if (memberRole && method === 'PUT') {
+          const [, userId, roleId] = memberRole as [string, string, string]
+          memberRoles.set(userId, [...(memberRoles.get(userId) ?? []), roleId])
+          return new Response(null, { status: 204 })
+        }
+        if (method === 'PATCH' && url.includes('/members/')) {
+          memberRoles.set(url.split('/').pop() ?? '', (JSON.parse(String(init?.body)) as { roles: string[] }).roles)
+          return new Response('{}', { status: 200 })
+        }
+        return new Response('{}', { status: 200 })
+      }) as typeof fetch
+      await finalizeSeasonSnapshotRoles(f.db, kv, 'guild-1', 'token', season)
+      const mappings = await getSeasonSnapshotRoleMappings(kv, 'guild-1')
+      expect(Object.keys(mappings.bySeasonId)).toEqual(['s2'])
+      expect(Object.values(mappings.bySeasonId.s2!.roles).every(id => id?.startsWith('8'))).toBe(true)
+    } finally {
+      clock.mockRestore()
+      f.close()
+    }
   })
 })
 

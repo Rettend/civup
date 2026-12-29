@@ -1,0 +1,191 @@
+.civup-dialog:has(.leader-guide) {
+  width: min(700px, calc(100vw / var(--civup-ui-scale, 1) - 48px));
+}
+.leader-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+  container-type: inline-size;
+}
+.leader-guide h3,
+.leader-guide h4 {
+  margin: 0;
+}
+.leader-guide-people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.leader-guide-person {
+  display: inline-grid;
+  place-items: center;
+  padding: 3px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  opacity: 0.6;
+}
+.leader-guide-person .cu-portrait {
+  border-radius: 50%;
+}
+.leader-guide-person:hover,
+.leader-guide-person:focus-visible {
+  opacity: 1;
+}
+.leader-guide-person[data-relation='opponent'] {
+  box-shadow: inset 0 0 0 2px var(--team-2);
+}
+.leader-guide-person[aria-pressed='true'] {
+  opacity: 1;
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.leader-guide-person:not([data-relation='opponent']) + .leader-guide-person[data-relation='opponent'] {
+  margin-left: 10px;
+}
+.leader-guide-head {
+  display: grid;
+  grid-template-columns: 64px auto minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+}
+.leader-guide-name h3 {
+  font-size: 20px;
+  font-weight: 700;
+}
+.leader-guide-name span {
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.leader-guide-figures {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+.leader-guide-head .leader-guide-figures {
+  margin-left: 12px;
+}
+.leader-guide-figure {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.leader-guide-value {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--fg);
+}
+.leader-guide-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.leader-guide-section > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-height: 28px;
+  margin-bottom: 8px;
+}
+.leader-guide-section h4 {
+  font-size: 13px;
+  font-weight: 600;
+}
+.leader-guide-openers {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 12px;
+}
+.leader-guide-label {
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.leader-guide-openers .cu-phases {
+  padding: 4px 8px;
+}
+.leader-guide-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.leader-guide-turns {
+  display: inline-flex;
+  margin-left: auto;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--bg);
+}
+.leader-guide-turns button {
+  height: 24px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.leader-guide-turns button:hover {
+  color: var(--fg);
+}
+.leader-guide-turns button[aria-pressed='true'] {
+  background: var(--accent-subtle);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent-muted);
+}
+.leader-guide-targets {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 14px;
+}
+.leader-guide-target {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.leader-guide-target-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 16px;
+  font-weight: 700;
+}
+.leader-guide-range {
+  font-size: 11px;
+  color: var(--fg-subtle);
+}
+.leader-guide-button .cu-portrait {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+}
+
+@container (max-width: 480px) {
+  .leader-guide-head {
+    grid-template-columns: 64px minmax(0, 1fr);
+  }
+  .leader-guide-head .leader-guide-figures {
+    grid-column: 1 / -1;
+    margin-left: 0;
+  }
+  .leader-guide-choices {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .leader-guide-targets {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

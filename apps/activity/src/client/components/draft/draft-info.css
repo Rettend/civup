@@ -1,0 +1,199 @@
+.draft-grid-toggle-side {
+  position: absolute;
+  top: 50%;
+  left: 100%;
+  display: flex;
+  margin-left: 8px;
+  transform: translateY(-50%);
+}
+.match-workspace-footer-actions:has(.draft-grid-toggle-side) .match-workspace-format {
+  margin-left: 44px;
+}
+@media (max-width: 760px) {
+  .match-workspace-footer .draft-grid-toggle-side {
+    right: 100%;
+    left: auto;
+    margin-right: 8px;
+    margin-left: 0;
+  }
+}
+
+.draft-view-owner-workspace > .draft-board-owner {
+  flex-direction: row;
+  container: draft-board / inline-size;
+}
+.draft-info-panel {
+  display: none;
+  flex: 0 0 400px;
+  flex-direction: column;
+  gap: 24px;
+  min-height: 0;
+  box-sizing: border-box;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 16px;
+  border-left: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+}
+@container draft-board (min-width: 1400px) {
+  .draft-info-panel {
+    display: flex;
+  }
+  .draft-info-trigger {
+    display: none;
+  }
+  .match-workspace-footer-actions:has(.draft-grid-toggle-side) .match-workspace-format {
+    margin-left: 0;
+  }
+}
+
+/* Team composition: stacked when narrow, team / bars / team when wide. */
+.team-comp {
+  container: team-comp / inline-size;
+}
+.team-comp-layout {
+  --team-comp-cols: 4;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+.team-comp-layout[data-size='1'] {
+  --team-comp-cols: 1;
+}
+.team-comp-layout[data-size='2'] {
+  --team-comp-cols: 2;
+}
+.team-comp-layout:is([data-size='3'], [data-size='5'], [data-size='6']) {
+  --team-comp-cols: 3;
+}
+.team-comp-team {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.team-comp-seats {
+  display: grid;
+  grid-template-columns: repeat(var(--team-comp-cols), minmax(0, 1fr));
+  gap: 10px 6px;
+  padding-bottom: 8px;
+  border-bottom: 3px solid var(--team-1);
+}
+.team-comp-team[data-team='2'] .team-comp-seats {
+  border-bottom-color: var(--team-2);
+}
+.team-comp-seat,
+.team-comp-seat-text {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.team-comp-seat-text {
+  gap: 2px;
+  max-width: 100%;
+}
+.team-comp-leader {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  color: var(--fg);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.team-comp-player {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 10.5px;
+  color: var(--fg-subtle);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.team-comp-seat .cu-portrait,
+.team-comp-empty {
+  flex: none;
+}
+.team-comp-empty {
+  box-sizing: border-box;
+  width: 48px;
+  height: 48px;
+  border: 1.5px dashed var(--border);
+  border-radius: 50%;
+}
+.team-comp-tag {
+  display: inline-flex;
+}
+.team-comp-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border-subtle);
+}
+.team-comp-turns {
+  align-self: center;
+}
+
+.team-comp-players {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px 24px;
+}
+.team-comp-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  align-items: center;
+  gap: 12px;
+}
+.team-comp-row .team-comp-seat {
+  flex-direction: row;
+  gap: 10px;
+}
+.team-comp-row .team-comp-seat-text {
+  align-items: flex-start;
+}
+.team-comp-row .team-comp-leader {
+  font-size: 12.5px;
+  text-align: left;
+}
+.team-comp-row .team-comp-player {
+  font-size: 11.5px;
+}
+
+@container team-comp (min-width: 640px) {
+  .team-comp-layout {
+    --team-comp-cols: 2;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1fr);
+    align-items: start;
+  }
+  .team-comp-team {
+    grid-row: 1;
+  }
+  .team-comp-team[data-team='2'] {
+    grid-column: 3;
+  }
+  /* The roster above already shows both teams in the same two columns. */
+  .completed-draft-composition .team-comp-layout .team-comp-seat {
+    display: none;
+  }
+  .completed-draft-composition .team-comp-seats {
+    padding: 0;
+  }
+  .team-comp-team[data-team='2'] .team-comp-tags {
+    justify-content: flex-end;
+  }
+  .team-comp-bars {
+    grid-row: 1;
+    grid-column: 2;
+    padding-top: 0;
+    border-top: 0;
+  }
+  .team-comp-players {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

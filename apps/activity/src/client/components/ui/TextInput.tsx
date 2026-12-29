@@ -1,10 +1,11 @@
-import type { Accessor, JSX } from 'solid-js'
-import { cn } from '~/client/lib/css'
+import type { JSX } from '@solidjs/web'
+import type { Accessor } from 'solid-js'
+import { createUniqueId, omit } from 'solid-js'
+import './controls.css'
 
 type MaybeAccessor<T> = T | Accessor<T>
 
-interface TextInputProps {
-  type?: 'text' | 'number'
+export interface TextInputProps extends Omit<JSX.InputHTMLAttributes<HTMLInputElement>, 'max'> {
   label?: string
   ariaLabel?: string
   value?: string | number
@@ -16,16 +17,31 @@ interface TextInputProps {
   onInput?: JSX.EventHandlerUnion<HTMLInputElement, InputEvent>
   onFocus?: JSX.EventHandlerUnion<HTMLInputElement, FocusEvent>
   onBlur?: JSX.EventHandlerUnion<HTMLInputElement, FocusEvent>
-  onClamp?: (detail: { previousValue: string, nextValue: string }) => void
+  onClamp?: (detail: { previousValue: string; nextValue: string }) => void
   roundOnBlur?: boolean
   class?: string
 }
 
 export function TextInput(props: TextInputProps) {
-  const resolve = <T,>(value: MaybeAccessor<T> | undefined) => typeof value === 'function' ? (value as Accessor<T>)() : value
+  const id = createUniqueId()
+  const rest = omit(
+    props,
+    'label',
+    'ariaLabel',
+    'max',
+    'onInput',
+    'onFocus',
+    'onBlur',
+    'onClamp',
+    'roundOnBlur',
+    'class',
+    'value',
+  )
+  const resolve = <T,>(value: MaybeAccessor<T> | undefined) =>
+    typeof value === 'function' ? (value as Accessor<T>)() : value
   const max = () => resolve(props.max)
 
-  const normalizeNumberValue = (value: string): { nextValue: string, adjusted: boolean } => {
+  const normalizeNumberValue = (value: string): { nextValue: string; adjusted: boolean } => {
     if (props.type !== 'number') return { nextValue: value, adjusted: false }
 
     const trimmed = value.trim()
@@ -58,24 +74,30 @@ export function TextInput(props: TextInputProps) {
   }
 
   return (
-    <div class="flex flex-col gap-1.5">
+    <div class="civup-field">
       {props.label && (
-        <label class="text-[11px] text-fg-subtle tracking-wider font-semibold pl-0.5 uppercase">
+        <label class="civup-field-label" for={props.id ?? id}>
           {props.label}
         </label>
       )}
       <input
+        {...rest}
+        id={props.id ?? id}
         type={props.type ?? 'text'}
-        aria-label={props.ariaLabel ?? props.label}
+        aria-label={props.ariaLabel ?? props['aria-label'] ?? props.label}
         value={props.value ?? ''}
         placeholder={props.placeholder}
         min={props.min}
         max={max()}
         step={props.step}
         disabled={props.disabled}
-        onInput={(e) => { if (typeof props.onInput === 'function') props.onInput(e) }}
-        onFocus={(e) => { if (typeof props.onFocus === 'function') props.onFocus(e) }}
-        onBlur={(e) => {
+        onInput={e => {
+          if (typeof props.onInput === 'function') props.onInput(e)
+        }}
+        onFocus={e => {
+          if (typeof props.onFocus === 'function') props.onFocus(e)
+        }}
+        onBlur={e => {
           const previousValue = e.currentTarget.value
           const { nextValue, adjusted } = normalizeNumberValue(previousValue)
           if (nextValue !== previousValue) {
@@ -85,22 +107,12 @@ export function TextInput(props: TextInputProps) {
           if (adjusted) props.onClamp?.({ previousValue, nextValue })
           if (typeof props.onBlur === 'function') props.onBlur(e)
         }}
-        style={props.type === 'number'
-          ? {
-              'appearance': 'textfield',
-              '-moz-appearance': 'textfield',
-            }
-          : undefined}
-        class={cn(
-          'text-sm text-fg px-3.5 py-2.5 rounded-lg',
-          'bg-bg/60 border border-border-subtle',
-          'outline-none transition-all duration-150',
-          'placeholder:text-fg-subtle/60',
-          'focus:border-accent/50 focus:bg-bg/80 focus:shadow-[0_0_0_3px_var(--accent-subtle)]',
-          'disabled:opacity-50',
-          props.type === 'number' && '[&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none',
+        class={[
+          'civup-text-input',
+          props.type === 'number' &&
+            '[&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none',
           props.class,
-        )}
+        ]}
       />
     </div>
   )

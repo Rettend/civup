@@ -1,7 +1,6 @@
 import type { PlayerRating } from '../src/index.ts'
 import { describe, expect, test } from 'bun:test'
 import {
-  buildLeaderboard,
   calculateFfaRatings,
   calculateRatings,
   calculateTeamRatings,
@@ -13,7 +12,6 @@ import {
   displayRating,
   getLeaderboardMinGames,
   LEADERBOARD_MIN_GAMES,
-
   predictWinProbabilities,
   seasonReset,
 } from '../src/index.ts'
@@ -54,10 +52,13 @@ describe('calculateTeamRatings — duel', () => {
     const winner: PlayerRating = { playerId: 'p1', mu: DEFAULT_MU, sigma: DEFAULT_SIGMA }
     const loser: PlayerRating = { playerId: 'p2', mu: DEFAULT_MU, sigma: DEFAULT_SIGMA }
 
-    const updates = calculateTeamRatings([
-      { players: [winner] }, // 1st place
-      { players: [loser] }, // 2nd place
-    ])
+    const updates = calculateTeamRatings(
+      [
+        { players: [winner] }, // 1st place
+        { players: [loser] }, // 2nd place
+      ],
+      { policy: 'rp-v4' },
+    )
 
     expect(updates).toHaveLength(2)
 
@@ -80,10 +81,13 @@ describe('calculateTeamRatings — duel', () => {
     const strong: PlayerRating = { playerId: 'strong', mu: 35, sigma: 4 }
     const weak: PlayerRating = { playerId: 'weak', mu: 15, sigma: 4 }
 
-    const updates = calculateTeamRatings([
-      { players: [strong] }, // strong wins (expected)
-      { players: [weak] },
-    ])
+    const updates = calculateTeamRatings(
+      [
+        { players: [strong] }, // strong wins (expected)
+        { players: [weak] },
+      ],
+      { policy: 'rp-v4' },
+    )
 
     const strongUpdate = updates.find(u => u.playerId === 'strong')!
     const _weakUpdate = updates.find(u => u.playerId === 'weak')!
@@ -102,10 +106,13 @@ describe('calculateTeamRatings — 2v2', () => {
     const p3: PlayerRating = { playerId: 'b1', mu: DEFAULT_MU, sigma: DEFAULT_SIGMA }
     const p4: PlayerRating = { playerId: 'b2', mu: DEFAULT_MU, sigma: DEFAULT_SIGMA }
 
-    const updates = calculateTeamRatings([
-      { players: [p1, p2] }, // Team A wins
-      { players: [p3, p4] }, // Team B loses
-    ])
+    const updates = calculateTeamRatings(
+      [
+        { players: [p1, p2] }, // Team A wins
+        { players: [p3, p4] }, // Team B loses
+      ],
+      { policy: 'rp-v4' },
+    )
 
     expect(updates).toHaveLength(4)
 
@@ -177,25 +184,31 @@ describe('calculateFfaRatings', () => {
 
 describe('calculateRatings', () => {
   test('dispatches team matches correctly', () => {
-    const updates = calculateRatings({
-      type: 'team',
-      teams: [
-        { players: [{ playerId: 'p1', mu: DEFAULT_MU, sigma: DEFAULT_SIGMA }] },
-        { players: [{ playerId: 'p2', mu: DEFAULT_MU, sigma: DEFAULT_SIGMA }] },
-      ],
-    })
+    const updates = calculateRatings(
+      {
+        type: 'team',
+        teams: [
+          { players: [{ playerId: 'p1', mu: DEFAULT_MU, sigma: DEFAULT_SIGMA }] },
+          { players: [{ playerId: 'p2', mu: DEFAULT_MU, sigma: DEFAULT_SIGMA }] },
+        ],
+      },
+      { policy: 'rp-v4' },
+    )
     expect(updates).toHaveLength(2)
   })
 
   test('dispatches FFA matches correctly', () => {
-    const updates = calculateRatings({
-      type: 'ffa',
-      entries: [
-        { player: { playerId: 'p1', mu: DEFAULT_MU, sigma: DEFAULT_SIGMA }, placement: 1 },
-        { player: { playerId: 'p2', mu: DEFAULT_MU, sigma: DEFAULT_SIGMA }, placement: 2 },
-        { player: { playerId: 'p3', mu: DEFAULT_MU, sigma: DEFAULT_SIGMA }, placement: 3 },
-      ],
-    })
+    const updates = calculateRatings(
+      {
+        type: 'ffa',
+        entries: [
+          { player: { playerId: 'p1', mu: DEFAULT_MU, sigma: DEFAULT_SIGMA }, placement: 1 },
+          { player: { playerId: 'p2', mu: DEFAULT_MU, sigma: DEFAULT_SIGMA }, placement: 2 },
+          { player: { playerId: 'p3', mu: DEFAULT_MU, sigma: DEFAULT_SIGMA }, placement: 3 },
+        ],
+      },
+      { policy: 'rp-v4' },
+    )
     expect(updates).toHaveLength(3)
   })
 })
@@ -224,57 +237,6 @@ describe('predictWinProbabilities', () => {
 
     expect(probs[0]).toBeGreaterThan(0.5)
     expect(probs[1]).toBeLessThan(0.5)
-  })
-})
-
-// ── buildLeaderboard ────────────────────────────────────────
-
-describe('buildLeaderboard', () => {
-  test('filters out players with too few games', () => {
-    const players = [
-      { playerId: 'veteran', mu: 30, sigma: 4, gamesPlayed: 20, wins: 12 },
-      { playerId: 'newbie', mu: 28, sigma: 7, gamesPlayed: 2, wins: 1 },
-    ]
-
-    const lb = buildLeaderboard(players)
-
-    expect(lb).toHaveLength(1)
-    expect(lb[0]!.playerId).toBe('veteran')
-  })
-
-  test('sorts by display rating descending', () => {
-    const players = [
-      { playerId: 'low', mu: 20, sigma: 3, gamesPlayed: 10, wins: 3 },
-      { playerId: 'high', mu: 35, sigma: 3, gamesPlayed: 10, wins: 8 },
-      { playerId: 'mid', mu: 28, sigma: 3, gamesPlayed: 10, wins: 5 },
-    ]
-
-    const lb = buildLeaderboard(players)
-
-    expect(lb).toHaveLength(3)
-    expect(lb[0]!.playerId).toBe('high')
-    expect(lb[1]!.playerId).toBe('mid')
-    expect(lb[2]!.playerId).toBe('low')
-  })
-
-  test('computes displayRating and winRate', () => {
-    const players = [
-      { playerId: 'p1', mu: 30, sigma: 4, gamesPlayed: 10, wins: 6 },
-    ]
-
-    const lb = buildLeaderboard(players)
-
-    expect(lb[0]!.displayRating).toBeCloseTo(DISPLAY_RATING_BASE + DISPLAY_RATING_SCALE * (30 - DEFAULT_MU), 0)
-    expect(lb[0]!.winRate).toBeCloseTo(0.6, 2)
-  })
-
-  test('respects custom minGames', () => {
-    const players = [
-      { playerId: 'p1', mu: 30, sigma: 4, gamesPlayed: 3, wins: 2 },
-    ]
-
-    expect(buildLeaderboard(players, 3)).toHaveLength(1)
-    expect(buildLeaderboard(players, 5)).toHaveLength(0)
   })
 })
 

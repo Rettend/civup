@@ -1,106 +1,106 @@
 import type { Env } from '../env.ts'
-import { runUnbufferedRatingMutation } from '../services/season/maintenance.ts'
-import { createDb } from '@civup/db'
+import { eq, ne, sql } from 'drizzle-orm'
+import { createDb, divisionRankPolicies, divisionRankStates } from '@civup/db'
 import { getKvStore } from '../services/kv/batch.ts'
-import { applyPendingRankedRoleDiscordChanges, clearRankedRolesDirtyState, getRankedRolesDirtyState, listRankedRoleConfigGuildIds, syncRankedRoles } from '../services/ranked/role-sync.ts'
-import { refreshRankedRoleDisplayMetadata } from '../services/ranked/roles.ts'
-import { getDivisionRankPolicy, maintainDivisionRanks } from '../services/ranked/division-rank-runtime.ts'
+import { createDivisionDrainBudget, drainDivisionRanks } from '../services/ranked/division-drain.ts'
+import { getDivisionRankPolicy } from '../services/ranked/division-rank-runtime.ts'
 
-export type RankedRoleMaintenanceAction = 'sync' | 'apply-pending'
+export type RankedRoleMaintenanceAction = 'hourly' | 'sync' | 'apply-pending'
 
 export interface RankedRoleMaintenanceResult {
   action: RankedRoleMaintenanceAction
   guilds: number
-  qualifiedPlayers: number
   attemptedDiscordChanges: number
   appliedDiscordChanges: number
+  /** The pending totals cover every guild on hourly runs, and only blocked guilds on other runs. */
   pendingDiscordChanges: number
+  pendingDivisionCalculations: number
+  pendingDivisionProjections: number
+  oldestPendingAt: number | null
+  blockedGuilds: Array<{ guildId: string; reason: string }>
   elapsedMs: number
 }
 
-const RANKED_ROLE_DISCORD_SYNC_BATCH_SIZE = 16
-const MAINTENANCE_GUILD_ROTATION_INTERVAL_MS = 2 * 60 * 60 * 1000
+export interface RankedRoleMaintenanceRun extends RankedRoleMaintenanceResult {
+  divisionSchedules: Array<{ guildId: string; nextAlarmAt: number | null }>
+}
+
+const MAINTENANCE_GUILD_ROTATION_INTERVAL_MS = 60 * 60 * 1000
 
 export async function runRankedRoleMaintenance(
   env: Env['Bindings'],
   action: RankedRoleMaintenanceAction,
   now = Date.now(),
-): Promise<RankedRoleMaintenanceResult> {
+): Promise<RankedRoleMaintenanceRun> {
   const startedAt = Date.now()
+  const divisionBudget = createDivisionDrainBudget({ now: () => now + (Date.now() - startedAt) })
   const kv = getKvStore(env)
-  const guildIds = await listRankedRoleConfigGuildIds(kv)
+  const policies = await createDb(env.DB)
+    .select({ guildId: divisionRankPolicies.guildId })
+    .from(divisionRankPolicies)
+    .where(ne(divisionRankPolicies.phase, 'prepared'))
+  const guildIds = policies.map(row => row.guildId)
   const orderedGuildIds = rotateGuildIds(guildIds, now)
-  let qualifiedPlayers = 0
   let attemptedDiscordChanges = 0
   let appliedDiscordChanges = 0
   let pendingDiscordChanges = 0
-  let remainingDiscordChanges = RANKED_ROLE_DISCORD_SYNC_BATCH_SIZE
+  let pendingDivisionCalculations = 0
+  let pendingDivisionProjections = 0
+  let oldestPendingAt: number | null = null
+  const blockedGuilds: RankedRoleMaintenanceResult['blockedGuilds'] = []
+  const divisionSchedules: RankedRoleMaintenanceRun['divisionSchedules'] = []
 
   for (const [index, guildId] of orderedGuildIds.entries()) {
-    const guildBudget = Math.ceil(remainingDiscordChanges / (orderedGuildIds.length - index))
     const db = createDb(env.DB)
     const divisionPolicy = await getDivisionRankPolicy(db, guildId)
-    if (divisionPolicy && divisionPolicy.phase !== 'prepared') {
-      const result = await maintainDivisionRanks(db, kv, env.DISCORD_TOKEN, divisionPolicy, now, guildBudget)
-      attemptedDiscordChanges += result.attempted
-      appliedDiscordChanges += result.applied
-      remainingDiscordChanges = Math.max(0, remainingDiscordChanges - result.attempted)
-      continue
+    if (!divisionPolicy || divisionPolicy.phase === 'prepared') continue
+    const result = await drainDivisionRanks(db, kv, env.DISCORD_TOKEN, divisionPolicy, {
+      budget: divisionBudget,
+      maxWork: Math.ceil(divisionBudget.remainingWork / (orderedGuildIds.length - index)),
+    })
+    divisionSchedules.push({ guildId, nextAlarmAt: result.nextAlarmAt })
+    attemptedDiscordChanges += result.attempted
+    appliedDiscordChanges += result.applied
+    // Counting reads every player's state, so skip it when nothing reports the totals.
+    const [counts] =
+      action === 'hourly' || result.blocked
+        ? await db
+            .select({
+              pending: sql<number>`coalesce(sum(${divisionRankStates.pending}), 0)`,
+              calculations: sql<number>`coalesce(sum(case when ${divisionRankStates.resultJson} is null or ${divisionRankStates.nextCheckAt} <= ${now} then 1 else 0 end), 0)`,
+              projections: sql<number>`coalesce(sum(${divisionRankStates.projectionPending}), 0)`,
+              oldestPendingAt: sql<
+                number | null
+              >`min(case when ${divisionRankStates.pending} then ${divisionRankStates.pendingSince} end)`,
+            })
+            .from(divisionRankStates)
+            .where(eq(divisionRankStates.guildId, guildId))
+        : []
+    pendingDiscordChanges += counts?.pending ?? 0
+    pendingDivisionCalculations += counts?.calculations ?? 0
+    pendingDivisionProjections += counts?.projections ?? 0
+    if (counts?.oldestPendingAt != null) {
+      oldestPendingAt =
+        oldestPendingAt == null ? counts.oldestPendingAt : Math.min(oldestPendingAt, counts.oldestPendingAt)
     }
-    if (action === 'sync') {
-      try {
-        const refresh = await refreshRankedRoleDisplayMetadata(kv, guildId, env.DISCORD_TOKEN, { now })
-        if (refresh.missingRoleIds.length > 0) {
-          console.error(`[maintenance] Ranked role display refresh could not find ${refresh.missingRoleIds.length} configured role(s) in guild ${guildId}`)
-        }
-      }
-      catch (error) {
-        console.error(`[maintenance] Failed to refresh ranked role display metadata for guild ${guildId}:`, error)
-      }
-
-      const result = await syncRankedRoles({
-        db: createDb(env.DB),
-        kv,
-        guildId,
-        token: env.DISCORD_TOKEN,
-        applyDiscord: true,
-        advanceDemotionWindow: true,
-        maxDiscordRoleSyncPlayers: guildBudget,
-        now,
-      })
-      qualifiedPlayers += result.playerPreviews.filter(player => player.qualified).length
-      attemptedDiscordChanges += result.attemptedDiscordChanges
-      appliedDiscordChanges += result.appliedDiscordChanges
-      pendingDiscordChanges += result.pendingDiscordChanges
-      remainingDiscordChanges = Math.max(0, remainingDiscordChanges - result.attemptedDiscordChanges)
-      continue
+    if (result.blocked) {
+      blockedGuilds.push({ guildId, reason: result.blocked })
+      console.warn('[maintenance] Rank role updates blocked', { guildId, reason: result.blocked, ...counts })
     }
-
-    const result = await runUnbufferedRatingMutation(createDb(env.DB), `role-apply:${guildId}`, () => applyPendingRankedRoleDiscordChanges({
-      kv,
-      guildId,
-      token: env.DISCORD_TOKEN,
-      maxPlayers: guildBudget,
-    }))
-    if ('error' in result) throw new Error(result.error)
-    attemptedDiscordChanges += result.attemptedChanges
-    appliedDiscordChanges += result.appliedChanges
-    pendingDiscordChanges += result.pendingChanges
-    remainingDiscordChanges = Math.max(0, remainingDiscordChanges - result.attemptedChanges)
-  }
-
-  if (action === 'sync' && pendingDiscordChanges === 0 && await getRankedRolesDirtyState(kv)) {
-    await clearRankedRolesDirtyState(kv)
   }
 
   return {
     action,
     guilds: guildIds.length,
-    qualifiedPlayers,
     attemptedDiscordChanges,
     appliedDiscordChanges,
     pendingDiscordChanges,
+    pendingDivisionCalculations,
+    pendingDivisionProjections,
+    oldestPendingAt,
+    blockedGuilds,
     elapsedMs: Math.max(0, Date.now() - startedAt),
+    divisionSchedules,
   }
 }
 

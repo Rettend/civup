@@ -1,36 +1,75 @@
+import type { MatchRow, ParticipantRow, ReportInput, ReportProcessingClaim, ReportResult } from './types.ts'
 import type { Database } from '@civup/db'
 import type { LeaderboardMode } from '@civup/game'
-import type { FfaEntry, RatingUpdate, TeamInput } from '@civup/rating'
-import type { DbBatchItem } from '../db/batch.ts'
-import type { LeaderboardModeSnapshot } from '../leaderboard/snapshot.ts'
-import type { MatchRow, ParticipantRow, ReportInput, ReportProcessingClaim, ReportResult } from './types.ts'
-import { matchBans, matches, matchParticipants, playerRatingEvents, playerRatings, players, seasons } from '@civup/db'
+import type { FfaEntry, RatingPolicy, RatingUpdate, TeamInput } from '@civup/rating'
+import { and, eq, inArray, sql } from 'drizzle-orm'
+import { heldMatchReports, matchBans, matches, matchParticipants, playerRatingEvents, seasons } from '@civup/db'
 import { allFactionIds, getLeaderIds, isTeamMode } from '@civup/game'
 import { calculateRatings, createRating, IMPORTED_GAME_EFFECTIVE_WEIGHT } from '@civup/rating'
-import { and, eq, inArray } from 'drizzle-orm'
-import { claimSessionReport, getSessionRecord, getSessionReportClaimStatus, releaseSessionReportClaim, runSessionTerminalLifecycleCommand } from '../../session-runtime/session-do-client.ts'
-import { runDbBatch } from '../db/batch.ts'
-import { reconcileCivLeaderboardMatchContribution, removeCivLeaderboardMatchContribution } from '../leaderboard/civ-snapshot.ts'
-import { reconcilePlayerCivStatMatchContribution, reconcilePlayerCivStatMatchContributionFromRows, removePlayerCivStatMatchContribution } from '../leaderboard/player-civ-stats.ts'
-import { getStoredLeaderboardModeSnapshot, rebuildLeaderboardModeSnapshot } from '../leaderboard/snapshot.ts'
-import { getCurrentRankAssignments } from '../ranked/role-sync.ts'
+import {
+  claimSessionReport,
+  getSessionRecord,
+  getSessionReportClaimStatus,
+  readSessionReportStatus,
+  releaseSessionReportClaim,
+  runSessionTerminalLifecycleCommand,
+  runSessionMatchMutation,
+} from '../../session-runtime/session-do-client.ts'
+import { readDbBatch, runDbBatch } from '../db/batch.ts'
+import {
+  reconcileCivLeaderboardMatchContribution,
+  removeCivLeaderboardMatchContribution,
+} from '../leaderboard/civ-snapshot.ts'
+import { markResultLeaderboardsChanged } from '../leaderboard/message.ts'
+import {
+  reconcilePlayerCivStatMatchContribution,
+  reconcilePlayerCivStatMatchContributionFromRows,
+  removePlayerCivStatMatchContribution,
+} from '../leaderboard/player-civ-stats.ts'
+import { refreshPlayerSummariesForMatch } from '../player-summary/projection.ts'
 import { loadMatchOpponentTiers } from '../ranked/match-tiers.ts'
-import { isMatchTournamentLinked, syncTournamentMatchAfterReport } from '../tournament/index.ts'
-import { getCompletedAtFromDraftData, getDraftStateFromDraftData, getHiddenDraftFromDraftData, getLeaderDataVersionFromDraftData, getRedDeathFromDraftData, getStoredGameModeContext } from './draft-data.ts'
-import { buildPermanentAllyFfaEffectiveRows, buildPermanentAllyFfaPlacementByPlayerId, calculatePermanentAllyFfaRatingUpdates } from './permanent-ally.ts'
-import { parseOrderedParticipantIds, parseOrderedTeamIndexes, parsePermanentAllyFfaPlacements, resolveWinningTeamIndex } from './placements.ts'
-import { hydrateModeRatingSnapshotsFromEvents } from './rating-events.ts'
-import { buildRankByPlayer, prepareRatedMatchReplay } from './ratings.ts'
-import { getSeasonMutationError } from '../season/policy.ts'
+import { RATING_MAINTENANCE_MESSAGE, runUnbufferedRatingMutation } from '../season/maintenance.ts'
+import { getSeasonMutationError, PAST_SEASON_MATCH_MESSAGE } from '../season/policy.ts'
 import { prepareSeasonReport, runAtomicSeasonBatch } from '../season/report.ts'
-import { runUnbufferedRatingMutation } from '../season/maintenance.ts'
+import {
+  isMatchTournamentLinked,
+  selectTournamentMatchByMatchId,
+  syncTournamentMatchAfterReport,
+} from '../tournament/index.ts'
+import {
+  getCompletedAtFromDraftData,
+  getDraftStateFromDraftData,
+  getHiddenDraftFromDraftData,
+  getLeaderDataVersionFromDraftData,
+  getRedDeathFromDraftData,
+  getStoredGameModeContext,
+  isManualReportDraftData,
+} from './draft-data.ts'
+import {
+  buildPermanentAllyFfaEffectiveRows,
+  buildPermanentAllyFfaPlacementByPlayerId,
+  calculatePermanentAllyFfaRatingUpdates,
+} from './permanent-ally.ts'
+import {
+  parseOrderedParticipantIds,
+  parseOrderedTeamIndexes,
+  parsePermanentAllyFfaPlacements,
+  resolveWinningTeamIndex,
+} from './placements.ts'
+import { hydrateModeRatingSnapshotsFromEvents } from './rating-events.ts'
 
 interface ReportMatchOptions {
   sessionNamespace?: DurableObjectNamespace | null
   allowDirectTerminalWriteForTests?: boolean
   rankedRoleGuildId?: string | null
+  heldReportId?: number
   minimalResult?: boolean
   acceptedAt?: number
+  /** When a held result was first reported. Only decides whether the season still takes it, never the rating time. */
+  reportedAt?: number
+  withinSession?: boolean
+  /** Only the serialized automatic-report receipt may supply this claim and its complete derived result. */
+  ownedReport?: { claim: ReportProcessingClaim; placements: Record<string, 1 | 2> }
 }
 
 interface RatedReportMatchContext {
@@ -70,8 +109,14 @@ interface MatchEvidenceDelta {
   effectiveWinsVsTier2Plus: number
 }
 
+function requireRatingPolicy(input: Pick<RatingScopeUpdateInput, 'ratingPolicy'>): RatingPolicy {
+  if (!input.ratingPolicy) throw new Error('Rating updates need a rating policy unless they are precomputed.')
+  return input.ratingPolicy
+}
+
 interface RatingScopeUpdateInput {
-  ratingPolicy?: 'rp-v3'
+  /** Missing when the combined rating already computed the updates. */
+  ratingPolicy?: RatingPolicy
   scope: RatingScope
   match: RatedReportMatchContext
   gameMode: string
@@ -80,8 +125,13 @@ interface RatingScopeUpdateInput {
   existingRatingsByPlayerId: Map<string, StoredRatingSummaryRow>
   evidenceByPlayerId: Map<string, MatchEvidenceDelta>
   now: number
-  writeParticipantSnapshots: boolean
-  collect?: (update: { summary: StoredRatingSummaryRow, event: typeof playerRatingEvents.$inferInsert, rawAfterMu: number }) => void
+  /** Updates already computed by the combined rating, with imports already weighted; skips the rp math. */
+  precomputedUpdates?: ReadonlyArray<Pick<RatingUpdate, 'playerId' | 'before' | 'after'>>
+  collect: (update: {
+    summary: StoredRatingSummaryRow
+    event: typeof playerRatingEvents.$inferInsert
+    rawAfterMu: number
+  }) => void
 }
 
 const GLOBAL_RATING_SCOPE = 'global'
@@ -91,67 +141,100 @@ function withTournamentLinked(result: ReportResult, tournamentLinked: boolean): 
   return { ...result, tournamentLinked }
 }
 
-interface RatingState {
-  mu: number
-  sigma: number
-}
-
 export async function reportMatch(
   db: Database,
   kv: KVNamespace,
   input: ReportInput,
   options: ReportMatchOptions = {},
 ): Promise<ReportResult> {
-  return runUnbufferedRatingMutation(db, input.matchId, () => reportMatchWithAdmission(db, kv, input, options))
+  if (options.ownedReport && (!options.withinSession || options.ownedReport.claim.matchId !== input.matchId))
+    return { error: 'This result can no longer be saved automatically. Check the match and report it manually.' }
+  if (options.sessionNamespace && !options.withinSession && !options.allowDirectTerminalWriteForTests)
+    return runSessionMatchMutation(options.sessionNamespace, input.matchId, {
+      action: 'report',
+      input,
+      minimalResult: options.minimalResult,
+      acceptedAt: options.acceptedAt,
+      reportedAt: options.reportedAt,
+      rankedRoleGuildId: options.rankedRoleGuildId,
+      heldReportId: options.heldReportId,
+    })
+  const admit = () => runUnbufferedRatingMutation(db, input.matchId, () => processReport(db, kv, input, options))
+  const result = await admit()
+  if (
+    !('error' in result) ||
+    result.error !== RATING_MAINTENANCE_MESSAGE ||
+    options.heldReportId != null ||
+    options.ownedReport
+  )
+    return result
+  return processReport(db, kv, input, options, admit)
 }
 
-async function reportMatchWithAdmission(
+async function processReport(
   db: Database,
   kv: KVNamespace,
   input: ReportInput,
-  options: ReportMatchOptions = {},
+  options: ReportMatchOptions,
+  retryAdmission?: () => Promise<ReportResult>,
 ): Promise<ReportResult> {
-  let [match] = await db
-    .select()
-    .from(matches)
-    .where(eq(matches.id, input.matchId))
-    .limit(1)
+  const invalid = (error: string) => (options.heldReportId == null ? { error } : { error, invalid: true })
+  const selectMatch = () => db.select().from(matches).where(eq(matches.id, input.matchId)).limit(1)
+  const selectParticipants = () =>
+    db.select().from(matchParticipants).where(eq(matchParticipants.matchId, input.matchId))
+  const selectDraftData = () =>
+    db.select({ draftData: matches.draftData }).from(matches).where(eq(matches.id, input.matchId))
+
+  let [[match], participantRows, tournamentRows, [existing]] = await readDbBatch(db, [
+    selectMatch(),
+    selectParticipants(),
+    selectTournamentMatchByMatchId(db, input.matchId),
+    selectHeldReport(db, input.matchId),
+  ])
 
   if (!match) {
-    return { error: `Match **${input.matchId}** not found.` }
+    return invalid(`Match **${input.matchId}** not found.`)
   }
 
-  let participantRows = await db
-    .select()
-    .from(matchParticipants)
-    .where(eq(matchParticipants.matchId, input.matchId))
-  const tournamentLinked = await isMatchTournamentLinked(db, input.matchId)
-
+  const tournamentLinked = tournamentRows.length > 0
   const isParticipant = participantRows.some(p => p.playerId === input.reporterId)
   if (!isParticipant) {
-    return { error: 'Only match participants can report results.' }
+    return invalid('Only match participants can report results.')
   }
 
   // Check the match itself before season rules: a cancelled or unfinished
   // match is not a request to correct a previously reported result.
   if (match.status === 'cancelled') {
-    return { error: 'This match was cancelled. You cannot report a result for it.' }
+    return invalid('This match was cancelled. You cannot report a result for it.')
   }
-  if (match.status === 'drafting' || (match.status === 'active' && getCompletedAtFromDraftData(match.draftData) == null)) {
-    return { error: 'Finish the draft before reporting the result.' }
+  if (
+    match.status === 'drafting' ||
+    (match.status === 'active' && getCompletedAtFromDraftData(match.draftData) == null)
+  ) {
+    return invalid('Finish the draft before reporting the result.')
   }
   if (match.status !== 'active' && match.status !== 'completed') {
-    return { error: 'This match is not open for reporting.' }
+    return invalid('This match is not open for reporting.')
   }
 
-  if (!tournamentLinked && match.status === 'completed' && await usesIsolatedSeasonRatings(db, match.seasonId)) {
+  if (options.heldReportId != null && match.status === 'completed')
+    return recoverCompletedHeldReport(db, match, options)
+  if (retryAdmission && match.status === 'completed') return { error: RATING_MAINTENANCE_MESSAGE }
+  if (!tournamentLinked && match.status === 'completed' && (await usesIsolatedSeasonRatings(db, match.seasonId))) {
     return finalizeIsolatedSeasonReport(db, match, participantRows, input.reporterId, options)
   }
 
-  const seasonError = await getSeasonMutationError(db, match, match.status === 'active' ? 'first-report' : 'correction', Date.now(), options.acceptedAt)
+  const seasonError = await getSeasonMutationError(
+    db,
+    match,
+    match.status === 'active' ? 'first-report' : 'correction',
+    Date.now(),
+    options.reportedAt ?? options.acceptedAt,
+  )
   if (seasonError) {
-    if (match.status === 'completed') return { match, participants: participantRows, idempotent: true, tournamentLinked }
-    return { error: seasonError }
+    if (match.status === 'completed')
+      return { match, participants: participantRows, idempotent: true, tournamentLinked }
+    return invalid(seasonError)
   }
 
   if (match.status === 'completed') {
@@ -161,214 +244,114 @@ async function reportMatchWithAdmission(
     const sessionValidationError = await validateReportableSession(options, input.matchId)
     if (sessionValidationError) return { error: sessionValidationError }
 
-    if (!tournamentLinked) {
-      const repaired = await repairCompletedReportedMatch(db, kv, match, participantRows, options)
-      if (repaired) return withTournamentLinked(repaired, tournamentLinked)
-    }
-
-    const cleanupError = await ensureReportedMatchCleanup(db, options, input.matchId, Date.now(), null, false)
-    if (cleanupError) return { error: cleanupError }
-    if (tournamentLinked) {
-      await resetParticipantRatingSnapshots(db, input.matchId)
-      await removeCivLeaderboardMatchContribution(db, input.matchId)
-      await removePlayerCivStatMatchContribution(db, input.matchId)
-      await syncTournamentMatchAfterReport(db, input.matchId)
-      return { match, participants: withNoLeaderboardRanks(participantRows), idempotent: true, tournamentLinked }
-    }
-
-    await reconcileCivLeaderboardMatchContribution(db, input.matchId)
-    await reconcilePlayerCivStatMatchContributionFromRows(db, match, participantRows)
-    return { match, participants: await hydrateParticipantRowsForRatingEvents(db, match, participantRows), idempotent: true, tournamentLinked }
+    return finishCompletedReport(db, match, participantRows, tournamentLinked, options)
   }
+
+  if (options.heldReportId == null && (retryAdmission || existing)) {
+    const held = await holdReport(db, match, participantRows, input, options, existing)
+    if (held) return withTournamentLinked(held, tournamentLinked)
+    return retryAdmission ? retryAdmission() : { error: RATING_MAINTENANCE_MESSAGE }
+  }
+  if (options.heldReportId != null && existing?.id !== options.heldReportId)
+    return invalid('This report is no longer pending.')
 
   const reportClaim = await claimReportedMatchProcessing(options, input.matchId, input.reporterId)
   if ('error' in reportClaim) return reportClaim
   if (!reportClaim.claimed) {
-    if (reportClaim.processing) return { match, participants: participantRows, idempotent: true, reportProcessing: true, reportFinalizing: reportClaim.finalizing, tournamentLinked }
+    if (reportClaim.processing)
+      return {
+        match,
+        participants: participantRows,
+        idempotent: true,
+        reportProcessing: true,
+        reportFinalizing: reportClaim.finalizing,
+        tournamentLinked,
+      }
 
     const cleanupError = await ensureReportedMatchCleanup(db, options, input.matchId, Date.now(), null, false)
     if (cleanupError) return { error: cleanupError }
 
     const [updatedMatch] = await db.select().from(matches).where(eq(matches.id, input.matchId)).limit(1)
-    const updatedParticipants = await db.select().from(matchParticipants).where(eq(matchParticipants.matchId, input.matchId))
+    const updatedParticipants = await db
+      .select()
+      .from(matchParticipants)
+      .where(eq(matchParticipants.matchId, input.matchId))
     if (tournamentLinked) {
       await resetParticipantRatingSnapshots(db, input.matchId)
       await removeCivLeaderboardMatchContribution(db, input.matchId)
       await removePlayerCivStatMatchContribution(db, input.matchId)
       await syncTournamentMatchAfterReport(db, input.matchId)
-      const refreshedParticipants = await db.select().from(matchParticipants).where(eq(matchParticipants.matchId, input.matchId))
-      return { match: updatedMatch ?? match, participants: withNoLeaderboardRanks(refreshedParticipants), idempotent: true, tournamentLinked }
+      const refreshedParticipants = await db
+        .select()
+        .from(matchParticipants)
+        .where(eq(matchParticipants.matchId, input.matchId))
+      return {
+        match: updatedMatch ?? match,
+        participants: withNoLeaderboardRanks(refreshedParticipants),
+        idempotent: true,
+        tournamentLinked,
+      }
     }
 
     await reconcileCivLeaderboardMatchContribution(db, input.matchId)
     await reconcilePlayerCivStatMatchContributionFromRows(db, updatedMatch ?? match, updatedParticipants)
-    return { match: updatedMatch ?? match, participants: await hydrateParticipantRowsForRatingEvents(db, updatedMatch ?? match, updatedParticipants), idempotent: true, tournamentLinked }
+    return {
+      match: updatedMatch ?? match,
+      participants: await hydrateParticipantRowsForRatingEvents(db, updatedMatch ?? match, updatedParticipants),
+      idempotent: true,
+      tournamentLinked,
+    }
   }
-
-  if (reportClaim.finalized) {
-    const [refreshedMatch] = await db
-      .select()
-      .from(matches)
-      .where(eq(matches.id, input.matchId))
-      .limit(1)
-    match = refreshedMatch
-    if (!match) return { error: `Match **${input.matchId}** not found.` }
-
-    participantRows = await db
-      .select()
-      .from(matchParticipants)
-      .where(eq(matchParticipants.matchId, input.matchId))
-  }
-
-  const gameContext = getStoredGameModeContext(match.gameMode, match.draftData)
-  if (!gameContext) {
-    return { error: `Match **${input.matchId}** has unsupported game mode: ${match.gameMode}.` }
-  }
-
-  const gameMode = gameContext.mode
 
   let reportCompleted = false
   try {
-    if (options.sessionNamespace) {
-      const [current] = await db.select({ draftData: matches.draftData }).from(matches).where(eq(matches.id, match.id))
-      if (!current || current.draftData !== match.draftData) return { error: 'The match roster changed while reporting. Please review the players and report again.' }
+    let refreshedDraft: { draftData: string | null } | undefined
+    if (reportClaim.finalized) {
+      const [refreshedMatch] = await selectMatch()
+      match = refreshedMatch
+      if (!match) return { error: `Match **${input.matchId}** not found.` }
+
+      const [rows, drafts] = await readDbBatch(db, [selectParticipants(), selectDraftData()])
+      participantRows = rows
+      refreshedDraft = drafts[0]
     }
-    const hasPreparedRatedReport = !tournamentLinked && gameContext.leaderboardMode != null
-      && (hasPreparedRatedReportParticipantMarkers(participantRows) || await hasPreparedRatedReportEvents(db, match.id, participantRows, gameContext.leaderboardMode))
+
+    const gameContext = getStoredGameModeContext(match.gameMode, match.draftData)
+    if (!gameContext) return invalid(`Match **${input.matchId}** has unsupported game mode: ${match.gameMode}.`)
+    if (options.sessionNamespace) {
+      const current = reportClaim.finalized ? refreshedDraft : (await selectDraftData())[0]
+      if (!current || current.draftData !== match.draftData)
+        return { error: 'The match roster changed while reporting. Please review the players and report again.' }
+    }
+    const hasPreparedRatedReport =
+      !tournamentLinked &&
+      gameContext.leaderboardMode != null &&
+      (hasPreparedRatedReportParticipantMarkers(participantRows) ||
+        (await hasPreparedRatedReportEvents(db, match.id, participantRows, gameContext.leaderboardMode)))
     if (hasPreparedRatedReport && gameContext.leaderboardMode != null) {
       const preparedReport = await buildPreparedRatedReportResultIfRatingEventsExist(
         db,
-        kv,
         match,
         participantRows,
         input.reporterId,
         options,
-        gameContext.leaderboardMode,
       )
       if (preparedReport) return withTournamentLinked(preparedReport, tournamentLinked)
-      participantRows = await db
-        .select()
-        .from(matchParticipants)
-        .where(eq(matchParticipants.matchId, input.matchId))
+      participantRows = await db.select().from(matchParticipants).where(eq(matchParticipants.matchId, input.matchId))
     }
 
-    const hiddenLeaderAssignments = getHiddenDraftFromDraftData(match.draftData)
-      ? validateHiddenDraftLeaderAssignments(match.draftData, participantRows, input.leaderAssignments)
-      : null
-    if (hiddenLeaderAssignments && 'error' in hiddenLeaderAssignments) return hiddenLeaderAssignments
-
-    const placementUpdates: DbBatchItem[] = []
-    if (gameContext.permanentAlly && gameMode === 'ffa') {
-      const parsedPlacements = parsePermanentAllyFfaPlacements(input.placements, participantRows)
-      if ('error' in parsedPlacements) return parsedPlacements
-
-      for (const participant of participantRows) {
-        const placement = parsedPlacements.placementsByPlayer.get(participant.playerId)
-        if (placement == null) return { error: `Permanent Ally FFA placement missing for <@${participant.playerId}>.` }
-        placementUpdates.push(db
+    const parsed = parseReport(match, participantRows, input, options.ownedReport?.placements)
+    if ('error' in parsed) return invalid(parsed.error)
+    const hidden = getHiddenDraftFromDraftData(match.draftData)
+    await runDbBatch(
+      db,
+      parsed.participants.map(({ playerId, placement, civId }) =>
+        db
           .update(matchParticipants)
-          .set({ placement })
-          .where(
-            and(
-              eq(matchParticipants.matchId, input.matchId),
-              eq(matchParticipants.playerId, participant.playerId),
-            ),
-          ))
-      }
-    }
-    else if (isTeamMode(gameMode) || gameMode === '1v1') {
-      const uniqueTeams = new Set(participantRows.flatMap(participant => participant.team == null ? [] : [participant.team]))
-      if (uniqueTeams.size > 2) {
-        const parsedTeams = parseOrderedTeamIndexes(input.placements, participantRows)
-        if ('error' in parsedTeams) return parsedTeams
-
-        for (let index = 0; index < parsedTeams.orderedTeams.length; index++) {
-          const teamIndex = parsedTeams.orderedTeams[index]!
-          placementUpdates.push(db
-            .update(matchParticipants)
-            .set({ placement: index + 1 })
-            .where(
-              and(
-                eq(matchParticipants.matchId, input.matchId),
-                eq(matchParticipants.team, teamIndex),
-              ),
-            ))
-        }
-
-        const remainingTeams = [...uniqueTeams].filter(teamIndex => !parsedTeams.orderedTeams.includes(teamIndex))
-        let nextPlacement = parsedTeams.orderedTeams.length + 1
-        for (const teamIndex of remainingTeams) {
-          placementUpdates.push(db
-            .update(matchParticipants)
-            .set({ placement: nextPlacement })
-            .where(
-              and(
-                eq(matchParticipants.matchId, input.matchId),
-                eq(matchParticipants.team, teamIndex),
-              ),
-            ))
-          nextPlacement += 1
-        }
-      }
-      else {
-        const resolvedTeam = resolveWinningTeamIndex(input.placements, participantRows)
-        if ('error' in resolvedTeam) return resolvedTeam
-
-        const winTeamIdx = resolvedTeam.winningTeamIndex
-
-        for (const participant of participantRows) {
-          const placement = participant.team === winTeamIdx ? 1 : 2
-          placementUpdates.push(db
-            .update(matchParticipants)
-            .set({ placement })
-            .where(
-              and(
-                eq(matchParticipants.matchId, input.matchId),
-                eq(matchParticipants.playerId, participant.playerId),
-              ),
-            ))
-        }
-      }
-    }
-    else {
-      const parsedOrder = parseOrderedParticipantIds(input.placements, participantRows)
-      if ('error' in parsedOrder) return parsedOrder
-      const placementIds = parsedOrder.orderedIds
-
-      for (let index = 0; index < placementIds.length; index++) {
-        const playerId = placementIds[index]!
-        placementUpdates.push(db
-          .update(matchParticipants)
-          .set({ placement: index + 1 })
-          .where(
-            and(
-              eq(matchParticipants.matchId, input.matchId),
-              eq(matchParticipants.playerId, playerId),
-            ),
-          ))
-      }
-
-      const mentionedIds = new Set(placementIds)
-      const unplaced = participantRows.filter(participant => !mentionedIds.has(participant.playerId))
-      const lastPlace = placementIds.length + 1
-      for (const participant of unplaced) {
-        placementUpdates.push(db
-          .update(matchParticipants)
-          .set({ placement: lastPlace })
-          .where(
-            and(
-              eq(matchParticipants.matchId, input.matchId),
-              eq(matchParticipants.playerId, participant.playerId),
-            ),
-          ))
-      }
-    }
-
-    await runDbBatch(db, placementUpdates)
-
-    if (hiddenLeaderAssignments) {
-      await applyHiddenDraftLeaderAssignments(db, input.matchId, hiddenLeaderAssignments.assignments)
-    }
+          .set({ placement, ...(hidden ? { civId } : {}) })
+          .where(and(eq(matchParticipants.matchId, input.matchId), eq(matchParticipants.playerId, playerId))),
+      ),
+    )
 
     const updatedParticipants = await db
       .select()
@@ -379,41 +362,51 @@ async function reportMatchWithAdmission(
       return { error: 'Some players are missing a finishing position. Check the result and report it again.' }
     }
 
-    const finalized = await finalizeReportedMatch(db, kv, match, updatedParticipants, participantRows, input.reporterId, { ...options, acceptedAt: options.acceptedAt ?? reportClaim.claim?.acceptedAt ?? Date.now() }, tournamentLinked)
+    const finalized = await finalizeReportedMatch(
+      db,
+      kv,
+      match,
+      updatedParticipants,
+      participantRows,
+      input.reporterId,
+      { ...options, acceptedAt: options.acceptedAt ?? reportClaim.claim?.acceptedAt ?? Date.now() },
+      tournamentLinked,
+    )
     if ('error' in finalized) {
       return finalized
     }
 
     reportCompleted = true
-    return reportClaim.claim ? { ...finalized, reportClaim: reportClaim.claim, tournamentLinked } : { ...finalized, tournamentLinked }
-  }
-  finally {
-    if (!reportCompleted && reportClaim.claim) {
-      await releaseReportedMatchProcessingClaim(options.sessionNamespace, reportClaim.claim).catch((error) => {
+    return reportClaim.claim
+      ? { ...finalized, reportClaim: reportClaim.claim, tournamentLinked }
+      : { ...finalized, tournamentLinked }
+  } finally {
+    if (!reportCompleted && reportClaim.claim && !options.ownedReport) {
+      await releaseReportedMatchProcessingClaim(options.sessionNamespace, reportClaim.claim).catch(error => {
         console.error(`Failed to release report claim for match ${input.matchId}:`, error)
       })
     }
   }
 }
 
-type ReportProcessingClaimAttempt
-  = | { claimed: true, claim: ReportProcessingClaim | null, finalized?: boolean }
-    | { claimed: false, processing?: boolean, alreadyReported?: boolean, finalizing?: boolean }
-    | { error: string }
+type ReportProcessingClaimAttempt =
+  | { claimed: true; claim: ReportProcessingClaim | null; finalized?: boolean }
+  | { claimed: false; processing?: boolean; alreadyReported?: boolean; finalizing?: boolean }
+  | { error: string }
 
 async function buildReportProcessingResultIfClaimed(
   options: ReportMatchOptions,
   match: MatchRow,
   participants: ParticipantRow[],
 ): Promise<ReportResult | null> {
+  if (options.ownedReport?.claim.matchId === match.id) return null
   if (!options.sessionNamespace) return null
   try {
     const status = await getSessionReportClaimStatus(options.sessionNamespace, match.id, { matchId: match.id })
     if (!status.claimed && status.processing) {
       return { match, participants, idempotent: true, reportProcessing: true }
     }
-  }
-  catch {
+  } catch {
     return null
   }
   return null
@@ -424,13 +417,22 @@ async function claimReportedMatchProcessing(
   matchId: string,
   reporterId: string,
 ): Promise<ReportProcessingClaimAttempt> {
+  if (options.ownedReport) {
+    if (!options.withinSession || options.ownedReport.claim.matchId !== matchId)
+      return { error: 'This result can no longer be saved automatically. Check the match and report it manually.' }
+    return { claimed: true, claim: options.ownedReport.claim }
+  }
   if (options.sessionNamespace) {
     try {
       const result = await claimSessionReport(options.sessionNamespace, matchId, { matchId, reporterId })
       if (result.claimed) return { claimed: true, claim: result.claim, finalized: result.finalized }
-      return { claimed: false, processing: result.processing, alreadyReported: result.alreadyReported, finalizing: result.finalizing }
-    }
-    catch (error) {
+      return {
+        claimed: false,
+        processing: result.processing,
+        alreadyReported: result.alreadyReported,
+        finalizing: result.finalizing,
+      }
+    } catch (error) {
       return { error: error instanceof Error ? error.message : String(error) }
     }
   }
@@ -446,6 +448,33 @@ export async function releaseReportedMatchProcessingClaim(
 ): Promise<void> {
   if (!sessionNamespace) return
   await releaseSessionReportClaim(sessionNamespace, claim.matchId, claim)
+}
+
+/** Retryable result views/refresh signals only. Never calculates or replays ratings. */
+export async function repairReportedMatchViews(db: Database, kv: KVNamespace, matchId: string): Promise<void> {
+  const [match] = await db.select().from(matches).where(eq(matches.id, matchId)).limit(1)
+  if (!match || match.status !== 'completed') throw new Error('Reported match views require a completed match.')
+  await reconcileCivLeaderboardMatchContribution(db, matchId)
+  await reconcilePlayerCivStatMatchContribution(db, matchId)
+  await refreshPlayerSummariesForMatch(db, matchId)
+  const context = getStoredGameModeContext(match.gameMode, match.draftData)
+  if (!context || (await isMatchTournamentLinked(db, matchId))) return
+  await markResultLeaderboardsChanged(db, kv, `report:${matchId}`, context)
+}
+
+/** Reuse first-report validation before accepting an automatic receipt that cannot ask for new leader choices. */
+export function getAutomaticReportReadinessError(match: MatchRow, participants: ParticipantRow[]): string | null {
+  if (getCompletedAtFromDraftData(match.draftData) == null) return 'This match is not ready for reporting.'
+  if (!getStoredGameModeContext(match.gameMode, match.draftData)) return 'This match type is not supported.'
+  if (getHiddenDraftFromDraftData(match.draftData)) {
+    const validation = validateHiddenDraftLeaderAssignments(
+      match.draftData,
+      participants,
+      Object.fromEntries(participants.map(row => [row.playerId, row.civId!])),
+    )
+    if ('error' in validation) return validation.error
+  }
+  return null
 }
 
 function validateHiddenDraftLeaderAssignments(
@@ -476,7 +505,9 @@ function validateHiddenDraftLeaderAssignments(
   }
 
   const draftState = getDraftStateFromDraftData(draftData)
-  const validCivIds = new Set(getRedDeathFromDraftData(draftData) ? allFactionIds : getLeaderIds(getLeaderDataVersionFromDraftData(draftData)))
+  const validCivIds = new Set(
+    getRedDeathFromDraftData(draftData) ? allFactionIds : getLeaderIds(getLeaderDataVersionFromDraftData(draftData)),
+  )
   for (const civId of draftState?.availableCivIds ?? []) validCivIds.add(civId)
   for (const ban of draftState?.bans ?? []) validCivIds.add(ban.civId)
   for (const pick of draftState?.picks ?? []) validCivIds.add(pick.civId)
@@ -493,22 +524,164 @@ function validateHiddenDraftLeaderAssignments(
   return { assignments }
 }
 
-async function applyHiddenDraftLeaderAssignments(
-  db: Database,
-  matchId: string,
-  assignments: Map<string, string>,
-): Promise<void> {
-  const updates: DbBatchItem[] = []
-  for (const [playerId, civId] of assignments) {
-    updates.push(db
-      .update(matchParticipants)
-      .set({ civId })
-      .where(and(
-        eq(matchParticipants.matchId, matchId),
-        eq(matchParticipants.playerId, playerId),
-      )))
+function parseParticipantPlacements(
+  gameContext: NonNullable<ReturnType<typeof getStoredGameModeContext>>,
+  placements: string,
+  participantRows: ParticipantRow[],
+) {
+  const gameMode = gameContext.mode
+  const placementsByPlayer = new Map<string, number>()
+  if (gameContext.permanentAlly && gameMode === 'ffa') {
+    const parsedPlacements = parsePermanentAllyFfaPlacements(placements, participantRows)
+    if ('error' in parsedPlacements) return parsedPlacements
+    for (const participant of participantRows) {
+      const placement = parsedPlacements.placementsByPlayer.get(participant.playerId)
+      if (placement == null) return { error: `Permanent Ally FFA placement missing for <@${participant.playerId}>.` }
+      placementsByPlayer.set(participant.playerId, placement)
+    }
+  } else if (isTeamMode(gameMode) || gameMode === '1v1') {
+    const uniqueTeams = new Set(
+      participantRows.flatMap(participant => (participant.team == null ? [] : [participant.team])),
+    )
+    if (uniqueTeams.size > 2) {
+      const parsedTeams = parseOrderedTeamIndexes(placements, participantRows)
+      if ('error' in parsedTeams) return parsedTeams
+      const remainingTeams = [...uniqueTeams].filter(teamIndex => !parsedTeams.orderedTeams.includes(teamIndex))
+      const orderedTeams = [...parsedTeams.orderedTeams, ...remainingTeams]
+      for (const participant of participantRows) {
+        const placement = participant.team == null ? participant.placement : orderedTeams.indexOf(participant.team) + 1
+        if (placement == null)
+          return { error: 'Some players are missing a finishing position. Check the result and report it again.' }
+        placementsByPlayer.set(participant.playerId, placement)
+      }
+    } else {
+      const resolvedTeam = resolveWinningTeamIndex(placements, participantRows)
+      if ('error' in resolvedTeam) return resolvedTeam
+      for (const participant of participantRows) {
+        placementsByPlayer.set(participant.playerId, participant.team === resolvedTeam.winningTeamIndex ? 1 : 2)
+      }
+    }
+  } else {
+    const parsedOrder = parseOrderedParticipantIds(placements, participantRows)
+    if ('error' in parsedOrder) return parsedOrder
+    const placementIds = parsedOrder.orderedIds
+    for (let index = 0; index < placementIds.length; index++) {
+      placementsByPlayer.set(placementIds[index]!, index + 1)
+    }
+    const lastPlace = placementIds.length + 1
+    for (const participant of participantRows) {
+      if (!placementsByPlayer.has(participant.playerId)) placementsByPlayer.set(participant.playerId, lastPlace)
+    }
   }
-  await runDbBatch(db, updates)
+  return { placementsByPlayer }
+}
+
+function parseReport(
+  match: MatchRow,
+  participants: ParticipantRow[],
+  input: Pick<ReportInput, 'placements' | 'leaderAssignments'>,
+  ownedPlacements?: Record<string, 1 | 2>,
+) {
+  const context = getStoredGameModeContext(match.gameMode, match.draftData)
+  if (!context) return { error: `Match **${match.id}** has unsupported game mode: ${match.gameMode}.` }
+  const leaders = getHiddenDraftFromDraftData(match.draftData)
+    ? validateHiddenDraftLeaderAssignments(match.draftData, participants, input.leaderAssignments)
+    : null
+  if (leaders && 'error' in leaders) return leaders
+  const parsed = ownedPlacements
+    ? parseOwnedPlacements(participants, ownedPlacements)
+    : parseParticipantPlacements(context, input.placements, participants)
+  if ('error' in parsed) return parsed
+  return {
+    participants: participants.map(row => ({
+      ...row,
+      placement: parsed.placementsByPlayer.get(row.playerId)!,
+      civId: leaders?.assignments.get(row.playerId) ?? row.civId,
+    })),
+  }
+}
+
+function parseOwnedPlacements(
+  participants: ParticipantRow[],
+  placements: Record<string, 1 | 2>,
+): { placementsByPlayer: Map<string, number> } | { error: string } {
+  if (
+    Object.keys(placements).length !== participants.length ||
+    participants.some(row => placements[row.playerId] !== 1 && placements[row.playerId] !== 2) ||
+    !Object.values(placements).includes(1) ||
+    !Object.values(placements).includes(2)
+  )
+    return { error: 'The saved result is incomplete. Check the result and report it manually.' }
+  return { placementsByPlayer: new Map(participants.map(row => [row.playerId, placements[row.playerId]!])) }
+}
+
+function selectHeldReport(db: Database, matchId: string) {
+  return db.select().from(heldMatchReports).where(eq(heldMatchReports.matchId, matchId))
+}
+
+export async function getHeldReport(db: Database, matchId: string) {
+  const [held] = await selectHeldReport(db, matchId)
+  return held
+}
+
+export function heldParticipants(
+  match: MatchRow,
+  participants: ParticipantRow[],
+  saved: typeof heldMatchReports.$inferSelect,
+) {
+  return parseReport(match, participants, {
+    placements: saved.placements,
+    leaderAssignments: saved.leaderAssignments ?? undefined,
+  })
+}
+
+async function holdReport(
+  db: Database,
+  match: MatchRow,
+  participants: ParticipantRow[],
+  input: ReportInput,
+  options: ReportMatchOptions,
+  existing: typeof heldMatchReports.$inferSelect | undefined,
+): Promise<ReportResult | null> {
+  const parsed = parseReport(match, participants, input)
+  if ('error' in parsed) return parsed
+  let stored = existing
+  if (!stored) {
+    if (options.sessionNamespace) {
+      const { record, processing, substituting } = await readSessionReportStatus(options.sessionNamespace, match.id)
+      if (substituting)
+        return { error: 'A player substitution needs to finish. Retry the substitution before reporting.' }
+      if (processing) return { match, participants, reportProcessing: true }
+      if (!record || (record.id !== match.id && record.matchId !== match.id))
+        return { error: "This match can't be reported right now." }
+      if (record.phase === 'swap') return { error: 'Wait until leader swaps finish, then report the result.' }
+      if (record.phase === 'cancelled') return { error: 'This match was cancelled. You cannot report a result for it.' }
+      if (record.phase !== 'active') return { error: 'This match is not open for reporting.' }
+      if (!record.roster.participants.some(member => member.playerId === input.reporterId))
+        return { error: 'You are no longer a participant in this match.' }
+    } else if (!options.allowDirectTerminalWriteForTests) {
+      return { error: 'The bot cannot check this match. Ask a server admin to check it.' }
+    }
+    const leaders = getHiddenDraftFromDraftData(match.draftData) ? JSON.stringify(input.leaderAssignments) : null
+    const inserted = await db.get<{ id: number }>(sql`
+      INSERT INTO held_match_reports (match_id, reporter_id, guild_id, placements, leader_assignments, created_at)
+      SELECT ${match.id}, ${input.reporterId}, ${options.rankedRoleGuildId ?? null}, ${input.placements}, ${leaders}, ${Date.now()}
+      FROM rating_maintenance WHERE id = 1 AND state = 'paused'
+        AND EXISTS (SELECT 1 FROM matches WHERE id = ${match.id} AND status = 'active' AND draft_data IS ${match.draftData})
+      ON CONFLICT(match_id) DO NOTHING RETURNING id`)
+    if (inserted) return { match, participants: parsed.participants, held: true }
+    stored = await getHeldReport(db, match.id)
+    if (!stored) return null
+  }
+  const saved = heldParticipants(match, participants, stored)
+  if ('error' in saved) return saved
+  if (
+    saved.participants.some(
+      (row, i) => row.placement !== parsed.participants[i]!.placement || row.civId !== parsed.participants[i]!.civId,
+    )
+  )
+    return { error: 'A different result was already reported for this match.' }
+  return { match, participants: saved.participants, held: true, idempotent: true }
 }
 
 async function finalizeReportedMatch(
@@ -521,7 +694,6 @@ async function finalizeReportedMatch(
   options: ReportMatchOptions,
   tournamentLinked: boolean,
 ): Promise<ReportResult> {
-  const matchId = match.id
   const gameContext = getStoredGameModeContext(match.gameMode, match.draftData)
   if (!gameContext) return { error: `Match **${match.id}** has unsupported game mode: ${match.gameMode}.` }
 
@@ -534,244 +706,63 @@ async function finalizeReportedMatch(
     return finalizeReportedUnrankedMatch(db, match, participantRows, originalParticipantRows, reporterId, options)
   }
 
-  if (await usesIsolatedSeasonRatings(db, match.seasonId)) {
-    const [stored] = await db.select().from(matches).where(eq(matches.id, match.id)).limit(1)
-    if (!stored) return { error: 'Match disappeared before report preparation.' }
-    return finalizeIsolatedSeasonReport(db, stored, participantRows, reporterId, options, await loadMatchOpponentTiers(db, kv, options.rankedRoleGuildId, participantRows.map(row => row.playerId)))
-  }
-
-  const cachedLeaderboardSnapshot = options.minimalResult ? null : await getStoredLeaderboardModeSnapshot(kv, leaderboardMode)
-  const beforeRankByPlayer = buildCachedRankByPlayer(cachedLeaderboardSnapshot, leaderboardMode)
-  const existingRatingsByScope = await listPlayerRatingsForPlayers(
+  if (!(await usesIsolatedSeasonRatings(db, match.seasonId))) return { error: PAST_SEASON_MATCH_MESSAGE }
+  const [stored] = await db.select().from(matches).where(eq(matches.id, match.id)).limit(1)
+  if (!stored) return { error: 'Match disappeared before report preparation.' }
+  return finalizeIsolatedSeasonReport(
     db,
-    [leaderboardMode, GLOBAL_RATING_SCOPE],
-    participantRows.map(participant => participant.playerId),
-  )
-
-  const now = Date.now()
-
-  await runDbBatch(db, participantRows.map(participant => db
-    .insert(players)
-    .values({
-      id: participant.playerId,
-      displayName: participant.playerId,
-      createdAt: now,
-    })
-    .onConflictDoNothing()))
-
-  const applied = await applyIncrementalRatedReport(
-    db,
-    kv,
-    options.rankedRoleGuildId,
-    match,
-    gameContext.mode,
-    gameContext.permanentAlly,
-    leaderboardMode,
+    stored,
     participantRows,
-    existingRatingsByScope,
-    now,
+    reporterId,
+    options,
+    await loadMatchOpponentTiers(
+      db,
+      kv,
+      options.rankedRoleGuildId,
+      participantRows.map(row => row.playerId),
+    ),
   )
-  if (applied) return { error: applied }
-
-  const cleanupError = await ensureReportedMatchCleanup(db, options, matchId, now, reporterId, true)
-  if (cleanupError) {
-    const rollbackError = await rollbackPreparedReportAfterLifecycleFailure(db, kv, options, match, leaderboardMode, originalParticipantRows)
-    if (rollbackError) return { error: `${cleanupError} Automatic rollback also failed: ${rollbackError}` }
-    return { error: cleanupError }
-  }
-
-  await reconcileCivLeaderboardMatchContribution(db, matchId)
-  await reconcilePlayerCivStatMatchContributionFromRows(db, { ...match, status: 'completed' }, participantRows, { updatedAt: now, previous: 'empty' })
-
-  const [updatedMatch] = await db
-    .select()
-    .from(matches)
-    .where(eq(matches.id, matchId))
-    .limit(1)
-
-  const updatedParticipants = await db
-    .select()
-    .from(matchParticipants)
-    .where(eq(matchParticipants.matchId, matchId))
-
-  if (options.minimalResult) return { match: updatedMatch!, participants: updatedParticipants }
-
-  const updatedRatingsByPlayerId = cachedLeaderboardSnapshot
-    ? await listPlayerRatingsForPlayers(db, leaderboardMode, updatedParticipants.map(participant => participant.playerId))
-    : new Map<RatingScope, Map<string, StoredRatingSummaryRow>>()
-  const afterRankContext = buildCachedRankContext(cachedLeaderboardSnapshot, leaderboardMode, updatedRatingsByPlayerId.get(leaderboardMode) ?? new Map())
-
-  const participantsWithLeaderboardRanks: ParticipantRow[] = updatedParticipants.map(participant => ({
-    ...participant,
-    leaderboardBeforeRank: beforeRankByPlayer.get(participant.playerId) ?? null,
-    leaderboardAfterRank: afterRankContext?.rankByPlayer.get(participant.playerId) ?? null,
-    leaderboardEligibleCount: afterRankContext?.eligibleCount ?? null,
-  }))
-
-  return { match: updatedMatch!, participants: await hydrateParticipantRowsForRatingEvents(db, updatedMatch!, participantsWithLeaderboardRanks) }
 }
 
 export async function hydrateParticipantRowsForRatingEvents<T extends ParticipantRow>(
   db: Database,
-  match: { gameMode: string, draftData: string | null },
+  match: { gameMode: string; draftData: string | null },
   participants: readonly T[],
 ): Promise<T[]> {
-  const hydrated = await hydrateModeRatingSnapshotsFromEvents(db, participants.map(participant => ({
-    ...participant,
-    gameMode: match.gameMode,
-    draftData: match.draftData,
-  })))
+  const hydrated = await hydrateModeRatingSnapshotsFromEvents(
+    db,
+    participants.map(participant => ({
+      ...participant,
+      gameMode: match.gameMode,
+      draftData: match.draftData,
+    })),
+  )
   return hydrated.map((row, index) => ({
     ...participants[index]!,
     ratingBeforeMu: row.ratingBeforeMu,
     ratingBeforeSigma: row.ratingBeforeSigma,
     ratingAfterMu: row.ratingAfterMu,
     ratingAfterSigma: row.ratingAfterSigma,
-    ...(row.ratingSystem === 'rp' ? { ratingSystem: row.ratingSystem, publicRatingBefore: row.publicRatingBefore, publicRatingAfter: row.publicRatingAfter, publicRatingReady: row.publicRatingReady } : {}),
+    ...(row.ratingSystem === 'rp'
+      ? {
+          ratingSystem: row.ratingSystem,
+          publicRatingBefore: row.publicRatingBefore,
+          publicRatingAfter: row.publicRatingAfter,
+          publicRatingReady: row.publicRatingReady,
+          ...(row.provisional != null ? { provisional: row.provisional } : {}),
+        }
+      : {}),
   }))
 }
 
-function buildCachedRankByPlayer(
-  snapshot: LeaderboardModeSnapshot | null,
-  leaderboardMode: LeaderboardMode,
-): Map<string, number> {
-  return snapshot ? buildRankByPlayer(snapshot.rows, leaderboardMode) : new Map()
-}
-
-function buildCachedRankContext(
-  snapshot: LeaderboardModeSnapshot | null,
-  leaderboardMode: LeaderboardMode,
-  updatedRatingsByPlayerId: Map<string, StoredRatingSummaryRow>,
-): { rankByPlayer: Map<string, number>, eligibleCount: number } | null {
-  if (!snapshot) return null
-
-  const rowsByPlayerId = new Map(snapshot.rows.map(row => [row.playerId, row]))
-  for (const [playerId, rating] of updatedRatingsByPlayerId) {
-    rowsByPlayerId.set(playerId, {
-      playerId,
-      mode: leaderboardMode,
-      mu: rating.mu,
-      sigma: rating.sigma,
-      gamesPlayed: rating.gamesPlayed,
-      wins: rating.wins,
-      lastPlayedAt: rating.lastPlayedAt,
-    })
-  }
-
-  const rankByPlayer = buildRankByPlayer([...rowsByPlayerId.values()], leaderboardMode)
-  return { rankByPlayer, eligibleCount: rankByPlayer.size }
-}
-
-async function listPlayerRatingsForPlayers(
-  db: Database,
-  scopes: RatingScope | readonly RatingScope[],
-  playerIds: readonly string[],
-): Promise<Map<RatingScope, Map<string, StoredRatingSummaryRow>>> {
-  const uniquePlayerIds = [...new Set(playerIds.filter(playerId => playerId.length > 0))]
-  const requestedScopes = [...new Set((Array.isArray(scopes) ? scopes : [scopes]).filter(scope => scope.length > 0))]
-  if (uniquePlayerIds.length === 0 || requestedScopes.length === 0) return new Map()
-
-  const rows = await db
-    .select({
-      mode: playerRatings.mode,
-      playerId: playerRatings.playerId,
-      mu: playerRatings.mu,
-      sigma: playerRatings.sigma,
-      gamesPlayed: playerRatings.gamesPlayed,
-      wins: playerRatings.wins,
-      importedGames: playerRatings.importedGames,
-      effectiveGames: playerRatings.effectiveGames,
-      winsVsTier1: playerRatings.winsVsTier1,
-      winsVsTier2Plus: playerRatings.winsVsTier2Plus,
-      effectiveWinsVsTier1: playerRatings.effectiveWinsVsTier1,
-      effectiveWinsVsTier2Plus: playerRatings.effectiveWinsVsTier2Plus,
-      lastPlayedAt: playerRatings.lastPlayedAt,
-      updatedAt: playerRatings.updatedAt,
-    })
-    .from(playerRatings)
-    .where(and(
-      inArray(playerRatings.mode, requestedScopes),
-      inArray(playerRatings.playerId, uniquePlayerIds),
-    ))
-
-  const byScope = new Map<RatingScope, Map<string, StoredRatingSummaryRow>>(requestedScopes.map(scope => [scope, new Map()]))
-  for (const row of rows) {
-    if (!requestedScopes.includes(row.mode as RatingScope)) continue
-    const scope = row.mode as RatingScope
-    byScope.get(scope)?.set(row.playerId, {
-      mode: scope,
-      playerId: row.playerId,
-      mu: row.mu,
-      sigma: row.sigma,
-      gamesPlayed: row.gamesPlayed,
-      wins: row.wins,
-      importedGames: row.importedGames,
-      effectiveGames: row.effectiveGames,
-      winsVsTier1: row.winsVsTier1,
-      winsVsTier2Plus: row.winsVsTier2Plus,
-      effectiveWinsVsTier1: row.effectiveWinsVsTier1,
-      effectiveWinsVsTier2Plus: row.effectiveWinsVsTier2Plus,
-      lastPlayedAt: row.lastPlayedAt ?? null,
-      updatedAt: row.updatedAt ?? null,
-    })
-  }
-
-  return byScope
-}
-
-async function applyIncrementalRatedReport(
-  db: Database,
-  kv: KVNamespace,
-  rankedRoleGuildId: string | null | undefined,
-  match: RatedReportMatchContext,
-  gameMode: string,
-  permanentAlly: boolean,
-  leaderboardMode: LeaderboardMode,
-  participantRows: ParticipantRow[],
-  existingRatingsByScope: Map<RatingScope, Map<string, StoredRatingSummaryRow>>,
-  now: number,
-): Promise<string | null> {
-  const opponentTierByPlayerId = await loadCurrentRankedRoleTierByPlayerId(kv, rankedRoleGuildId)
-  const evidenceByPlayerId = buildMatchEvidenceByPlayerId(participantRows, match.isOld, opponentTierByPlayerId, permanentAlly)
-  const modeQueries = buildRatingScopeUpdateQueries(db, {
-    scope: leaderboardMode,
-    match,
-    gameMode,
-    permanentAlly,
-    participantRows,
-    existingRatingsByPlayerId: existingRatingsByScope.get(leaderboardMode) ?? new Map(),
-    evidenceByPlayerId,
-    now,
-    writeParticipantSnapshots: true,
-  })
-  if (typeof modeQueries === 'string') return modeQueries
-
-  const globalQueries = buildRatingScopeUpdateQueries(db, {
-    scope: GLOBAL_RATING_SCOPE,
-    match,
-    gameMode,
-    permanentAlly,
-    participantRows,
-    existingRatingsByPlayerId: existingRatingsByScope.get(GLOBAL_RATING_SCOPE) ?? new Map(),
-    evidenceByPlayerId,
-    now,
-    writeParticipantSnapshots: false,
-  })
-  if (typeof globalQueries === 'string') return globalQueries
-
-  await runDbBatch(db, [...modeQueries, ...globalQueries])
-  return null
-}
-
-export function buildRatingScopeUpdateQueries(
-  db: Database,
-  input: RatingScopeUpdateInput,
-): DbBatchItem[] | string {
-  const placementByPlayerId = input.permanentAlly && input.gameMode === 'ffa'
-    ? buildPermanentAllyFfaPlacementByPlayerId(input.participantRows)
-    : new Map(input.participantRows.map(participant => [participant.playerId, participant.placement]))
+/** Calculates one scope's rating changes for a reported game and hands each player's result to `collect`. */
+export function collectRatingScopeUpdates(input: RatingScopeUpdateInput): string | null {
+  const placementByPlayerId =
+    input.permanentAlly && input.gameMode === 'ffa'
+      ? buildPermanentAllyFfaPlacementByPlayerId(input.participantRows)
+      : new Map(input.participantRows.map(participant => [participant.playerId, participant.placement]))
   if ('error' in placementByPlayerId) return placementByPlayerId.error
-  const playerRatingMap = new Map<string, { mu: number, sigma: number, gamesPlayed: number }>()
+  const playerRatingMap = new Map<string, { mu: number; sigma: number; gamesPlayed: number }>()
 
   for (const participant of input.participantRows) {
     const existing = input.existingRatingsByPlayerId.get(participant.playerId)
@@ -781,26 +772,30 @@ export function buildRatingScopeUpdateQueries(
         sigma: existing.sigma,
         gamesPlayed: existing.gamesPlayed,
       })
-    }
-    else {
+    } else {
       const fresh = createRating(participant.playerId)
       playerRatingMap.set(participant.playerId, { mu: fresh.mu, sigma: fresh.sigma, gamesPlayed: 0 })
     }
   }
 
-  let ratingUpdates: RatingUpdate[]
+  let ratingUpdates: ReadonlyArray<Pick<RatingUpdate, 'playerId' | 'before' | 'after'>>
 
-  if (input.permanentAlly && input.gameMode === 'ffa') {
-    const updates = calculatePermanentAllyFfaRatingUpdates(input.participantRows, (playerId) => {
-      const rating = playerRatingMap.get(playerId)
-      if (!rating) throw new Error(`Missing rating state for ${playerId}`)
-      return rating
-    })
+  if (input.precomputedUpdates) {
+    ratingUpdates = input.precomputedUpdates
+  } else if (input.permanentAlly && input.gameMode === 'ffa') {
+    const updates = calculatePermanentAllyFfaRatingUpdates(
+      input.participantRows,
+      playerId => {
+        const rating = playerRatingMap.get(playerId)
+        if (!rating) throw new Error(`Missing rating state for ${playerId}`)
+        return rating
+      },
+      requireRatingPolicy(input),
+    )
     if ('error' in updates) return updates.error
     ratingUpdates = updates
-  }
-  else if (isTeamMode(input.gameMode as Parameters<typeof isTeamMode>[0]) || input.gameMode === '1v1') {
-    const teams = new Map<number, { playerId: string, mu: number, sigma: number, gamesPlayed: number }[]>()
+  } else if (isTeamMode(input.gameMode as Parameters<typeof isTeamMode>[0]) || input.gameMode === '1v1') {
+    const teams = new Map<number, { playerId: string; mu: number; sigma: number; gamesPlayed: number }[]>()
     for (const participant of input.participantRows) {
       const team = participant.team ?? 0
       if (!teams.has(team)) teams.set(team, [])
@@ -829,13 +824,9 @@ export function buildRatingScopeUpdateQueries(
       })),
     }))
 
-    ratingUpdates = calculateRatings(
-      { type: 'team', teams: teamInputs },
-      { sourceWeight: input.match.isOld ? IMPORTED_GAME_EFFECTIVE_WEIGHT : 1, policy: input.ratingPolicy },
-    )
-  }
-  else {
-    const ffaEntries: FfaEntry[] = input.participantRows.map((participant) => {
+    ratingUpdates = calculateRatings({ type: 'team', teams: teamInputs }, { policy: requireRatingPolicy(input) })
+  } else {
+    const ffaEntries: FfaEntry[] = input.participantRows.map(participant => {
       const rating = playerRatingMap.get(participant.playerId)
       if (!rating) throw new Error(`Missing rating state for ${participant.playerId}`)
       return {
@@ -844,39 +835,21 @@ export function buildRatingScopeUpdateQueries(
       }
     })
 
-    ratingUpdates = calculateRatings({ type: 'ffa', entries: ffaEntries })
+    ratingUpdates = calculateRatings({ type: 'ffa', entries: ffaEntries }, { policy: requireRatingPolicy(input) })
   }
-
-  const queries: DbBatchItem[] = []
 
   for (const update of ratingUpdates) {
     const ratingBeforeMu = update.before.mu
-    const ratingAfter = scaleRatingAfterForSource(update, input.match.isOld ? IMPORTED_GAME_EFFECTIVE_WEIGHT : 1)
+    const ratingAfter = input.precomputedUpdates
+      ? update.after
+      : scaleRatingAfterForSource(update, input.match.isOld ? IMPORTED_GAME_EFFECTIVE_WEIGHT : 1)
     const ratingAfterMu = ratingAfter.mu
     const ratingAfterSigma = ratingAfter.sigma
-
-    if (input.writeParticipantSnapshots && !input.collect) {
-      queries.push(db
-        .update(matchParticipants)
-        .set({
-          ratingBeforeMu,
-          ratingBeforeSigma: update.before.sigma,
-          ratingAfterMu,
-          ratingAfterSigma,
-        })
-        .where(and(
-          eq(matchParticipants.matchId, input.match.id),
-          eq(matchParticipants.playerId, update.playerId),
-        ))
-      )
-    }
 
     const existing = input.existingRatingsByPlayerId.get(update.playerId)
     const isWin = placementByPlayerId.get(update.playerId) === 1
     const evidence = input.evidenceByPlayerId.get(update.playerId) ?? createEmptyMatchEvidenceDelta()
-    const qualityWins = input.scope === GLOBAL_RATING_SCOPE
-      ? evidence
-      : createEmptyMatchEvidenceDelta()
+    const qualityWins = input.scope === GLOBAL_RATING_SCOPE ? evidence : createEmptyMatchEvidenceDelta()
     const row = {
       playerId: update.playerId,
       mode: input.scope,
@@ -890,7 +863,9 @@ export function buildRatingScopeUpdateQueries(
       winsVsTier2Plus: (existing?.winsVsTier2Plus ?? 0) + qualityWins.winsVsTier2Plus,
       effectiveWinsVsTier1: (existing?.effectiveWinsVsTier1 ?? 0) + qualityWins.effectiveWinsVsTier1,
       effectiveWinsVsTier2Plus: (existing?.effectiveWinsVsTier2Plus ?? 0) + qualityWins.effectiveWinsVsTier2Plus,
-      lastPlayedAt: input.match.isOld ? (existing?.lastPlayedAt ?? null) : input.collect ? Math.max(existing?.lastPlayedAt ?? 0, input.now) : input.now,
+      lastPlayedAt: input.match.isOld
+        ? (existing?.lastPlayedAt ?? null)
+        : Math.max(existing?.lastPlayedAt ?? 0, input.now),
       updatedAt: input.now,
     }
     const eventRow = {
@@ -915,33 +890,21 @@ export function buildRatingScopeUpdateQueries(
       updatedAt: input.now,
     }
 
-    if (input.collect) {
-      input.collect({ summary: row, event: eventRow, rawAfterMu: update.after.mu })
-      continue
-    }
-    queries.push(db.insert(playerRatings).values(row).onConflictDoUpdate({
-      target: [playerRatings.playerId, playerRatings.mode],
-      set: row,
-    }))
-    queries.push(db.insert(playerRatingEvents).values(eventRow).onConflictDoUpdate({
-      target: [playerRatingEvents.matchId, playerRatingEvents.playerId, playerRatingEvents.mode],
-      set: eventRow,
-    }))
+    input.collect({ summary: row, event: eventRow, rawAfterMu: update.after.mu })
   }
 
-  return queries
+  return null
 }
 
-type PreparedRatedReportState = 'none' | 'complete' | 'partial'
-
 function hasPreparedRatedReportParticipantMarkers(participantRows: ParticipantRow[]): boolean {
-  return participantRows.some(participant => (
-    participant.placement != null
-    || participant.ratingBeforeMu != null
-    || participant.ratingBeforeSigma != null
-    || participant.ratingAfterMu != null
-    || participant.ratingAfterSigma != null
-  ))
+  return participantRows.some(
+    participant =>
+      participant.placement != null ||
+      participant.ratingBeforeMu != null ||
+      participant.ratingBeforeSigma != null ||
+      participant.ratingAfterMu != null ||
+      participant.ratingAfterSigma != null,
+  )
 }
 
 async function hasPreparedRatedReportEvents(
@@ -950,150 +913,153 @@ async function hasPreparedRatedReportEvents(
   participantRows: ParticipantRow[],
   leaderboardMode: LeaderboardMode,
 ): Promise<boolean> {
-  const playerIds = [...new Set(participantRows.map(participant => participant.playerId).filter(playerId => playerId.length > 0))]
+  const playerIds = [
+    ...new Set(participantRows.map(participant => participant.playerId).filter(playerId => playerId.length > 0)),
+  ]
   if (playerIds.length === 0) return false
   const [event] = await db
     .select({ matchId: playerRatingEvents.matchId })
     .from(playerRatingEvents)
-    .where(and(
-      eq(playerRatingEvents.matchId, matchId),
-      inArray(playerRatingEvents.playerId, playerIds),
-      inArray(playerRatingEvents.mode, [leaderboardMode, GLOBAL_RATING_SCOPE]),
-    ))
+    .where(
+      and(
+        eq(playerRatingEvents.matchId, matchId),
+        inArray(playerRatingEvents.playerId, playerIds),
+        inArray(playerRatingEvents.mode, [leaderboardMode, GLOBAL_RATING_SCOPE]),
+      ),
+    )
     .limit(1)
   return event != null
 }
 
 async function buildPreparedRatedReportResultIfRatingEventsExist(
   db: Database,
-  kv: KVNamespace,
   match: typeof matches.$inferSelect,
   participantRows: ParticipantRow[],
   reporterId: string,
   options: ReportMatchOptions,
-  leaderboardMode: LeaderboardMode,
 ): Promise<ReportResult | null> {
-  if (await usesIsolatedSeasonRatings(db, match.seasonId)) {
-    const [event] = await db.select({ matchId: playerRatingEvents.matchId }).from(playerRatingEvents).where(eq(playerRatingEvents.matchId, match.id)).limit(1)
-    if (!event) return null
-    return finalizeIsolatedSeasonReport(db, match, participantRows, reporterId, options)
-  }
-  const preparedState = await getPreparedRatedReportState(db, match.id, participantRows, leaderboardMode)
-  if (preparedState !== 'complete') {
-    const rollbackError = await rollbackReportedRatedMatch(db, kv, {
-      match,
-      leaderboardMode,
-      rankedRoleGuildId: options.rankedRoleGuildId,
-    })
-    if (rollbackError) {
-      return { error: `Match **${match.id}** has a partially prepared rating report. Automatic cleanup failed: ${rollbackError}` }
-    }
-    return null
-  }
-
-  const cleanupError = await ensureReportedMatchCleanup(db, options, match.id, Date.now(), reporterId, true)
-  if (cleanupError) return { error: cleanupError }
-
-  const [updatedMatch] = await db
-    .select()
-    .from(matches)
-    .where(eq(matches.id, match.id))
-    .limit(1)
-  if (!updatedMatch) return { error: `Match **${match.id}** not found after cleanup.` }
-
-  const updatedParticipants = await db
-    .select()
-    .from(matchParticipants)
-    .where(eq(matchParticipants.matchId, match.id))
-
-  await reconcileCivLeaderboardMatchContribution(db, match.id)
-  await reconcilePlayerCivStatMatchContributionFromRows(db, updatedMatch, updatedParticipants)
-  return { match: updatedMatch, participants: await hydrateParticipantRowsForRatingEvents(db, updatedMatch, updatedParticipants), idempotent: true }
-}
-
-async function getPreparedRatedReportState(
-  db: Database,
-  matchId: string,
-  participantRows: ParticipantRow[],
-  leaderboardMode: LeaderboardMode,
-): Promise<PreparedRatedReportState> {
-  const playerIds = [...new Set(participantRows.map(participant => participant.playerId).filter(playerId => playerId.length > 0))]
-  if (playerIds.length === 0) return 'none'
-
-  const scopes = [leaderboardMode, GLOBAL_RATING_SCOPE]
-  const rows = await db
-    .select({ playerId: playerRatingEvents.playerId, mode: playerRatingEvents.mode })
+  if (!(await usesIsolatedSeasonRatings(db, match.seasonId))) return null
+  const [event] = await db
+    .select({ matchId: playerRatingEvents.matchId })
     .from(playerRatingEvents)
-    .where(and(
-      eq(playerRatingEvents.matchId, matchId),
-      inArray(playerRatingEvents.playerId, playerIds),
-      inArray(playerRatingEvents.mode, scopes),
-    ))
-  if (rows.length === 0) return 'none'
-
-  const eventKeys = new Set(rows.map(row => `${row.playerId}:${row.mode}`))
-  const complete = playerIds.every(playerId => scopes.every(scope => eventKeys.has(`${playerId}:${scope}`)))
-  return complete ? 'complete' : 'partial'
+    .where(eq(playerRatingEvents.matchId, match.id))
+    .limit(1)
+  if (!event) return null
+  return finalizeIsolatedSeasonReport(db, match, participantRows, reporterId, options)
 }
 
 export async function usesIsolatedSeasonRatings(db: Database, seasonId: string | null): Promise<boolean> {
   if (!seasonId) return false
-  const [season] = await db.select({ enabled: seasons.isolatedRatingsEnabled }).from(seasons).where(eq(seasons.id, seasonId)).limit(1)
-  return season?.enabled === true
+  const [season] = await db
+    .select({ enabled: seasons.isolatedRatingsEnabled, ratingSystem: seasons.ratingSystem })
+    .from(seasons)
+    .where(eq(seasons.id, seasonId))
+    .limit(1)
+  return season?.enabled === true && season.ratingSystem === 'rp'
 }
 
-export async function finalizeIsolatedSeasonReport(db: Database, match: typeof matches.$inferSelect, participants: ParticipantRow[], reporterId: string | null, options: ReportMatchOptions, opponentTiers: ReadonlyMap<string, string> = new Map(), allowCancelled = false): Promise<ReportResult> {
+export async function finalizeIsolatedSeasonReport(
+  db: Database,
+  match: typeof matches.$inferSelect,
+  participants: ParticipantRow[],
+  reporterId: string | null,
+  options: ReportMatchOptions,
+  opponentTiers: ReadonlyMap<string, string> = new Map(),
+  allowCancelled = false,
+): Promise<ReportResult> {
   let prepared
   try {
-    prepared = await prepareSeasonReport(db, { match, participants, acceptedAt: options.acceptedAt ?? Date.now(), now: Date.now(), opponentTierByPlayerId: opponentTiers, allowCancelled })
+    prepared = await prepareSeasonReport(db, {
+      match,
+      participants,
+      acceptedAt: options.acceptedAt ?? Date.now(),
+      eligibleAt: options.reportedAt,
+      now: Date.now(),
+      opponentTierByPlayerId: opponentTiers,
+      allowCancelled,
+    })
     await runAtomicSeasonBatch(db, prepared.queries)
-  }
-  catch (error) {
+  } catch (error) {
     console.error(`Season report preparation/apply failed for ${match.id}:`, error)
     return { error: 'Could not confirm the result. Try reporting it again.' }
   }
   if (prepared.idempotent && prepared.late && match.status === 'completed') {
     await reconcileCivLeaderboardMatchContribution(db, match.id)
     await reconcilePlayerCivStatMatchContributionFromRows(db, match, participants)
-    return { match, participants: await hydrateParticipantRowsForRatingEvents(db, match, participants), idempotent: true, historicalSeason: true }
+    return {
+      match,
+      participants: await hydrateParticipantRowsForRatingEvents(db, match, participants),
+      idempotent: true,
+      historicalSeason: true,
+    }
   }
-  const cleanupError = await ensureReportedMatchCleanup(db, options, match.id, prepared.acceptedAt, reporterId, true)
-  if (cleanupError) return { error: 'Ratings are saved, but the match is not closed yet. Report the result again to finish.' }
-  const [updatedMatch] = await db.select().from(matches).where(eq(matches.id, match.id)).limit(1)
-  const updatedParticipants = await db.select().from(matchParticipants).where(eq(matchParticipants.matchId, match.id))
+  const cleanupError = await ensureReportedMatchCleanup(
+    db,
+    options,
+    match.id,
+    prepared.acceptedAt,
+    reporterId,
+    true,
+    match,
+  )
+  if (cleanupError)
+    return { error: 'Ratings are saved, but the match is not closed yet. Report the result again to finish.' }
+  const [[updatedMatch], updatedParticipants] = await readDbBatch(db, [
+    db.select().from(matches).where(eq(matches.id, match.id)).limit(1),
+    db.select().from(matchParticipants).where(eq(matchParticipants.matchId, match.id)),
+  ])
   await reconcileCivLeaderboardMatchContribution(db, match.id)
   await reconcilePlayerCivStatMatchContributionFromRows(db, updatedMatch!, updatedParticipants)
-  return { match: updatedMatch!, participants: await hydrateParticipantRowsForRatingEvents(db, updatedMatch!, updatedParticipants), idempotent: prepared.idempotent, historicalSeason: prepared.late }
-}
-
-function scaleRatingAfterForSource(update: ReturnType<typeof calculateRatings>[number], sourceWeight: number): { mu: number, sigma: number } {
-  if (sourceWeight >= 1) return update.after
   return {
-    mu: update.before.mu + ((update.after.mu - update.before.mu) * sourceWeight),
-    sigma: update.before.sigma + ((update.after.sigma - update.before.sigma) * sourceWeight),
+    match: updatedMatch!,
+    participants: await hydrateParticipantRowsForRatingEvents(db, updatedMatch!, updatedParticipants),
+    idempotent: prepared.idempotent,
+    historicalSeason: prepared.late,
   }
 }
 
-export function buildMatchEvidenceByPlayerId(
+function scaleRatingAfterForSource(
+  update: Pick<RatingUpdate, 'before' | 'after'>,
+  sourceWeight: number,
+): { mu: number; sigma: number } {
+  if (sourceWeight >= 1) return update.after
+  return {
+    mu: update.before.mu + (update.after.mu - update.before.mu) * sourceWeight,
+    sigma: update.before.sigma + (update.after.sigma - update.before.sigma) * sourceWeight,
+  }
+}
+
+export function buildMatchEvidence(
   participantRows: ParticipantRow[],
   isOld: boolean,
   opponentTierByPlayerId: ReadonlyMap<string, string>,
   permanentAlly = false,
-): Map<string, MatchEvidenceDelta> {
+): { evidenceByPlayerId: Map<string, MatchEvidenceDelta>; evidenceRows: ParticipantRow[] } {
   const sourceWeight = isOld ? IMPORTED_GAME_EFFECTIVE_WEIGHT : 1
   const effectiveRows = permanentAlly ? buildPermanentAllyFfaEffectiveRows(participantRows) : participantRows
   const evidenceRows = 'error' in effectiveRows ? participantRows : effectiveRows
-  return new Map(evidenceRows.map((participant) => {
-    const qualityWins = countQualityWinsForParticipant(participant, evidenceRows, opponentTierByPlayerId, sourceWeight)
-    return [participant.playerId, {
-      importedGames: isOld ? 1 : 0,
-      effectiveGames: sourceWeight,
-      winsVsTier1: qualityWins.winsVsTier1,
-      winsVsTier2Plus: qualityWins.winsVsTier2Plus,
-      effectiveWinsVsTier1: qualityWins.effectiveWinsVsTier1,
-      effectiveWinsVsTier2Plus: qualityWins.effectiveWinsVsTier2Plus,
-    }]
-  }))
+  const evidenceByPlayerId = new Map<string, MatchEvidenceDelta>(
+    evidenceRows.map(participant => {
+      const qualityWins = countQualityWinsForParticipant(
+        participant,
+        evidenceRows,
+        opponentTierByPlayerId,
+        sourceWeight,
+      )
+      return [
+        participant.playerId,
+        {
+          importedGames: isOld ? 1 : 0,
+          effectiveGames: sourceWeight,
+          winsVsTier1: qualityWins.winsVsTier1,
+          winsVsTier2Plus: qualityWins.winsVsTier2Plus,
+          effectiveWinsVsTier1: qualityWins.effectiveWinsVsTier1,
+          effectiveWinsVsTier2Plus: qualityWins.effectiveWinsVsTier2Plus,
+        },
+      ]
+    }),
+  )
+  return { evidenceByPlayerId, evidenceRows }
 }
 
 function createEmptyMatchEvidenceDelta(): MatchEvidenceDelta {
@@ -1112,7 +1078,7 @@ function countQualityWinsForParticipant(
   participantRows: Array<Pick<ParticipantRow, 'playerId' | 'team' | 'placement'>>,
   opponentTierByPlayerId: ReadonlyMap<string, string>,
   sourceWeight = 1,
-): { winsVsTier1: number, winsVsTier2Plus: number, effectiveWinsVsTier1: number, effectiveWinsVsTier2Plus: number } {
+): { winsVsTier1: number; winsVsTier2Plus: number; effectiveWinsVsTier1: number; effectiveWinsVsTier2Plus: number } {
   let winsVsTier1 = 0
   let winsVsTier2Plus = 0
   let effectiveWinsVsTier1 = 0
@@ -1154,12 +1120,6 @@ function didDefeatOpponent(
   return participant.placement < opponent.placement
 }
 
-async function loadCurrentRankedRoleTierByPlayerId(kv: KVNamespace, guildId: string | null | undefined): Promise<Map<string, string>> {
-  if (!guildId) return new Map()
-  const assignments = await getCurrentRankAssignments(kv, guildId)
-  return new Map(Object.entries(assignments.byPlayerId).map(([playerId, assignment]) => [playerId, assignment.tier]))
-}
-
 function rankedRoleTierNumber(tier: string | null): number | null {
   if (!tier) return null
   const match = /^tier(\d+)$/i.exec(tier.trim())
@@ -1168,58 +1128,53 @@ function rankedRoleTierNumber(tier: string | null): number | null {
   return Number.isFinite(value) ? Math.round(value) : null
 }
 
-async function repairCompletedReportedMatch(
+export async function recoverCompletedHeldReport(
   db: Database,
-  kv: KVNamespace,
-  match: { id: string, gameMode: string, draftData: string | null },
-  participantRows: ParticipantRow[],
-  options: ReportMatchOptions = {},
-): Promise<ReportResult | null> {
-  const gameContext = getStoredGameModeContext(match.gameMode, match.draftData)
-  if (!gameContext) return { error: `Match **${match.id}** has unsupported game mode: ${match.gameMode}.` }
-  if (gameContext.leaderboardMode == null) return null
-
-  const preparedState = await getPreparedRatedReportState(db, match.id, participantRows, gameContext.leaderboardMode)
-  if (!hasMissingRatingSnapshots(participantRows) && preparedState === 'complete') return null
-
-  console.error(`Repairing incomplete reported match ${match.id}.`)
-
-  const replay = await prepareRatedMatchReplay(db, gameContext.leaderboardMode, {
-    fromMatchId: match.id,
-    includeFromMatch: true,
-    opponentTierByPlayerId: await loadCurrentRankedRoleTierByPlayerId(kv, options.rankedRoleGuildId),
-  })
-  if ('error' in replay) return replay
-  await runDbBatch(db, replay.queries)
-
-  await rebuildLeaderboardModeSnapshot(db, kv, gameContext.leaderboardMode)
-
-  const [updatedMatch] = await db
-    .select()
-    .from(matches)
-    .where(eq(matches.id, match.id))
-    .limit(1)
-  if (!updatedMatch) return { error: `Match **${match.id}** not found after repair.` }
-
-  const updatedParticipants = await db
-    .select()
-    .from(matchParticipants)
-    .where(eq(matchParticipants.matchId, match.id))
-
-  const cleanupError = await ensureReportedMatchCleanup(db, options, match.id, Date.now(), null, false)
-  if (cleanupError) return { error: cleanupError }
-  await reconcileCivLeaderboardMatchContribution(db, match.id)
-  await reconcilePlayerCivStatMatchContributionFromRows(db, updatedMatch, updatedParticipants)
-  return { match: updatedMatch, participants: await hydrateParticipantRowsForRatingEvents(db, updatedMatch, updatedParticipants), idempotent: true }
+  match: typeof matches.$inferSelect,
+  options: ReportMatchOptions,
+): Promise<ReportResult> {
+  const participants = await db.select().from(matchParticipants).where(eq(matchParticipants.matchId, match.id))
+  const tournamentLinked = await isMatchTournamentLinked(db, match.id)
+  const [season] = match.seasonId
+    ? await db.select({ active: seasons.active }).from(seasons).where(eq(seasons.id, match.seasonId))
+    : []
+  const result = await finishCompletedReport(db, match, participants, tournamentLinked, options)
+  return 'error' in result ? result : { ...result, historicalSeason: season?.active === false }
 }
 
-function hasMissingRatingSnapshots(participantRows: ParticipantRow[]): boolean {
-  return participantRows.some(participant => (
-    participant.ratingBeforeMu == null
-    || participant.ratingBeforeSigma == null
-    || participant.ratingAfterMu == null
-    || participant.ratingAfterSigma == null
-  ))
+async function finishCompletedReport(
+  db: Database,
+  match: typeof matches.$inferSelect,
+  participantRows: ParticipantRow[],
+  tournamentLinked: boolean,
+  options: ReportMatchOptions,
+): Promise<ReportResult> {
+  const cleanupError = await ensureReportedMatchCleanup(
+    db,
+    options,
+    match.id,
+    match.completedAt ?? Date.now(),
+    null,
+    false,
+    match,
+  )
+  if (cleanupError) return { error: cleanupError }
+  if (tournamentLinked) {
+    await resetParticipantRatingSnapshots(db, match.id)
+    await removeCivLeaderboardMatchContribution(db, match.id)
+    await removePlayerCivStatMatchContribution(db, match.id)
+    await syncTournamentMatchAfterReport(db, match.id)
+    return { match, participants: withNoLeaderboardRanks(participantRows), idempotent: true, tournamentLinked }
+  }
+
+  await reconcileCivLeaderboardMatchContribution(db, match.id)
+  await reconcilePlayerCivStatMatchContributionFromRows(db, match, participantRows)
+  return {
+    match,
+    participants: await hydrateParticipantRowsForRatingEvents(db, match, participantRows),
+    idempotent: true,
+    tournamentLinked,
+  }
 }
 
 async function ensureReportedMatchCleanup(
@@ -1229,34 +1184,38 @@ async function ensureReportedMatchCleanup(
   reportedAt = Date.now(),
   reportedById: string | null = null,
   updateMatch = true,
+  match?: Pick<MatchRow, 'draftData'>,
 ): Promise<string | null> {
+  const manual = match != null && isManualReportDraftData(match.draftData)
   const { sessionNamespace } = options
-  if (sessionNamespace) {
+  if (sessionNamespace && !manual) {
     try {
-      await runSessionTerminalLifecycleCommand(sessionNamespace, matchId, { type: 'mark-reported', matchId, at: reportedAt, reportedById })
-    }
-    catch (error) {
+      await runSessionTerminalLifecycleCommand(sessionNamespace, matchId, {
+        type: 'mark-reported',
+        matchId,
+        at: reportedAt,
+        reportedById,
+      })
+    } catch (error) {
       return error instanceof Error ? error.message : String(error)
     }
     return null
   }
 
-  if (!options.allowDirectTerminalWriteForTests) {
+  if (!manual && !options.allowDirectTerminalWriteForTests) {
     return 'The bot cannot finish saving this result. Ask a server admin to check it.'
   }
 
   if (updateMatch) {
-    const values: { status: string, completedAt: number, draftData?: string | null } = {
+    const values: { status: string; completedAt: number; draftData?: string | null } = {
       status: 'completed',
       completedAt: reportedAt,
     }
     if (reportedById) {
-      const [match] = await db
-        .select({ draftData: matches.draftData })
-        .from(matches)
-        .where(eq(matches.id, matchId))
-        .limit(1)
-      if (match) values.draftData = setReportedByInDraftData(match.draftData, reportedById)
+      const current =
+        match ??
+        (await db.select({ draftData: matches.draftData }).from(matches).where(eq(matches.id, matchId)).limit(1))[0]
+      if (current) values.draftData = setReportedByInDraftData(current.draftData, reportedById)
     }
     await db.update(matches).set(values).where(eq(matches.id, matchId))
   }
@@ -1264,13 +1223,12 @@ async function ensureReportedMatchCleanup(
   return null
 }
 
-async function validateReportableSession(
-  options: ReportMatchOptions,
-  matchId: string,
-): Promise<string | null> {
+async function validateReportableSession(options: ReportMatchOptions, matchId: string): Promise<string | null> {
   const { sessionNamespace } = options
   if (!sessionNamespace) {
-    return options.allowDirectTerminalWriteForTests ? null : 'The bot cannot check this match. Ask a server admin to check it.'
+    return options.allowDirectTerminalWriteForTests
+      ? null
+      : 'The bot cannot check this match. Ask a server admin to check it.'
   }
   try {
     const record = await getSessionRecord(sessionNamespace, matchId)
@@ -1279,90 +1237,9 @@ async function validateReportableSession(
     if (record.phase === 'cancelled') return 'This match was cancelled. You cannot report a result for it.'
     if (record.phase !== 'active' && record.phase !== 'swap') return 'Finish the draft before reporting the result.'
     return null
-  }
-  catch (error) {
+  } catch (error) {
     return error instanceof Error ? error.message : String(error)
   }
-}
-
-async function rollbackReportedRatedMatch(
-  db: Database,
-  kv: KVNamespace,
-  options: {
-    match: { id: string, draftData: string | null }
-    leaderboardMode: LeaderboardMode
-    participantRows?: ParticipantRow[]
-    rankedRoleGuildId?: string | null
-  },
-): Promise<string | null> {
-  try {
-    const restoreQueries: DbBatchItem[] = []
-    if (options.participantRows) {
-      for (const participant of options.participantRows) {
-        restoreQueries.push(db
-          .update(matchParticipants)
-          .set({
-            civId: participant.civId,
-            placement: participant.placement,
-            ratingBeforeMu: participant.ratingBeforeMu,
-            ratingBeforeSigma: participant.ratingBeforeSigma,
-            ratingAfterMu: participant.ratingAfterMu,
-            ratingAfterSigma: participant.ratingAfterSigma,
-          })
-          .where(and(
-            eq(matchParticipants.matchId, options.match.id),
-            eq(matchParticipants.playerId, participant.playerId),
-          )))
-      }
-    }
-    else {
-      restoreQueries.push(db
-        .update(matchParticipants)
-        .set({
-          placement: null,
-          ratingBeforeMu: null,
-          ratingBeforeSigma: null,
-          ratingAfterMu: null,
-          ratingAfterSigma: null,
-        })
-        .where(eq(matchParticipants.matchId, options.match.id)))
-    }
-
-    restoreQueries.push(db
-      .update(matches)
-      .set({
-        status: 'active',
-        completedAt: null,
-        draftData: options.match.draftData,
-      })
-      .where(eq(matches.id, options.match.id)))
-
-    const replay = await prepareRatedMatchReplay(db, options.leaderboardMode, {
-      fromMatchId: options.match.id,
-      includeFromMatch: false,
-      opponentTierByPlayerId: await loadCurrentRankedRoleTierByPlayerId(kv, options.rankedRoleGuildId),
-    })
-    if ('error' in replay) return replay.error
-    await runDbBatch(db, [...restoreQueries, ...replay.queries])
-
-    await rebuildLeaderboardModeSnapshot(db, kv, options.leaderboardMode)
-    return null
-  }
-  catch (error) {
-    return error instanceof Error ? error.message : String(error)
-  }
-}
-
-async function rollbackPreparedReportAfterLifecycleFailure(
-  db: Database,
-  kv: KVNamespace,
-  options: ReportMatchOptions,
-  match: { id: string, draftData: string | null, gameMode: string, seasonId: string | null },
-  leaderboardMode: LeaderboardMode,
-  participantRows?: ParticipantRow[],
-): Promise<string | null> {
-  if (!await shouldRollbackPreparedReportedMatch(options, match.id)) return null
-  return rollbackReportedRatedMatch(db, kv, { match, leaderboardMode, participantRows, rankedRoleGuildId: options.rankedRoleGuildId })
 }
 
 async function rollbackParticipantRowsAfterLifecycleFailure(
@@ -1371,7 +1248,7 @@ async function rollbackParticipantRowsAfterLifecycleFailure(
   matchId: string,
   participants: ParticipantRow[],
 ): Promise<string | null> {
-  if (!await shouldRollbackPreparedReportedMatch(options, matchId)) return null
+  if (!(await shouldRollbackPreparedReportedMatch(options, matchId))) return null
   try {
     for (const participant of participants) {
       await db
@@ -1384,14 +1261,10 @@ async function rollbackParticipantRowsAfterLifecycleFailure(
           ratingAfterMu: participant.ratingAfterMu,
           ratingAfterSigma: participant.ratingAfterSigma,
         })
-        .where(and(
-          eq(matchParticipants.matchId, matchId),
-          eq(matchParticipants.playerId, participant.playerId),
-        ))
+        .where(and(eq(matchParticipants.matchId, matchId), eq(matchParticipants.playerId, participant.playerId)))
     }
     return null
-  }
-  catch (error) {
+  } catch (error) {
     return error instanceof Error ? error.message : String(error)
   }
 }
@@ -1402,15 +1275,14 @@ async function shouldRollbackPreparedReportedMatch(options: ReportMatchOptions, 
     const record = await getSessionRecord(options.sessionNamespace, matchId)
     if (!record) return false
     return record.phase === 'active' || record.phase === 'swap'
-  }
-  catch {
+  } catch {
     return false
   }
 }
 
 async function finalizeReportedUnrankedMatch(
   db: Database,
-  match: { id: string, draftData: string | null, gameMode: string, seasonId: string | null },
+  match: { id: string; draftData: string | null; gameMode: string; seasonId: string | null },
   participantRows: ParticipantRow[],
   originalParticipantRows: ParticipantRow[],
   reporterId: string,
@@ -1431,38 +1303,35 @@ async function finalizeReportedUnrankedMatch(
 
   const cleanupError = await ensureReportedMatchCleanup(db, options, matchId, now, reporterId, true)
   if (cleanupError) {
-    const rollbackError = await rollbackParticipantRowsAfterLifecycleFailure(db, options, matchId, originalParticipantRows)
+    if (options.ownedReport) return { error: cleanupError }
+    const rollbackError = await rollbackParticipantRowsAfterLifecycleFailure(
+      db,
+      options,
+      matchId,
+      originalParticipantRows,
+    )
     if (rollbackError) return { error: `${cleanupError} Automatic rollback also failed: ${rollbackError}` }
     return { error: cleanupError }
   }
   await reconcileCivLeaderboardMatchContribution(db, matchId)
-  await reconcilePlayerCivStatMatchContributionFromRows(db, { ...match, status: 'completed' }, participantRows, { updatedAt: now, previous: 'empty' })
+  await reconcilePlayerCivStatMatchContributionFromRows(db, { ...match, status: 'completed' }, participantRows, {
+    updatedAt: now,
+    previous: 'empty',
+  })
 
-  const [updatedMatch] = await db
-    .select()
-    .from(matches)
-    .where(eq(matches.id, matchId))
-    .limit(1)
+  const [updatedMatch] = await db.select().from(matches).where(eq(matches.id, matchId)).limit(1)
 
-  const updatedParticipants = await db
-    .select()
-    .from(matchParticipants)
-    .where(eq(matchParticipants.matchId, matchId))
+  const updatedParticipants = await db.select().from(matchParticipants).where(eq(matchParticipants.matchId, matchId))
 
   return {
     match: updatedMatch!,
-    participants: updatedParticipants.map(participant => ({
-      ...participant,
-      leaderboardBeforeRank: null,
-      leaderboardAfterRank: null,
-      leaderboardEligibleCount: null,
-    })),
+    participants: updatedParticipants,
   }
 }
 
 async function finalizeReportedTournamentMatch(
   db: Database,
-  match: { id: string, draftData: string | null },
+  match: { id: string; draftData: string | null },
   originalParticipantRows: ParticipantRow[],
   reporterId: string,
   options: ReportMatchOptions,
@@ -1474,7 +1343,13 @@ async function finalizeReportedTournamentMatch(
 
   const cleanupError = await ensureReportedMatchCleanup(db, options, matchId, now, reporterId, true)
   if (cleanupError) {
-    const rollbackError = await rollbackParticipantRowsAfterLifecycleFailure(db, options, matchId, originalParticipantRows)
+    if (options.ownedReport) return { error: cleanupError }
+    const rollbackError = await rollbackParticipantRowsAfterLifecycleFailure(
+      db,
+      options,
+      matchId,
+      originalParticipantRows,
+    )
     if (rollbackError) return { error: `${cleanupError} Automatic rollback also failed: ${rollbackError}` }
     return { error: cleanupError }
   }
@@ -1483,16 +1358,9 @@ async function finalizeReportedTournamentMatch(
   await removePlayerCivStatMatchContribution(db, matchId)
   await syncTournamentMatchAfterReport(db, matchId)
 
-  const [updatedMatch] = await db
-    .select()
-    .from(matches)
-    .where(eq(matches.id, matchId))
-    .limit(1)
+  const [updatedMatch] = await db.select().from(matches).where(eq(matches.id, matchId)).limit(1)
 
-  const updatedParticipants = await db
-    .select()
-    .from(matchParticipants)
-    .where(eq(matchParticipants.matchId, matchId))
+  const updatedParticipants = await db.select().from(matchParticipants).where(eq(matchParticipants.matchId, matchId))
 
   return {
     match: updatedMatch!,
@@ -1519,9 +1387,6 @@ function withNoLeaderboardRanks(participants: ParticipantRow[]): ParticipantRow[
     ratingBeforeSigma: null,
     ratingAfterMu: null,
     ratingAfterSigma: null,
-    leaderboardBeforeRank: null,
-    leaderboardAfterRank: null,
-    leaderboardEligibleCount: null,
   }))
 }
 
@@ -1537,8 +1402,7 @@ function setReportedByInDraftData(draftData: string | null, reporterId: string):
       ...(parsed as Record<string, unknown>),
       reportedById: normalizedReporterId,
     })
-  }
-  catch {
+  } catch {
     return draftData
   }
 }

@@ -1,8 +1,18 @@
-import type { GameMode, QueueEntry } from '@civup/game'
-import type { PlayerRating } from '@civup/rating'
 import type { LobbyArrangeStrategy } from './types.ts'
-import { isTeamMode, teamCount as modeTeamCount, teamSize } from '@civup/game'
-import { createRating, predictWinProbabilities } from '@civup/rating'
+import type { GameMode, QueueEntry } from '@civup/game'
+import type { PlacementForecast, PlayerRating, RatingSkill } from '@civup/rating'
+import { isTeamMode, teamCount as modeTeamCount, teamSize, toBalanceLeaderboardMode } from '@civup/game'
+import {
+  createRating,
+  forecastDay,
+  forecastState,
+  hybridTeamWinChances,
+  placementPrior,
+  placementWinChances,
+  predictWinProbabilities,
+  sharedSkill,
+} from '@civup/rating'
+import { buildTeamSlots } from './slots.ts'
 
 interface RatingSnapshot {
   mu: number
@@ -30,13 +40,17 @@ export interface ArrangeLobbySlotsInput {
   slots: (string | null)[]
   queueEntries: QueueEntry[]
   strategy: LobbyArrangeStrategy
+  /** Overall skills for Duel, Duo, Squad and FFA. */
+  skillsByPlayerId?: Map<string, RatingSkill>
+  placement?: PlacementForecast
+  /** Red Death ratings. */
   ratingsByPlayerId?: Map<string, RatingSnapshot>
+  /** Red Death lobbies are rated on their own track. */
+  redDeath?: boolean
   random?: () => number
 }
 
-export function arrangeLobbySlots(
-  input: ArrangeLobbySlotsInput,
-): { slots: (string | null)[] } | { error: string } {
+export function arrangeLobbySlots(input: ArrangeLobbySlotsInput): { slots: (string | null)[] } | { error: string } {
   if (input.strategy === 'shuffle-teams') {
     if (!supportsTeamArrange(input.mode)) return { error: 'Shuffle teams is only available in team lobbies.' }
     return arrangeTeamLobbySlots(input)
@@ -49,11 +63,10 @@ function supportsTeamArrange(mode: GameMode): boolean {
   return teamSize(mode) != null
 }
 
-function arrangeSeatLobbySlots(
-  input: ArrangeLobbySlotsInput,
-): { slots: (string | null)[] } | { error: string } {
+function arrangeSeatLobbySlots(input: ArrangeLobbySlotsInput): { slots: (string | null)[] } | { error: string } {
   const slottedPlayerIds = input.slots.filter((playerId): playerId is string => playerId != null)
-  if (slottedPlayerIds.length === 0) return { slots: Array.from({ length: input.slots.length }, () => null as string | null) }
+  if (slottedPlayerIds.length === 0)
+    return { slots: Array.from({ length: input.slots.length }, () => null as string | null) }
 
   if (input.strategy === 'shuffle-teams') {
     return { error: 'Shuffle teams is only available in team lobbies.' }
@@ -64,10 +77,10 @@ function arrangeSeatLobbySlots(
     return { slots: shuffle(input.slots, random) }
   }
 
-  const ratingsByPlayerId = input.ratingsByPlayerId ?? new Map<string, RatingSnapshot>()
+  const getSkill = buildArrangeSkill(input)
   const slotOrderByPlayerId = buildSlotOrderByPlayerId(input.slots)
   const balancedPlayerIds = [...slottedPlayerIds].sort((left, right) => {
-    const ratingDiff = getArrangeSkill(ratingsByPlayerId, left) - getArrangeSkill(ratingsByPlayerId, right)
+    const ratingDiff = getSkill(left) - getSkill(right)
     if (ratingDiff !== 0) return ratingDiff
 
     const leftOrder = slotOrderByPlayerId.get(left) ?? Number.MAX_SAFE_INTEGER
@@ -79,9 +92,7 @@ function arrangeSeatLobbySlots(
   return { slots: buildSeatSlots(input.slots.length, balancedPlayerIds) }
 }
 
-function arrangeTeamLobbySlots(
-  input: ArrangeLobbySlotsInput,
-): { slots: (string | null)[] } | { error: string } {
+function arrangeTeamLobbySlots(input: ArrangeLobbySlotsInput): { slots: (string | null)[] } | { error: string } {
   if (!supportsTeamArrange(input.mode)) {
     return { error: 'Team arrange actions are only available in team lobbies.' }
   }
@@ -97,8 +108,6 @@ function arrangeTeamLobbySlots(
     return { slots: Array.from({ length: input.slots.length }, () => null as string | null) }
   }
 
-  const slotOrderByPlayerId = buildSlotOrderByPlayerId(input.slots)
-
   if (input.strategy === 'randomize') {
     const random = input.random ?? Math.random
     return { slots: shuffle(input.slots, random) }
@@ -110,28 +119,33 @@ function arrangeTeamLobbySlots(
     return { slots: buildShuffledTeamSlots(teamSlotCount, groups, activeTeamCount, input.slots.length, random) }
   }
 
-  const groups = slottedPlayerIds.map(playerId => ({
-    playerIds: [playerId],
-    size: 1,
-  } satisfies PlayerGroup))
+  const groups = slottedPlayerIds.map(
+    playerId =>
+      ({
+        playerIds: [playerId],
+        size: 1,
+      }) satisfies PlayerGroup,
+  )
   const assignments = enumerateAssignments(groups, teamSlotCount, activeTeamCount)
   if (assignments.length === 0) return { error: 'Could not auto-balance teams for this lobby.' }
 
-  const minSizeDiff = Math.min(...assignments.map((assignment) => {
+  const minSizeDiff = Math.min(
+    ...assignments.map(assignment => {
+      const minCount = Math.min(...assignment.teamCounts)
+      const maxCount = Math.max(...assignment.teamCounts)
+      return maxCount - minCount
+    }),
+  )
+  const candidateAssignments = assignments.filter(assignment => {
     const minCount = Math.min(...assignment.teamCounts)
     const maxCount = Math.max(...assignment.teamCounts)
-    return maxCount - minCount
-  }))
-  const candidateAssignments = assignments.filter((assignment) => {
-    const minCount = Math.min(...assignment.teamCounts)
-    const maxCount = Math.max(...assignment.teamCounts)
-    return (maxCount - minCount) === minSizeDiff
+    return maxCount - minCount === minSizeDiff
   })
 
-  const ratingsByPlayerId = input.ratingsByPlayerId ?? new Map<string, RatingSnapshot>()
-  const scoredCandidates = candidateAssignments.map((assignment) => {
+  const predict = buildTeamPredictor(input)
+  const scoredCandidates = candidateAssignments.map(assignment => {
     const teamIdsByTeam = assignmentToTeams(assignment, groups, activeTeamCount)
-    const score = scoreBalancedCandidate(teamIdsByTeam, ratingsByPlayerId)
+    const score = scoreBalancedCandidate(teamIdsByTeam, predict)
     const key = teamIdsByTeam.map(teamIds => teamIds.join(',')).join('|')
 
     return {
@@ -189,7 +203,7 @@ function enumerateAssignments(groups: PlayerGroup[], teamSize: number, teamTotal
   if (firstGroupSize > teamSize) return []
 
   const teamByGroup: number[] = [0]
-  const teamCounts = Array.from({ length: teamTotal }, (_, index) => index === 0 ? firstGroupSize : 0)
+  const teamCounts = Array.from({ length: teamTotal }, (_, index) => (index === 0 ? firstGroupSize : 0))
 
   const walk = (index: number) => {
     if (index >= groups.length) {
@@ -216,11 +230,7 @@ function enumerateAssignments(groups: PlayerGroup[], teamSize: number, teamTotal
   return assignments
 }
 
-function assignmentToTeams(
-  assignment: GroupAssignment,
-  groups: PlayerGroup[],
-  teamTotal: number,
-): string[][] {
+function assignmentToTeams(assignment: GroupAssignment, groups: PlayerGroup[], teamTotal: number): string[][] {
   const teamIdsByTeam = Array.from({ length: teamTotal }, () => [] as string[])
 
   for (let index = 0; index < groups.length; index++) {
@@ -235,50 +245,60 @@ function assignmentToTeams(
   return teamIdsByTeam
 }
 
-function scoreBalancedCandidate(
-  teamIdsByTeam: string[][],
-  ratingsByPlayerId: Map<string, RatingSnapshot>,
-): number {
+function scoreBalancedCandidate(teamIdsByTeam: string[][], predict: (teams: string[][]) => number[]): number {
   if (teamIdsByTeam.some(teamIds => teamIds.length === 0)) return Number.POSITIVE_INFINITY
 
-  const teams = teamIdsByTeam.map(teamIds => teamIds.map(playerId => toPlayerRating(playerId, ratingsByPlayerId)))
-  const target = 1 / Math.max(1, teams.length)
+  const target = 1 / Math.max(1, teamIdsByTeam.length)
 
   try {
-    const probabilities = predictWinProbabilities(teams)
+    const probabilities = predict(teamIdsByTeam)
     if (probabilities.some(probability => typeof probability !== 'number' || !Number.isFinite(probability))) {
       return Number.POSITIVE_INFINITY
     }
     return probabilities.reduce((score, probability) => score + Math.abs(probability - target), 0)
-  }
-  catch {
+  } catch {
     return Number.POSITIVE_INFINITY
   }
 }
 
-function toPlayerRating(
-  playerId: string,
-  ratingsByPlayerId: Map<string, RatingSnapshot>,
-): PlayerRating {
-  const snapshot = ratingsByPlayerId.get(playerId)
-  if (snapshot) {
-    return {
-      playerId,
-      mu: snapshot.mu,
-      sigma: snapshot.sigma,
-    }
-  }
-
-  const fallback = createRating(playerId)
-  return {
-    playerId,
-    mu: fallback.mu,
-    sigma: fallback.sigma,
-  }
+function usesRedDeathRatings(input: ArrangeLobbySlotsInput): boolean {
+  return toBalanceLeaderboardMode(input.mode, { redDeath: input.redDeath }) === 'red-death'
 }
 
-function getArrangeSkill(ratingsByPlayerId: Map<string, RatingSnapshot>, playerId: string): number {
-  return toPlayerRating(playerId, ratingsByPlayerId).mu
+function toRedDeathRating(input: ArrangeLobbySlotsInput, playerId: string): PlayerRating {
+  const snapshot = input.ratingsByPlayerId?.get(playerId)
+  return snapshot ? { playerId, mu: snapshot.mu, sigma: snapshot.sigma } : createRating(playerId)
+}
+
+function toSkill(input: ArrangeLobbySlotsInput, playerId: string): RatingSkill {
+  return input.skillsByPlayerId?.get(playerId) ?? sharedSkill()
+}
+
+function buildArrangeSkill(input: ArrangeLobbySlotsInput): (playerId: string) => number {
+  if (usesRedDeathRatings(input)) return playerId => toRedDeathRating(input, playerId).mu
+  const { placement } = input
+  if (placement) return playerId => forecastState(placement, playerId).m
+  return playerId => toSkill(input, playerId).mean
+}
+
+function buildTeamPredictor(input: ArrangeLobbySlotsInput): (teams: string[][]) => number[] {
+  if (usesRedDeathRatings(input))
+    return teams => predictWinProbabilities(teams.map(team => team.map(playerId => toRedDeathRating(input, playerId))))
+  const { placement } = input
+  if (placement) {
+    const day = forecastDay(placement)
+    return teams => {
+      // For a partial lobby, score the split as if newcomers filled the shorter sides.
+      const size = Math.max(...teams.map(team => team.length))
+      const sides = teams.map(team => {
+        const players = team.map(id => forecastState(placement, id))
+        while (players.length < size) players.push(placementPrior())
+        return players
+      })
+      return placementWinChances(sides, day)
+    }
+  }
+  return teams => hybridTeamWinChances(teams.map(team => team.map(playerId => toSkill(input, playerId))))
 }
 
 function buildShuffledTeamSlots(
@@ -294,7 +314,7 @@ function buildShuffledTeamSlots(
   for (let team = 0; team < activeTeamCount; team++) {
     const teamPlayers = shuffledGroups[team] ?? []
     for (let index = 0; index < teamSize; index++) {
-      slots[(team * teamSize) + index] = teamPlayers[index] ?? null
+      slots[team * teamSize + index] = teamPlayers[index] ?? null
     }
   }
 
@@ -310,19 +330,6 @@ function shuffle<T>(values: T[], random: () => number): T[] {
     next[swapIndex] = temp!
   }
   return next
-}
-
-function buildTeamSlots(teamSize: number, teamIdsByTeam: string[][], slotCount: number): (string | null)[] {
-  const slots = Array.from({ length: slotCount }, () => null as string | null)
-
-  for (let team = 0; team < teamIdsByTeam.length; team++) {
-    const teamIds = teamIdsByTeam[team] ?? []
-    for (let index = 0; index < teamSize; index++) {
-      slots[team * teamSize + index] = teamIds[index] ?? null
-    }
-  }
-
-  return slots
 }
 
 function buildSeatSlots(slotCount: number, playerIds: string[]): (string | null)[] {

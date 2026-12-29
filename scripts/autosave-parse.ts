@@ -1,6 +1,12 @@
 /* eslint-disable no-console */
+import type { AutosaveZipEntry } from '../packages/civ6-save-metadata/src/index.ts'
 import { inflateRawSync } from 'node:zlib'
-import { parseAutosaveZipIndex, parseCiv6SaveMetadata, parseZipEntries, pickLatestAutosaveZipEntry, readZipEntryData } from '../packages/civ6-save-metadata/src/index.ts'
+import {
+  MAX_CIV6_SAVE_UNCOMPRESSED_BYTES,
+  parseAutosaveZipIndex,
+  parseCiv6SaveMetadata,
+  readZipEntryData,
+} from '../packages/civ6-save-metadata/src/index.ts'
 
 interface CliOptions {
   path: string | null
@@ -24,20 +30,25 @@ if (!(await file.exists())) {
 const bytes = new Uint8Array(await file.arrayBuffer())
 const zipResult = isCiv6SavePath(options.path)
   ? null
-  : parseAutosaveZipIndex(bytes, { includeEntries: options.includeEntries })
-const metadata = options.includeMetadata ? parseMetadata(bytes, options.path) : null
+  : parseAutosaveZipIndex(bytes, { includeEntries: options.includeEntries || options.includeMetadata })
+const metadata = options.includeMetadata ? parseMetadata(bytes, options.path, zipResult?.saveEntries?.at(-1)) : null
+if (zipResult && !options.includeEntries) delete zipResult.saveEntries
 
-console.log(JSON.stringify({
-  source: options.path,
-  ...(zipResult ?? {}),
-  ...(metadata ? { metadata } : {}),
-}, null, options.compact ? 0 : 2))
+console.log(
+  JSON.stringify(
+    {
+      source: options.path,
+      ...zipResult,
+      ...(metadata ? { metadata } : {}),
+    },
+    null,
+    options.compact ? 0 : 2,
+  ),
+)
 
-function parseMetadata(bytes: Uint8Array, sourcePath: string) {
+function parseMetadata(bytes: Uint8Array, sourcePath: string, latestSave?: AutosaveZipEntry) {
   if (isCiv6SavePath(sourcePath)) return parseCiv6SaveMetadata(bytes)
 
-  const zipEntries = parseZipEntries(bytes)
-  const latestSave = pickLatestAutosaveZipEntry(zipEntries)
   if (!latestSave) throw new Error('No .Civ6Save entries found in zip')
 
   const saveBytes = readZipEntryData(bytes, latestSave, inflateRaw)
@@ -52,7 +63,7 @@ function isCiv6SavePath(value: string): boolean {
 }
 
 function inflateRaw(bytes: Uint8Array): Uint8Array {
-  return new Uint8Array(inflateRawSync(bytes))
+  return inflateRawSync(bytes, { maxOutputLength: MAX_CIV6_SAVE_UNCOMPRESSED_BYTES })
 }
 
 function parseArgs(args: string[]): CliOptions {

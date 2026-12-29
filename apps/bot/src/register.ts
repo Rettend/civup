@@ -1,17 +1,26 @@
-/* eslint-disable no-console, antfu/no-top-level-await */
+/* eslint-disable no-console */
 import process from 'node:process'
 import { register } from 'discord-hono'
+import { resolveCloudflareTarget } from '../../../config/cloudflare-targets'
+import { readTargetSecrets } from '../../../scripts/worker-secrets'
 import * as commands from './commands/index.ts'
 import { factory } from './setup.ts'
 
-const DISCORD_TOKEN = process.env.DISCORD_TOKEN
+const target = resolveCloudflareTarget(process.env.CIVUP_TARGET, {
+  localTargetsFile: process.env.CIVUP_LOCAL_TARGETS_FILE,
+})
+const DISCORD_TOKEN = readTargetSecrets(
+  process.env.CIVUP_TARGET!,
+  undefined,
+  process.env.CIVUP_SECRET_SOURCE || undefined,
+).DISCORD_TOKEN?.trim()
 const registration = {
-  applicationId: process.env.DISCORD_APPLICATION_ID?.trim() ?? '',
-  guildId: process.env.ALLOWED_DISCORD_GUILD_ID?.trim() ?? '',
+  applicationId: target.discord.applicationId,
+  guildId: target.discord.guildId,
 }
 
-if (!/^\d{17,20}$/.test(registration.applicationId) || !/^\d{17,20}$/.test(registration.guildId) || !DISCORD_TOKEN) {
-  console.error('Registration requires a valid Discord application ID, guild ID, and DISCORD_TOKEN')
+if (!DISCORD_TOKEN) {
+  console.error('Set DISCORD_TOKEN in .local/secrets/<target>.env before registering commands.')
   process.exit(1)
 }
 
@@ -22,11 +31,8 @@ for (const cmd of commandsForRegistration) {
   console.log(`  /${(cmd as { name?: string }).name}`)
 }
 
-await register(
-  commandsForRegistration,
-  registration.applicationId,
-  DISCORD_TOKEN,
-  registration.guildId,
-)
+const result = await register(commandsForRegistration, registration.applicationId, DISCORD_TOKEN, registration.guildId)
 
-console.log('Done!')
+// discord-hono returns its log text even when Discord rejects registration.
+if (result !== '===== ✅ Success =====') process.exitCode = 1
+else console.log('Done!')

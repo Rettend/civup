@@ -1,7 +1,22 @@
-import type { DraftEvent, DraftPreviewState, DraftSelection, DraftState, DraftStep, LeaderDataVersion, LeaderSwapState, MapVoteSnapshot } from '@civup/game'
-import { EMPTY_MAP_VOTE_SNAPSHOT, getPickSeatForPlayer, inferGameMode, isCivBlitzFormatId, isRedDeathFormatId } from '@civup/game'
-import { createSignal } from 'solid-js'
-import { createStore, produce } from 'solid-js/store'
+import type {
+  DraftEvent,
+  DraftPreviewState,
+  DraftSelection,
+  DraftState,
+  DraftStep,
+  LeaderDataVersion,
+  LeaderSwapState,
+  MapVoteSnapshot,
+} from '@civup/game'
+import { createSignal, createStore, reconcile } from 'solid-js'
+import {
+  canPreviewPick,
+  EMPTY_MAP_VOTE_SNAPSHOT,
+  getPickSeatForPlayer,
+  inferGameMode,
+  isCivBlitzFormatId,
+  isRedDeathFormatId,
+} from '@civup/game'
 
 const EMPTY_DRAFT_PREVIEWS: DraftPreviewState = {
   bans: {},
@@ -70,6 +85,7 @@ const [draftStore, setDraftStore] = createStore<DraftStore>({
 })
 
 const [serverTimeOffsetMs, setServerTimeOffsetMs] = createSignal(0)
+let scheduledServerTimeOffsetMs = 0
 
 export { draftStore }
 
@@ -91,9 +107,8 @@ export function initDraft(
   permanentAlly = false,
   hiddenDraft = false,
 ) {
-  clearSwapFlash()
-  const nextInitVersion = draftStore.initVersion + 1
-  setDraftStore({
+  clearSwapFlashTimeout()
+  setDraftStore(s => ({
     state,
     leaderDataVersion,
     hostId,
@@ -109,14 +124,15 @@ export function initDraft(
     hiddenDraft,
     mapVote,
     swapFlashSeatIndices: [],
-    initVersion: nextInitVersion,
-  })
+    initVersion: s.initVersion + 1,
+  }))
 }
 
 export function resetDraft() {
-  clearSwapFlash()
+  clearSwapFlashTimeout()
   setServerTimeOffsetMs(0)
-  setDraftStore({
+  scheduledServerTimeOffsetMs = 0
+  setDraftStore(() => ({
     state: null,
     leaderDataVersion: 'live',
     hostId: null,
@@ -133,16 +149,23 @@ export function resetDraft() {
     mapVote: EMPTY_MAP_VOTE_SNAPSHOT,
     swapFlashSeatIndices: [],
     initVersion: 0,
-  })
+  }))
 }
 
 export function syncDraftServerTime(serverNow: number | null | undefined, receivedAt: number = Date.now()): void {
   if (typeof serverNow !== 'number' || !Number.isFinite(serverNow)) return
-  setServerTimeOffsetMs(serverNow - receivedAt)
+  const offsetMs = serverNow - receivedAt
+  setServerTimeOffsetMs(offsetMs)
+  scheduledServerTimeOffsetMs = offsetMs
 }
 
 export function draftNow(localNow: number = Date.now()): number {
   return localNow + serverTimeOffsetMs()
+}
+
+/** Imperative clock reads include queued resets/syncs without subscribing. */
+export function getScheduledDraftNow(localNow: number = Date.now()): number {
+  return localNow + scheduledServerTimeOffsetMs
 }
 
 export function updateDraft(
@@ -159,53 +182,63 @@ export function updateDraft(
   permanentAlly = false,
   hiddenDraft = false,
 ) {
-  const flashSeats = swapState ? findChangedPickSeats(draftStore.state?.picks ?? [], state.picks) : []
-
-  setDraftStore(produce((s) => {
-    s.state = state
+  let flashSeats: number[] = []
+  setDraftStore(s => {
+    flashSeats = swapState ? findChangedPickSeats(s.state?.picks ?? [], state.picks) : []
+    // Seats follow players; steps and selections without a playerId reconcile by position.
+    if (s.state?.matchId === state.matchId) reconcile(state, 'playerId')(s.state)
+    else s.state = state
     s.leaderDataVersion = leaderDataVersion
     s.hostId = hostId
     s.timerEndsAt = timerEndsAt
     s.completedAt = completedAt
     s.lastEvents = events
-    s.optimisticSeatPicks = {}
-    s.previews = previews
-    s.swapState = swapState
+    if (Object.keys(s.optimisticSeatPicks).length) s.optimisticSeatPicks = {}
+    reconcile(previews)(s.previews)
+    if (s.swapState && swapState) reconcile(swapState)(s.swapState)
+    else s.swapState = swapState
     s.steamLobbyLink = steamLobbyLink
     s.permanentAlly = permanentAlly
     s.hiddenDraft = hiddenDraft
-    s.mapVote = mapVote
+    reconcile(mapVote)(s.mapVote)
     if (flashSeats.length > 0) s.swapFlashSeatIndices = flashSeats
-  }))
+  })
 
   if (flashSeats.length === 0) return
 
   clearSwapFlashTimeout()
   swapFlashTimeout = setTimeout(() => {
-    setDraftStore('swapFlashSeatIndices', [])
+    setDraftStore(s => {
+      s.swapFlashSeatIndices = []
+    })
     swapFlashTimeout = null
   }, SWAP_FLASH_DURATION_MS)
 }
 
 export function updateDraftSteamLobbyLink(steamLobbyLink: string | null) {
-  setDraftStore('steamLobbyLink', steamLobbyLink)
+  setDraftStore(s => {
+    s.steamLobbyLink = steamLobbyLink
+  })
 }
 
 export function updateDraftPreviews(previews: DraftPreviewState) {
-  setDraftStore('previews', previews)
+  setDraftStore(s => {
+    reconcile(previews)(s.previews)
+  })
 }
 
 /** Optimistically show a pick for this client's seat until server update arrives. */
 export function setOptimisticSeatPick(civId: string): void {
-  const s = draftStore.state
-  const seat = currentPickTargetSeatIndex()
-  if (!s || s.status !== 'active' || seat == null) return
-
-  const step = s.steps[s.currentStepIndex]
-  if (!step || step.action !== 'pick') return
-  if ((s.submissions[seat]?.length ?? 0) >= step.count) return
-
-  setDraftStore('optimisticSeatPicks', seat, step.blind ? BLIND_PICK_SUBMISSION_PLACEHOLDER : civId)
+  setDraftStore(draft => {
+    const state = draft.state
+    if (!state || state.status !== 'active' || draft.seatIndex == null) return
+    const seat = getPickSeatForPlayer(state, draft.seatIndex)
+    if (seat == null) return
+    const step = state.steps[state.currentStepIndex]
+    if (!step || step.action !== 'pick') return
+    if ((state.submissions[seat]?.length ?? 0) >= step.count) return
+    draft.optimisticSeatPicks[seat] = step.blind ? BLIND_PICK_SUBMISSION_PLACEHOLDER : civId
+  })
 }
 
 export function getOptimisticSeatPick(seatIndex: number): string | null {
@@ -246,21 +279,9 @@ export function seatHasLockedPick(seatIndex: number): boolean {
 export function canSendPickPreview(): boolean {
   const s = draftStore.state
   const seat = draftStore.seatIndex
-  if (!s || s.status !== 'active' || seat == null) return false
-
-  const step = s.steps[s.currentStepIndex]
-  if (!step || step.action !== 'pick') return false
-  if (step.reveal || step.civBlitz) return false
-  if (step.blind) {
-    const submittedCount = Math.max(s.submissions[seat]?.length ?? 0, draftStore.optimisticSeatPicks[seat] ? 1 : 0)
-    if (submittedCount >= step.count) return false
-  }
-  if (seatHasLockedPick(seat)) return false
-  const targetSeat = currentPickTargetSeatIndex()
-  if (targetSeat != null && targetSeat !== seat) return false
-  if (!canOpenLeaderGrid()) return false
-
-  return isRedDeathDraft() ? isMyTurn() : true
+  if (!s || seat == null || draftStore.optimisticSeatPicks[seat] || !canPreviewPick(s, seat)) return false
+  const target = currentPickTargetSeatIndex()
+  return target == null || target === seat
 }
 
 export function isSwapWindowOpen(): boolean {
@@ -292,8 +313,9 @@ export function canSwapLeadersWith(seatIndex: number): boolean {
     return hasCompleteCivBlitzKit(mySeatIndex) && hasCompleteCivBlitzKit(seatIndex)
   }
 
-  return state.picks.some(pick => pick.seatIndex === mySeatIndex)
-    && state.picks.some(pick => pick.seatIndex === seatIndex)
+  return (
+    state.picks.some(pick => pick.seatIndex === mySeatIndex) && state.picks.some(pick => pick.seatIndex === seatIndex)
+  )
 }
 
 export function seatJustSwapped(seatIndex: number): boolean {
@@ -361,9 +383,7 @@ export function hasSubmitted(): boolean {
   const step = s.steps[s.currentStepIndex]
   if (!step) return false
 
-  const targetSeat = step.action === 'pick'
-    ? currentPickTargetSeatIndex() ?? seat
-    : seat
+  const targetSeat = step.action === 'pick' ? (currentPickTargetSeatIndex() ?? seat) : seat
 
   const submissionCount = s.submissions[targetSeat]?.length ?? 0
   const optimisticCount = draftStore.optimisticSeatPicks[targetSeat] ? 1 : 0
@@ -400,22 +420,19 @@ export function phaseLabel(): string {
 
 function hasCompleteCivBlitzKit(seatIndex: number): boolean {
   const kit = draftStore.state?.civBlitz?.lockedKits[seatIndex]
-  return !!kit
-    && typeof kit.civilizationAbility === 'string'
-    && typeof kit.leaderAbility === 'string'
-    && typeof kit.infrastructure === 'string'
-    && typeof kit.unit === 'string'
+  return (
+    !!kit &&
+    typeof kit.civilizationAbility === 'string' &&
+    typeof kit.leaderAbility === 'string' &&
+    typeof kit.infrastructure === 'string' &&
+    typeof kit.unit === 'string'
+  )
 }
 
 /** Get the timer duration for the current step (in seconds) */
 export function currentStepDuration(): number {
   const step = currentStep()
   return step?.timer ?? 0
-}
-
-function clearSwapFlash() {
-  clearSwapFlashTimeout()
-  setDraftStore('swapFlashSeatIndices', [])
 }
 
 function clearSwapFlashTimeout() {

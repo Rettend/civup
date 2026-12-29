@@ -1,0 +1,2 @@
+import{t as e}from"../../webAuth-BgoIz0De.js";import{DEV as t}from"esm-env";function n(n,r={}){let i=e(n,{development:t}),a=e=>i.handle(e.request),o=(e,t)=>(Object.assign(e.locals,{getSession:()=>i.getSession(e.request),getServerSession:()=>i.getServerSession(e.request)}),r.refresh===!1?t():i.refresh(e.request,t,r.refresh));return{...i,GET:a,POST:a,OPTIONS:a,onRequest:o}}export{n as AstroAuth};
+//# sourceMappingURL=index.js.map

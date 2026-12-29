@@ -1,0 +1,46 @@
+[
+  {
+    "slot": 0,
+    "turn": 9,
+    "metrics": {
+      "cities": 2,
+      "population": 4,
+      "techs": 3,
+      "civics": 5,
+      "science": 11,
+      "culture": 12,
+      "production": 15,
+      "food": 16,
+      "gold": -3,
+      "faith": 14,
+      "goldBalance": 50,
+      "faithBalance": 20,
+      "landUnits": 6,
+      "navalUnits": 7,
+      "tilesOwned": 8,
+      "tilesImproved": 1
+    }
+  },
+  {
+    "slot": 0,
+    "turn": 10,
+    "metrics": {
+      "cities": 2,
+      "population": 5,
+      "techs": 3,
+      "civics": 6,
+      "science": 12,
+      "culture": 13,
+      "production": 16,
+      "food": 17,
+      "gold": 1,
+      "faith": 15,
+      "goldBalance": 47,
+      "faithBalance": 34,
+      "landUnits": 4,
+      "navalUnits": 7,
+      "tilesOwned": 9,
+      "tilesImproved": 2
+    }
+  }
+]

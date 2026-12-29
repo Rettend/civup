@@ -170,7 +170,7 @@ const TAG_META: Record<string, LeaderTagMeta> = {
     category: 'other',
     label: 'Naval',
     showIcon: true,
-    iconUrl: '/assets/bbg/items/Sea Dog.webp',
+    iconUrl: '/assets/bbg/items/Viking Longship.webp',
     textColor: '#84c8ee',
     bgColor: 'rgba(132, 200, 238, 0.14)',
     borderColor: 'rgba(132, 200, 238, 0.28)',
@@ -195,6 +195,26 @@ const TAG_META: Record<string, LeaderTagMeta> = {
     bgColor: 'rgba(150, 214, 176, 0.14)',
     borderColor: 'rgba(150, 214, 176, 0.28)',
   },
+  'other:citystates': {
+    id: 'other:citystates',
+    category: 'other',
+    label: 'City-States',
+    showIcon: true,
+    iconToken: 'influenceperturn',
+    textColor: '#78c8d2',
+    bgColor: 'rgba(120, 200, 210, 0.14)',
+    borderColor: 'rgba(120, 200, 210, 0.28)',
+  },
+  'other:banker': {
+    id: 'other:banker',
+    category: 'other',
+    label: 'Banker',
+    showIcon: true,
+    iconToken: 'traderoute',
+    textColor: '#e2c478',
+    bgColor: 'rgba(226, 196, 120, 0.14)',
+    borderColor: 'rgba(226, 196, 120, 0.28)',
+  },
   'other:greatpeople': {
     id: 'other:greatpeople',
     category: 'other',
@@ -214,6 +234,36 @@ const TAG_META: Record<string, LeaderTagMeta> = {
     textColor: '#c892f0',
     bgColor: 'rgba(200, 146, 240, 0.14)',
     borderColor: 'rgba(200, 146, 240, 0.28)',
+  },
+  'other:greatwriters': {
+    id: 'other:greatwriters',
+    category: 'other',
+    label: 'Great Writers',
+    showIcon: true,
+    iconToken: 'greatwriter',
+    textColor: '#dea0c4',
+    bgColor: 'rgba(222, 160, 196, 0.14)',
+    borderColor: 'rgba(222, 160, 196, 0.28)',
+  },
+  'other:greatadmirals': {
+    id: 'other:greatadmirals',
+    category: 'other',
+    label: 'Great Admirals',
+    showIcon: true,
+    iconToken: 'greatadmiral',
+    textColor: '#6eaae6',
+    bgColor: 'rgba(110, 170, 230, 0.14)',
+    borderColor: 'rgba(110, 170, 230, 0.28)',
+  },
+  'other:wonders': {
+    id: 'other:wonders',
+    category: 'other',
+    label: 'Wonders',
+    showIcon: true,
+    iconToken: 'greatengineer',
+    textColor: '#d2b48c',
+    bgColor: 'rgba(210, 180, 140, 0.14)',
+    borderColor: 'rgba(210, 180, 140, 0.28)',
   },
 }
 
@@ -235,8 +285,13 @@ const TAG_ORDER = [
   'other:naval',
   'other:defense',
   'other:diplo',
+  'other:citystates',
+  'other:banker',
   'other:greatpeople',
   'other:greatworks',
+  'other:greatwriters',
+  'other:greatadmirals',
+  'other:wonders',
 ] as const
 
 const TAG_ORDER_INDEX = new Map<string, number>(TAG_ORDER.map((tag, index) => [tag, index]))
@@ -244,7 +299,13 @@ const TAG_ORDER_INDEX = new Map<string, number>(TAG_ORDER.map((tag, index) => [t
 /** Return parsed category from a namespaced tag string */
 export function getTagCategory(tag: string): LeaderTagCategory | null {
   const [category] = tag.split(':')
-  if (category === 'econ' || category === 'win' || category === 'spike' || category === 'role' || category === 'other') {
+  if (
+    category === 'econ' ||
+    category === 'win' ||
+    category === 'spike' ||
+    category === 'role' ||
+    category === 'other'
+  ) {
     return category
   }
   return null

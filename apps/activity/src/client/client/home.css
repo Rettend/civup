@@ -1,0 +1,154 @@
+.cu-home-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  align-items: start;
+  gap: 16px;
+}
+.cu-home-main,
+.cu-home-side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.cu-home-empty {
+  margin: 0;
+  padding: 14px;
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+.cu-home-failed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.cu-home-side .client-page {
+  padding: 0;
+  font-size: 13px;
+}
+.cu-home-current {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.cu-home-current-main {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.cu-home-current-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+.cu-home-current-title .cu-muted {
+  font-weight: 400;
+}
+.cu-home-roster {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cu-home-lobbies,
+.cu-home-friends {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cu-home .cu-panel-actions {
+  gap: 14px;
+  white-space: nowrap;
+}
+.cu-home-lobbies {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(3, auto);
+  column-gap: 16px;
+}
+.cu-home-lobbies li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  min-height: 52px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+.cu-home-lobbies li:first-child {
+  border-top: 0;
+}
+.cu-home-lobby-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.cu-home-lobby-count {
+  color: var(--fg-muted);
+  font-size: 14px;
+  text-align: right;
+}
+.cu-home-lobby-count strong {
+  color: var(--fg);
+  font-weight: 600;
+}
+.cu-home-lobbies .civup-button,
+.cu-home .cu-panel-actions .civup-button {
+  gap: 6px;
+}
+.cu-home-friends li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 2px 10px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+.cu-home-friends li:first-child {
+  border-top: 0;
+}
+.cu-home-friends .cu-text-link {
+  font-size: 12px;
+}
+.cu-home-presence {
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.cu-home-presence[data-state='in_game'] {
+  color: var(--win);
+}
+.cu-home-presence[data-state='drafting'] {
+  color: var(--info);
+}
+@container (max-width: 1000px) {
+  .cu-home-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (max-width: 560px) {
+  .cu-home-lobbies {
+    grid-template-columns: minmax(0, 1fr) repeat(2, auto);
+  }
+  .cu-home-lobbies li {
+    row-gap: 8px;
+    padding-block: 10px;
+  }
+  .cu-home-lobbies .lobby-seats {
+    grid-area: 2 / 1 / auto / -1;
+  }
+  .cu-home .cu-panel-header {
+    flex-wrap: wrap;
+    padding-block: 7px;
+  }
+  .cu-home .cu-panel-actions {
+    margin-left: auto;
+  }
+  .cu-home-lobby-title {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+}

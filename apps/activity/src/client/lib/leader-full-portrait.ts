@@ -17,8 +17,9 @@ export function getLeaderFullPortraitUrl(leader: Pick<Leader, 'id' | 'fullPortra
 
 export function preloadLeaderFullPortraitIds(leaderIds: Iterable<string>, leaderDataVersion: LeaderDataVersion): void {
   for (const leaderId of leaderIds) {
-    try { preloadLeaderFullPortraitUrl(getLeaderFullPortraitUrl(getLeader(leaderId, leaderDataVersion))) }
-    catch { }
+    try {
+      preloadLeaderFullPortraitUrl(getLeaderFullPortraitUrl(getLeader(leaderId, leaderDataVersion)))
+    } catch {}
   }
 }
 
@@ -43,7 +44,6 @@ function startQueuedPreloads(): void {
 
     const image = new Image()
     activePreloadImages.add(image)
-    image.decoding = 'async'
     const preloadImage = image as HTMLImageElement & { fetchPriority?: string }
     preloadImage.fetchPriority = 'low'
 
@@ -55,10 +55,8 @@ function startQueuedPreloads(): void {
       startQueuedPreloads()
     }
 
-    image.onload = () => {
-      const decode = typeof image.decode === 'function' ? image.decode() : Promise.resolve()
-      void decode.catch(() => undefined).finally(() => finish('loaded'))
-    }
+    // Only download here. Decoding every portrait costs far more memory than the few on screen need.
+    image.onload = () => finish('loaded')
     image.onerror = () => finish('failed')
     image.src = url
   }

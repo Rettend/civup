@@ -1,16 +1,15 @@
 import type { RandomSource } from './random.ts'
 import type { CompetitiveTier, GameMode, LeaderDataVersion } from './types.ts'
+import { getDefaultBanCount } from './draft-formats.ts'
 import { getLeaderIds } from './leader-registry.ts'
-import { defaultPlayerCount } from './mode.ts'
+import { defaultPlayerCount, teamCount } from './mode.ts'
 import { competitiveTierNumber } from './types.ts'
 
 const VERSUS_DEFAULT_LEADER_POOL_BASE = 24
 const VERSUS_DEFAULT_LEADER_POOL_PER_PLAYER = 4
-const VERSUS_MINIMUM_LEADER_POOL_BASE = 6
 
 const FFA_DEFAULT_PLAYER_FLOOR = 6
 const FFA_DEFAULT_POOL_MULTIPLIER = 6
-const FFA_MINIMUM_POOL_MULTIPLIER = 3
 const LEADER_POOL_RANK_STEP_SIZE = 2
 const VERSUS_DEFAULT_RANK_NUMBER = 5
 const FFA_DEFAULT_RANK_NUMBER = 3
@@ -29,24 +28,30 @@ export function getDefaultLeaderPoolSize(
   playerCount: number = defaultPlayerCount(mode),
   version: LeaderDataVersion = 'live',
   rankTier: CompetitiveTier | null | undefined = DEFAULT_LEADER_POOL_RANK_TIER,
+  banCount = getDefaultBanCount(mode),
 ): number {
   const normalizedPlayerCount = Math.max(1, Math.round(playerCount))
   const maxLeaderPoolSize = getMaxLeaderPoolSize(version)
-  const baseSize = mode === 'ffa'
-    ? Math.max(FFA_DEFAULT_PLAYER_FLOOR, normalizedPlayerCount) * FFA_DEFAULT_POOL_MULTIPLIER
-    : VERSUS_DEFAULT_LEADER_POOL_BASE + normalizedPlayerCount * VERSUS_DEFAULT_LEADER_POOL_PER_PLAYER
+  const baseSize =
+    mode === 'ffa'
+      ? Math.max(FFA_DEFAULT_PLAYER_FLOOR, normalizedPlayerCount) * FFA_DEFAULT_POOL_MULTIPLIER
+      : VERSUS_DEFAULT_LEADER_POOL_BASE + normalizedPlayerCount * VERSUS_DEFAULT_LEADER_POOL_PER_PLAYER
   const adjustedSize = baseSize + getLeaderPoolRankAdjustment(mode, rankTier)
-  const minimumSize = getMinimumLeaderPoolSize(mode, normalizedPlayerCount)
+  const minimumSize = getMinimumLeaderPoolSize(mode, normalizedPlayerCount, banCount)
 
   return Math.min(maxLeaderPoolSize, Math.max(minimumSize, adjustedSize))
 }
 
 /** Smallest playable leader pool for a finished draft lobby. */
-export function getMinimumLeaderPoolSize(mode: GameMode, playerCount: number): number {
+export function getMinimumLeaderPoolSize(
+  mode: GameMode,
+  playerCount: number,
+  banCount = getDefaultBanCount(mode),
+): number {
   const normalizedPlayerCount = Math.max(1, Math.round(playerCount))
 
-  if (mode === 'ffa') return normalizedPlayerCount * FFA_MINIMUM_POOL_MULTIPLIER
-  return VERSUS_MINIMUM_LEADER_POOL_BASE + normalizedPlayerCount
+  const banningSeats = mode === 'ffa' ? normalizedPlayerCount : teamCount(mode, normalizedPlayerCount)
+  return normalizedPlayerCount + banningSeats * banCount
 }
 
 /** Resolve a lobby override against the mode default. */
@@ -56,11 +61,14 @@ export function resolveLeaderPoolSize(
   leaderPoolSize: number | null | undefined,
   version: LeaderDataVersion = 'live',
   rankTier: CompetitiveTier | null | undefined = DEFAULT_LEADER_POOL_RANK_TIER,
+  banCount = getDefaultBanCount(mode),
 ): number {
-  return leaderPoolSize ?? getDefaultLeaderPoolSize(mode, playerCount, version, rankTier)
+  return leaderPoolSize ?? getDefaultLeaderPoolSize(mode, playerCount, version, rankTier, banCount)
 }
 
-export function resolveAverageLeaderPoolRankTier(tiers: readonly (CompetitiveTier | null | undefined)[]): CompetitiveTier {
+export function resolveAverageLeaderPoolRankTier(
+  tiers: readonly (CompetitiveTier | null | undefined)[],
+): CompetitiveTier {
   if (tiers.length === 0) return DEFAULT_LEADER_POOL_RANK_TIER
 
   const averageRank = tiers.reduce((total, tier) => total + leaderPoolRankNumber(tier), 0) / tiers.length

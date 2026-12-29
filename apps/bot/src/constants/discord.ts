@@ -1,0 +1,1 @@
+export const DISCORD_EPHEMERAL_MESSAGE_FLAG = 1 << 6

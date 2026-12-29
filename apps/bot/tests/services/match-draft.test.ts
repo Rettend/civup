@@ -1,14 +1,128 @@
-import type { DraftInput, DraftSeat, DraftState } from '@civup/game'
-import { matchBans, matches, matchParticipants } from '@civup/db'
-import { civBlitz2v2, createDraft, default2v2, getCivBlitzRegistry, isDraftError, processDraftInput, swapSeatPicks } from '@civup/game'
+import type { DraftInput, DraftSeat, DraftState, GameSettingsAgreement } from '@civup/game'
 import { describe, expect, test } from 'bun:test'
 import { eq } from 'drizzle-orm'
+import { matchBans, matches, matchParticipants, playerRatingEvents, playerRatings } from '@civup/db'
+import {
+  betaLeaderDataVersionLabel,
+  civBlitz2v2,
+  createDraft,
+  default2v2,
+  defaultFfa,
+  draftFormatMap,
+  getCivBlitzRegistry,
+  isDraftError,
+  processDraftInput,
+  swapSeatPicks,
+} from '@civup/game'
+import { getStoredGameModeContext } from '../../src/services/match/draft-data.ts'
 import { splitValuesForD1InsertLimit } from '../../src/services/match/draft.ts'
-import { activateDraftMatch, createDraftMatch } from '../../src/services/match/index.ts'
-import { createTestDatabase } from '../helpers/test-env.ts'
+import {
+  activateDraftMatch,
+  cancelDraftMatch,
+  createDraftMatch,
+  reportMatch,
+  resolveMatchByModerator,
+} from '../../src/services/match/index.ts'
+import { createTestDatabase, createTestKv } from '../helpers/test-env.ts'
 import { trackSqlite } from '../helpers/tracked-sqlite.ts'
 
 describe('draft match activation', () => {
+  test('Normal retains settings through activation, reporting and correction without RP', async () => {
+    const { db, sqlite } = await createTestDatabase()
+    const kv = createTestKv()
+    const gameSettings: GameSettingsAgreement = {
+      schemaVersion: 1,
+      policyVersion: 1,
+      revision: 3,
+      playType: 'normal',
+      ruleset: 'standard',
+      values: { speed: 'marathon', barbarians: true },
+    }
+    const seats = create2v2Seats()
+    const options = { allowDirectTerminalWriteForTests: true }
+    try {
+      await createDraftMatch(db, { matchId: 'normal-settings', mode: '2v2', seats, gameSettings })
+      const activated = await activateDraftMatch(db, {
+        state: buildCompleted2v2DraftState('normal-settings', seats),
+        completedAt: Date.now(),
+        hostId: 'p1',
+      })
+      expect(activated).not.toHaveProperty('error')
+      const reported = await reportMatch(
+        db,
+        kv,
+        { matchId: 'normal-settings', reporterId: 'p1', placements: '<@p1>' },
+        options,
+      )
+      expect('error' in reported).toBe(false)
+      const corrected = await resolveMatchByModerator(
+        db,
+        kv,
+        { matchId: 'normal-settings', placements: '<@p2>', resolvedAt: Date.now() },
+        options,
+      )
+      expect('error' in corrected).toBe(false)
+      const [stored] = await db.select().from(matches).where(eq(matches.id, 'normal-settings'))
+      expect(stored?.status).toBe('completed')
+      expect(JSON.parse(stored!.draftData!)).not.toHaveProperty('bbgBetaVersion')
+      expect(getStoredGameModeContext('2v2', stored?.draftData ?? null)).toMatchObject({
+        leaderboardMode: null,
+        ranked: false,
+        gameSettings,
+      })
+      expect((await db.select().from(matchParticipants)).find(row => row.playerId === 'p2')?.placement).toBe(1)
+      expect(await db.select().from(playerRatingEvents)).toEqual([])
+      expect(await db.select().from(playerRatings)).toEqual([])
+      expect(getStoredGameModeContext('2v2', null)?.leaderboardMode).toBe('duo')
+      expect(getStoredGameModeContext('ffa', JSON.stringify({ redDeath: true }))?.leaderboardMode).toBe('red-death')
+    } finally {
+      sqlite.close()
+    }
+  })
+
+  test('a cancelled draft stores the full allowance even before the first visible ban', async () => {
+    const { db, sqlite } = await createTestDatabase()
+    try {
+      const matchId = 'cancel-visible-bans'
+      const seats = create2v2Seats()
+      const format = draftFormatMap.get('default-2v2-visible-bans')!
+      const pool = Array.from({ length: 14 }, (_, i) => `leader-${i}`)
+      const state = createDraft(matchId, format, seats, pool, { banCount: 5 })
+      await createDraftMatch(db, { matchId, mode: '2v2', seats })
+      const result = await cancelDraftMatch(db, { state, reason: 'cancel', cancelledAt: Date.now(), hostId: 'p1' })
+      if ('error' in result) throw new Error(result.error)
+      expect(JSON.parse(result.match.draftData!)).toMatchObject({ banCount: 5, state: { bans: [] } })
+    } finally {
+      sqlite.close()
+    }
+  })
+
+  test('stores five bans for each of twelve players with their original phase and player', async () => {
+    const { db, sqlite } = await createTestDatabase()
+    try {
+      const matchId = 'large-ffa'
+      const seats = createBigTeamSeats(12).map(({ playerId, displayName }) => ({ playerId, displayName }))
+      const pool = Array.from({ length: 72 }, (_, i) => `leader-${i}`)
+      let state = createDraft(matchId, defaultFfa, seats, pool, { banCount: 5 })
+      state = applyDraftInput(state, { type: 'START' }, true)
+      for (const seatIndex of seats.keys()) {
+        const civIds = pool.slice(seatIndex * 5, seatIndex * 5 + 5)
+        state = applyDraftInput(state, { type: 'BAN', seatIndex, civIds }, true)
+      }
+      for (const seatIndex of seats.keys())
+        state = applyDraftInput(state, { type: 'PICK', seatIndex, civId: pool[60 + seatIndex]! }, true)
+      expect(state.status).toBe('complete')
+      await createDraftMatch(db, { matchId, mode: 'ffa', seats })
+      const result = await activateDraftMatch(db, { state, completedAt: 1_700_000_000_000, hostId: 'p1' })
+      expect('error' in result).toBe(false)
+      const bans = await db.select().from(matchBans).where(eq(matchBans.matchId, matchId))
+      expect(bans).toHaveLength(60)
+      for (const seat of seats) expect(bans.filter(b => b.bannedBy === seat.playerId && b.phase === 0)).toHaveLength(5)
+    } finally {
+      sqlite.close()
+    }
+  })
+
   test('activates a drafting match and stores the completed roster', async () => {
     const { db, sqlite } = await createTestDatabase()
 
@@ -21,13 +135,17 @@ describe('draft match activation', () => {
         matchId,
         mode: '2v2',
         seats,
+        leaderDataVersion: 'beta',
       })
+      const [drafting] = await db.select().from(matches).where(eq(matches.id, matchId))
+      const initial = JSON.parse(drafting!.draftData!)
+      expect(initial.leaderDataVersion).toBe('beta')
+      expect(initial.bbgBetaVersion).toBe(betaLeaderDataVersionLabel ?? undefined)
 
       const result = await activateDraftMatch(db, {
         state: completedState,
         completedAt: 1_700_000_000_000,
         hostId: seats[0]?.playerId ?? 'p1',
-        leaderDataVersion: 'beta',
       })
 
       expect('error' in result).toBe(false)
@@ -37,22 +155,41 @@ describe('draft match activation', () => {
       expect(result.match.status).toBe('active')
       expect(result.participants).toHaveLength(4)
 
-      const [storedMatch] = await db
-        .select()
-        .from(matches)
-        .where(eq(matches.id, matchId))
-        .limit(1)
+      const [storedMatch] = await db.select().from(matches).where(eq(matches.id, matchId)).limit(1)
       expect(storedMatch?.status).toBe('active')
-      const storedDraftData = storedMatch?.draftData ? JSON.parse(storedMatch.draftData) as { leaderDataVersion?: string } : null
+      const storedDraftData = storedMatch?.draftData
+        ? (JSON.parse(storedMatch.draftData) as { leaderDataVersion?: string; bbgBetaVersion?: string })
+        : null
       expect(storedDraftData?.leaderDataVersion).toBe('beta')
+      expect(storedDraftData?.bbgBetaVersion).toBe(betaLeaderDataVersionLabel ?? undefined)
 
-      const storedBans = await db
-        .select()
-        .from(matchBans)
-        .where(eq(matchBans.matchId, matchId))
+      const storedBans = await db.select().from(matchBans).where(eq(matchBans.matchId, matchId))
       expect(storedBans.length).toBeGreaterThan(0)
+    } finally {
+      sqlite.close()
     }
-    finally {
+  })
+
+  test('cancelling an older beta keeps the original release', async () => {
+    const { db, sqlite } = await createTestDatabase()
+    try {
+      const matchId = 'older-beta'
+      const seats = create2v2Seats()
+      const version = { leaderDataVersion: 'beta', bbgBetaVersion: '7.4.0' }
+      await createDraftMatch(db, { matchId, mode: '2v2', seats })
+      await db
+        .update(matches)
+        .set({ draftData: JSON.stringify(version) })
+        .where(eq(matches.id, matchId))
+      const result = await cancelDraftMatch(db, {
+        state: buildCompleted2v2DraftState(matchId, seats),
+        reason: 'cancel',
+        hostId: 'p1',
+        cancelledAt: Date.now(),
+      })
+      if ('error' in result) throw new Error(result.error)
+      expect(JSON.parse(result.match.draftData!)).toMatchObject(version)
+    } finally {
       sqlite.close()
     }
   })
@@ -88,27 +225,24 @@ describe('draft match activation', () => {
       expect('error' in result).toBe(false)
       if ('error' in result) return
 
-      const [storedMatch] = await db
-        .select()
-        .from(matches)
-        .where(eq(matches.id, matchId))
-        .limit(1)
-      const storedDraftData = storedMatch?.draftData ? JSON.parse(storedMatch.draftData) as { doublePickMetrics?: typeof metrics } : null
+      const [storedMatch] = await db.select().from(matches).where(eq(matches.id, matchId)).limit(1)
+      const storedDraftData = storedMatch?.draftData
+        ? (JSON.parse(storedMatch.draftData) as { doublePickMetrics?: typeof metrics })
+        : null
 
       expect(storedDraftData?.doublePickMetrics).toEqual(metrics)
-    }
-    finally {
+    } finally {
       sqlite.close()
     }
   })
 
-  test('stores CivBlitz leader ability source leaders on activation', async () => {
+  test.each(['live', 'beta'] as const)('stores %s CivBlitz source leaders', async leaderDataVersion => {
     const { db, sqlite } = await createTestDatabase()
 
     try {
       const matchId = 'match-draft-civblitz-leaders'
       const seats = create2v2Seats()
-      const registry = getCivBlitzRegistry('live')
+      const registry = getCivBlitzRegistry(leaderDataVersion)
       const leaderAbilityComponents = registry.components
         .filter(component => component.category === 'leaderAbility')
         .slice(0, seats.length)
@@ -153,32 +287,34 @@ describe('draft match activation', () => {
         },
         completedAt: 1_700_000_000_000,
         hostId: seats[0]?.playerId ?? 'p1',
-        leaderDataVersion: 'live',
+        leaderDataVersion,
       })
 
       expect('error' in result).toBe(false)
       if ('error' in result) return
 
-      const expectedLeaderByPlayer = new Map(leaderAbilityComponents.map((component, index) => [
-        seats[index]!.playerId,
-        component.sourceLeaderId,
-      ]))
+      const expectedLeaderByPlayer = new Map(
+        leaderAbilityComponents.map((component, index) => [seats[index]!.playerId, component.sourceLeaderId]),
+      )
       const civByPlayer = new Map(result.participants.map(participant => [participant.playerId, participant.civId]))
       for (const seat of seats) {
         expect(civByPlayer.get(seat.playerId)).toBe(expectedLeaderByPlayer.get(seat.playerId))
       }
 
       const storedParticipants = await db.select().from(matchParticipants).where(eq(matchParticipants.matchId, matchId))
-      const storedCivByPlayer = new Map(storedParticipants.map(participant => [participant.playerId, participant.civId]))
+      const storedCivByPlayer = new Map(
+        storedParticipants.map(participant => [participant.playerId, participant.civId]),
+      )
       for (const seat of seats) {
         expect(storedCivByPlayer.get(seat.playerId)).toBe(expectedLeaderByPlayer.get(seat.playerId))
       }
 
       const [storedMatch] = await db.select().from(matches).where(eq(matches.id, matchId)).limit(1)
-      const storedDraftData = storedMatch?.draftData ? JSON.parse(storedMatch.draftData) as { civBlitz?: boolean } : null
-      expect(storedDraftData?.civBlitz).toBe(true)
-    }
-    finally {
+      const storedDraftData = storedMatch?.draftData
+        ? (JSON.parse(storedMatch.draftData) as { civBlitz?: boolean })
+        : null
+      expect(storedDraftData).toMatchObject({ civBlitz: true, leaderDataVersion })
+    } finally {
       sqlite.close()
     }
   })
@@ -204,10 +340,7 @@ describe('draft match activation', () => {
         hostId: seats[0]?.playerId ?? 'p1',
       })
       if ('error' in activated) throw new Error(activated.error)
-      const bansBeforeSync = await db
-        .select()
-        .from(matchBans)
-        .where(eq(matchBans.matchId, matchId))
+      const bansBeforeSync = await db.select().from(matchBans).where(eq(matchBans.matchId, matchId))
 
       const swappedPicks = swapSeatPicks(completedState, 0, 2)
       if ('error' in swappedPicks) throw new Error(swappedPicks.error)
@@ -229,14 +362,8 @@ describe('draft match activation', () => {
       expect(synced.alreadyActive).toBe(true)
       expect(sqlTracker.counts.rowsWritten).toBe(3)
 
-      const storedParticipants = await db
-        .select()
-        .from(matchParticipants)
-        .where(eq(matchParticipants.matchId, matchId))
-      const bansAfterSync = await db
-        .select()
-        .from(matchBans)
-        .where(eq(matchBans.matchId, matchId))
+      const storedParticipants = await db.select().from(matchParticipants).where(eq(matchParticipants.matchId, matchId))
+      const bansAfterSync = await db.select().from(matchBans).where(eq(matchBans.matchId, matchId))
       const civByPlayer = new Map(storedParticipants.map(participant => [participant.playerId, participant.civId]))
 
       expect(bansAfterSync).toEqual(bansBeforeSync)
@@ -245,22 +372,22 @@ describe('draft match activation', () => {
       expect(civByPlayer.get('p2')).toBe(completedState.picks.find(pick => pick.seatIndex === 1)?.civId ?? null)
       expect(civByPlayer.get('p4')).toBe(completedState.picks.find(pick => pick.seatIndex === 3)?.civId ?? null)
 
-      const [storedMatch] = await db
-        .select()
-        .from(matches)
-        .where(eq(matches.id, matchId))
-        .limit(1)
-      const storedDraftData = storedMatch?.draftData ? JSON.parse(storedMatch.draftData) as { state?: { picks?: DraftState['picks'] } } : null
+      const [storedMatch] = await db.select().from(matches).where(eq(matches.id, matchId)).limit(1)
+      const storedDraftData = storedMatch?.draftData
+        ? (JSON.parse(storedMatch.draftData) as { state?: { picks?: DraftState['picks'] } })
+        : null
       expect(storedDraftData?.state?.picks).toEqual(swappedPicks)
-    }
-    finally {
+    } finally {
       sqlTracker.restore()
       sqlite.close()
     }
   })
 
   test('splits 12 participant inserts to stay under the D1 variable limit', () => {
-    const chunks = splitValuesForD1InsertLimit(Array.from({ length: 12 }, (_value, index) => index), 9)
+    const chunks = splitValuesForD1InsertLimit(
+      Array.from({ length: 12 }, (_value, index) => index),
+      9,
+    )
 
     expect(chunks).toHaveLength(2)
     expect(chunks[0]).toHaveLength(11)
@@ -280,11 +407,14 @@ describe('draft match activation', () => {
           { playerId: 'p2', displayName: 'P2' },
         ],
       })
-      await db.update(matches).set({
-        status: 'cancelled',
-        completedAt: 1_700_000_000_000,
-        draftData: '{"old":true}',
-      }).where(eq(matches.id, matchId))
+      await db
+        .update(matches)
+        .set({
+          status: 'cancelled',
+          completedAt: 1_700_000_000_000,
+          draftData: '{"old":true}',
+        })
+        .where(eq(matches.id, matchId))
       await db.update(matchParticipants).set({ civId: 'old-civ' }).where(eq(matchParticipants.matchId, matchId))
       await db.insert(matchBans).values({
         matchId,
@@ -314,8 +444,7 @@ describe('draft match activation', () => {
       expect(storedParticipants.map(participant => participant.playerId).sort()).toEqual(['p2', 'p3'])
       expect(storedParticipants.every(participant => participant.civId == null)).toBe(true)
       expect(storedBans).toEqual([])
-    }
-    finally {
+    } finally {
       sqlite.close()
     }
   })
@@ -333,16 +462,12 @@ describe('draft match activation', () => {
         seats,
       })
 
-      const storedParticipants = await db
-        .select()
-        .from(matchParticipants)
-        .where(eq(matchParticipants.matchId, matchId))
+      const storedParticipants = await db.select().from(matchParticipants).where(eq(matchParticipants.matchId, matchId))
 
       expect(storedParticipants).toHaveLength(12)
       expect(storedParticipants.filter(participant => participant.team === 0)).toHaveLength(6)
       expect(storedParticipants.filter(participant => participant.team === 1)).toHaveLength(6)
-    }
-    finally {
+    } finally {
       sqlite.close()
     }
   })
@@ -384,9 +509,8 @@ function buildCompleted2v2DraftState(matchId: string, seats: DraftSeat[]): Draft
     const step = state.steps[state.currentStepIndex]
     if (!step) throw new Error('Expected an active draft step')
 
-    const activeSeatIndices = step.seats === 'all'
-      ? Array.from({ length: state.seats.length }, (_value, index) => index)
-      : [...step.seats]
+    const activeSeatIndices =
+      step.seats === 'all' ? Array.from({ length: state.seats.length }, (_value, index) => index) : [...step.seats]
 
     if (step.action === 'ban') {
       const reserved = new Set<string>()

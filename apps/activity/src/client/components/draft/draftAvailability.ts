@@ -5,26 +5,31 @@ export function allowsDuplicateDraftPicks(state: DraftState | null | undefined):
   return state?.duplicateFactions === true
 }
 
-export function isDraftCardUnavailable(state: DraftState | null | undefined, civId: string): boolean {
-  if (!state) return false
-  if (state.bans.some(ban => ban.civId === civId)) return true
-  if (state.blindPickBans?.some(ban => ban.civId === civId)) return true
-  if (isVisibleCurrentSubmission(state, civId)) return true
-  if (allowsDuplicateDraftPicks(state)) return false
-  return state.picks.some(pick => pick.civId === civId)
+export function visibleDraftBans(state: DraftState) {
+  const step = state.steps[state.currentStepIndex]
+  if (state.status !== 'active' || step?.action !== 'ban' || draftFormatMap.get(state.formatId)?.blindBans !== false)
+    return [...state.bans, ...state.pendingBlindBans]
+  const submitted = Object.entries(state.submissions).flatMap(([seat, ids]) =>
+    ids.map(civId => ({ seatIndex: Number(seat), civId, stepIndex: state.currentStepIndex })),
+  )
+  return [...state.bans, ...submitted]
 }
 
-function isVisibleCurrentSubmission(state: DraftState, civId: string): boolean {
+export function unavailableDraftCivIds(state: DraftState | null | undefined): Set<string> {
+  if (!state) return new Set()
+  const civIds = [...state.bans, ...(state.blindPickBans ?? [])].map(ban => ban.civId)
+  civIds.push(...currentSubmissionCivIds(state))
+  if (!allowsDuplicateDraftPicks(state)) civIds.push(...state.picks.map(pick => pick.civId))
+  return new Set(civIds)
+}
+
+/** The unconfirmed choices of this step that other cards must already treat as taken. */
+function currentSubmissionCivIds(state: DraftState): string[] {
   const step = state.status === 'active' ? state.steps[state.currentStepIndex] : null
-  if (!step) return false
-  if (step.action === 'ban') {
-    if (isBlindBanStep(state, step)) return false
-    return Object.values(state.submissions).some(civIds => civIds.includes(civId))
-  }
-  if (step.action === 'pick' && !step.reveal && !allowsDuplicateDraftPicks(state)) {
-    return Object.values(state.submissions).some(civIds => civIds.includes(civId))
-  }
-  return false
+  if (!step) return []
+  if (step.action === 'ban' && isBlindBanStep(state, step)) return state.pendingBlindBans.map(ban => ban.civId)
+  const visible = step.action === 'ban' || (!step.reveal && !allowsDuplicateDraftPicks(state))
+  return visible ? Object.values(state.submissions).flat() : []
 }
 
 function isBlindBanStep(state: DraftState, step: DraftStep): boolean {

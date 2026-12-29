@@ -1,9 +1,18 @@
-import type { Accessor } from 'solid-js'
-import { DraftPage } from '../../pages/draft'
-import { DraftSetupPage } from '../../pages/draft-setup'
-import { Match, Show, Switch } from 'solid-js'
 import type { ActivityState } from '../activity-context'
-import { ActivityErrorPage, ActivityLoadingPage, useActivityController } from '../activity-context'
+import type { Accessor } from 'solid-js'
+import { Match, Show, Switch } from 'solid-js'
+import { DraftScoutingProvider } from '../../client/ScoutingProvider'
+import { CancelledMatchScreen } from '../../components/StatusScreen'
+import { DraftPage } from '../../pages/draft'
+import {
+  ActivityErrorPage,
+  ActivityLoadingPage,
+  draftScoutingEnabled,
+  useActivityController,
+} from '../activity-context'
+import { SelectedActivityChat } from '../SelectedActivityChat'
+import { SelectedActivityMatchActions } from '../SelectedActivityMatchActions'
+import { WaitingLobby } from './LobbyWaitingRoute'
 
 export default function WebSessionRoute() {
   const activity = useActivityController()
@@ -13,24 +22,25 @@ export default function WebSessionRoute() {
   }
 
   return (
-    <Show
-      when={activity.state().status === 'lobby-waiting'}
-      fallback={<WebSessionFallback state={activity.state} onSwitchTarget={activity.canSwitchTargets ? activity.openOverview : undefined} />}
-    >
-      <DraftSetupPage
-        lobby={waitingState()?.lobby}
-        showJoinPending={waitingState()?.joinPending}
-        joinEligibility={waitingState()?.joinEligibility}
-        onSwitchTarget={activity.canSwitchTargets ? activity.openOverview : undefined}
-        onLobbyStarted={(matchId, steamLobbyLink, sessionAccessToken) => {
-          activity.transitionToDraft(matchId, true, steamLobbyLink, sessionAccessToken)
-        }}
-      />
-    </Show>
+    <>
+      <Show
+        when={waitingState()}
+        fallback={
+          <WebSessionFallback
+            state={activity.state}
+            onSwitchTarget={activity.canSwitchTargets ? activity.openOverview : undefined}
+          />
+        }
+      >
+        {state => <WaitingLobby state={state()} />}
+      </Show>
+      <SelectedActivityChat />
+    </>
   )
 }
 
-function WebSessionFallback(props: { state: Accessor<ActivityState>, onSwitchTarget?: () => void }) {
+function WebSessionFallback(props: { state: Accessor<ActivityState>; onSwitchTarget?: () => void }) {
+  const activity = useActivityController()
   const authenticatedState = () => {
     const state = props.state()
     return state.status === 'authenticated' ? state : null
@@ -38,20 +48,43 @@ function WebSessionFallback(props: { state: Accessor<ActivityState>, onSwitchTar
 
   return (
     <Show when={props.state().status === 'authenticated'} fallback={<WebSessionStatus state={props.state} />}>
-      <DraftPage
-        matchId={authenticatedState()?.matchId ?? ''}
-        autoStart={authenticatedState()?.autoStart ?? false}
-        steamLobbyLink={authenticatedState()?.steamLobbyLink ?? null}
-        lobbyId={authenticatedState()?.lobbyId ?? null}
-        lobbyMode={authenticatedState()?.lobbyMode ?? null}
-        reported={authenticatedState()?.reported ?? false}
-        onSwitchTarget={props.onSwitchTarget}
-      />
+      <Show
+        when={!authenticatedState()?.cancelled}
+        fallback={
+          <CancelledMatchScreen matchId={authenticatedState()?.matchId} onBrowse={() => activity.openOverview()} />
+        }
+      >
+        <DraftScoutingProvider
+          mode={authenticatedState()?.lobbyMode}
+          enabled={draftScoutingEnabled(activity.selectedSession?.(), authenticatedState()?.matchId ?? '')}
+        >
+          <DraftPage
+            matchId={authenticatedState()?.matchId ?? ''}
+            autoStart={authenticatedState()?.autoStart ?? false}
+            steamLobbyLink={authenticatedState()?.steamLobbyLink ?? null}
+            lobbyId={authenticatedState()?.lobbyId ?? null}
+            lobbyMode={authenticatedState()?.lobbyMode ?? null}
+            gameSettings={
+              activity.selectedSession?.()?.session.matchId === authenticatedState()?.matchId
+                ? activity.selectedSession?.()?.session.gameSettings
+                : undefined
+            }
+            reported={authenticatedState()?.reported ?? false}
+            onSwitchTarget={props.onSwitchTarget}
+            onReconnect={activity.reconnect}
+          />
+        </DraftScoutingProvider>
+        <SelectedActivityMatchActions matchId={authenticatedState()?.matchId ?? ''} />
+      </Show>
     </Show>
   )
 }
 
 function WebSessionStatus(props: { state: Accessor<ActivityState> }) {
+  const errorState = () => {
+    const state = props.state()
+    return state.status === 'error' ? state : null
+  }
   const errorMessage = () => {
     const state = props.state()
     return state.status === 'error' ? state.message : ''
@@ -63,7 +96,11 @@ function WebSessionStatus(props: { state: Accessor<ActivityState> }) {
         <ActivityLoadingPage />
       </Match>
       <Match when={props.state().status === 'error'}>
-        <ActivityErrorPage message={errorMessage()} />
+        <ActivityErrorPage
+          message={errorMessage()}
+          signInUrl={errorState()?.signInUrl}
+          onRetry={errorState()?.onRetry}
+        />
       </Match>
     </Switch>
   )

@@ -1,0 +1,2 @@
+import{createTransport as e}from"nodemailer";function t(t){let n=e(t);return async e=>{if((await n.sendMail(e)).rejected.length)throw Error(`SMTP rejected the recipient.`)}}export{t as SMTP};
+//# sourceMappingURL=index.js.map

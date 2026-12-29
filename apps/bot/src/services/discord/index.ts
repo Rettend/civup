@@ -1,4 +1,6 @@
 export interface DiscordMessagePayload {
+  nonce?: string
+  enforce_nonce?: boolean
   content?: string | null
   embeds?: unknown[]
   components?: unknown
@@ -11,26 +13,37 @@ export interface DiscordMessagePayload {
   }
 }
 
-export interface DiscordInteractionFilePayload {
-  applicationId: string
-  interactionToken: string
-  content?: string
+export interface DiscordFileAttachment {
   filename: string
   contentType: string
   data: Uint8Array
+}
+
+export interface DiscordInteractionFilePayload extends DiscordFileAttachment {
+  applicationId: string
+  interactionToken: string
+  content?: string
   flags?: number
 }
 
-export interface DiscordChannelFilePayload {
+export interface DiscordInteractionFilesPayload extends Omit<
+  DiscordInteractionFilePayload,
+  keyof DiscordFileAttachment
+> {
+  files: DiscordFileAttachment[]
+}
+
+export interface DiscordChannelFilePayload extends DiscordFileAttachment {
   token: string
   channelId: string
   messageId?: string
   content?: string | null
-  filename: string
-  contentType: string
-  data: Uint8Array
   embeds?: unknown[]
   components?: unknown
+}
+
+export interface DiscordChannelFilesPayload extends Omit<DiscordChannelFilePayload, keyof DiscordFileAttachment> {
+  files: DiscordFileAttachment[]
 }
 
 export interface DiscordInteractionFollowupPayload {
@@ -58,12 +71,20 @@ export interface DiscordGuildRoleResponse {
   position?: number
 }
 
-export async function updateGuildRolePositions(token: string, guildId: string, positions: Array<{ id: string, position: number }>): Promise<DiscordGuildRoleResponse[]> {
-  const response = await requestDiscord('update guild role positions', `https://discord.com/api/v10/guilds/${guildId}/roles`, {
-    method: 'PATCH',
-    headers: { 'Authorization': `Bot ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(positions),
-  })
+export async function updateGuildRolePositions(
+  token: string,
+  guildId: string,
+  positions: Array<{ id: string; position: number }>,
+): Promise<DiscordGuildRoleResponse[]> {
+  const response = await requestDiscord(
+    'update guild role positions',
+    `https://discord.com/api/v10/guilds/${guildId}/roles`,
+    {
+      method: 'PATCH',
+      headers: { 'Authorization': `Bot ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(positions),
+    },
+  )
   return response.json<DiscordGuildRoleResponse[]>()
 }
 
@@ -81,6 +102,7 @@ export interface DiscordGuildMemberResponse {
 
 interface DiscordMessageResponse {
   id: string
+  embeds?: { description?: string }[]
 }
 
 interface DiscordDmChannelResponse {
@@ -140,7 +162,15 @@ export async function createChannelMessage(
   return response.json<DiscordMessageResponse>()
 }
 
-export async function createChannelMessageWithFile(payload: DiscordChannelFilePayload): Promise<DiscordMessageResponse> {
+export async function createChannelMessageWithFile(
+  payload: DiscordChannelFilePayload,
+): Promise<DiscordMessageResponse> {
+  return createChannelMessageWithFiles({ ...payload, files: [payload] })
+}
+
+export async function createChannelMessageWithFiles(
+  payload: DiscordChannelFilesPayload,
+): Promise<DiscordMessageResponse> {
   const response = await requestDiscord(
     'create message',
     `https://discord.com/api/v10/channels/${payload.channelId}/messages`,
@@ -149,7 +179,7 @@ export async function createChannelMessageWithFile(payload: DiscordChannelFilePa
       headers: {
         Authorization: `Bot ${payload.token}`,
       },
-      body: buildDiscordFileForm(payload),
+      body: buildDiscordFilesForm(payload),
     },
   )
 
@@ -157,15 +187,19 @@ export async function createChannelMessageWithFile(payload: DiscordChannelFilePa
 }
 
 export async function editOriginalInteractionResponseWithFile(payload: DiscordInteractionFilePayload): Promise<void> {
+  return editOriginalInteractionResponseWithFiles({ ...payload, files: [payload] })
+}
+
+export async function editOriginalInteractionResponseWithFiles(payload: DiscordInteractionFilesPayload): Promise<void> {
   const form = new FormData()
   const messagePayload: Record<string, unknown> = {
     allowed_mentions: { parse: [] },
-    attachments: [{ id: 0, filename: payload.filename }],
+    attachments: payload.files.map((file, id) => ({ id, filename: file.filename })),
   }
   if (payload.content != null) messagePayload.content = payload.content
 
   form.append('payload_json', JSON.stringify(messagePayload))
-  form.append('files[0]', new Blob([payload.data], { type: payload.contentType }), payload.filename)
+  appendDiscordFiles(form, payload.files)
 
   await requestDiscord(
     'edit interaction response',
@@ -177,7 +211,9 @@ export async function editOriginalInteractionResponseWithFile(payload: DiscordIn
   )
 }
 
-export async function createInteractionFollowupMessageWithFile(payload: DiscordInteractionFilePayload): Promise<DiscordMessageResponse> {
+export async function createInteractionFollowupMessageWithFile(
+  payload: DiscordInteractionFilePayload,
+): Promise<DiscordMessageResponse> {
   const form = new FormData()
   const messagePayload: Record<string, unknown> = {
     allowed_mentions: { parse: [] },
@@ -201,7 +237,9 @@ export async function createInteractionFollowupMessageWithFile(payload: DiscordI
   return response.json<DiscordMessageResponse>()
 }
 
-export async function createInteractionFollowupMessage(payload: DiscordInteractionFollowupPayload): Promise<DiscordMessageResponse> {
+export async function createInteractionFollowupMessage(
+  payload: DiscordInteractionFollowupPayload,
+): Promise<DiscordMessageResponse> {
   const response = await requestDiscord(
     'create interaction followup',
     `https://discord.com/api/v10/webhooks/${payload.applicationId}/${payload.interactionToken}`,
@@ -217,22 +255,15 @@ export async function createInteractionFollowupMessage(payload: DiscordInteracti
   return response.json<DiscordMessageResponse>()
 }
 
-export async function createDmChannel(
-  token: string,
-  userId: string,
-): Promise<DiscordDmChannelResponse> {
-  const response = await requestDiscord(
-    'create dm channel',
-    'https://discord.com/api/v10/users/@me/channels',
-    {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bot ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ recipient_id: userId }),
+export async function createDmChannel(token: string, userId: string): Promise<DiscordDmChannelResponse> {
+  const response = await requestDiscord('create dm channel', 'https://discord.com/api/v10/users/@me/channels', {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bot ${token}`,
+      'Content-Type': 'application/json',
     },
-  )
+    body: JSON.stringify({ recipient_id: userId }),
+  })
 
   return response.json<DiscordDmChannelResponse>()
 }
@@ -262,21 +293,19 @@ export async function editChannelMessage(
   messageId: string,
   payload: DiscordMessagePayload,
 ): Promise<void> {
-  await requestDiscord(
-    'edit message',
-    `https://discord.com/api/v10/channels/${channelId}/messages/${messageId}`,
-    {
-      method: 'PATCH',
-      headers: {
-        'Authorization': `Bot ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(payload),
+  await requestDiscord('edit message', `https://discord.com/api/v10/channels/${channelId}/messages/${messageId}`, {
+    method: 'PATCH',
+    headers: {
+      'Authorization': `Bot ${token}`,
+      'Content-Type': 'application/json',
     },
-  )
+    body: JSON.stringify(payload),
+  })
 }
 
-export async function editChannelMessageWithFile(payload: DiscordChannelFilePayload & { messageId: string }): Promise<void> {
+export async function editChannelMessageWithFile(
+  payload: DiscordChannelFilePayload & { messageId: string },
+): Promise<void> {
   await requestDiscord(
     'edit message',
     `https://discord.com/api/v10/channels/${payload.channelId}/messages/${payload.messageId}`,
@@ -285,56 +314,49 @@ export async function editChannelMessageWithFile(payload: DiscordChannelFilePayl
       headers: {
         Authorization: `Bot ${payload.token}`,
       },
-      body: buildDiscordFileForm(payload),
+      body: buildDiscordFilesForm({ ...payload, files: [payload] }),
     },
   )
 }
 
-export async function deleteChannelMessage(
-  token: string,
-  channelId: string,
-  messageId: string,
-): Promise<void> {
-  await requestDiscord(
-    'delete message',
-    `https://discord.com/api/v10/channels/${channelId}/messages/${messageId}`,
-    {
-      method: 'DELETE',
-      headers: {
-        Authorization: `Bot ${token}`,
-      },
+export async function deleteChannelMessage(token: string, channelId: string, messageId: string): Promise<void> {
+  await requestDiscord('delete message', `https://discord.com/api/v10/channels/${channelId}/messages/${messageId}`, {
+    method: 'DELETE',
+    headers: {
+      Authorization: `Bot ${token}`,
     },
-  )
+  })
 }
 
 export async function unarchiveThread(token: string, channelId: string): Promise<void> {
-  await requestDiscord(
-    'unarchive thread',
-    `https://discord.com/api/v10/channels/${channelId}`,
-    {
-      method: 'PATCH',
-      headers: {
-        'Authorization': `Bot ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ archived: false }),
+  await requestDiscord('unarchive thread', `https://discord.com/api/v10/channels/${channelId}`, {
+    method: 'PATCH',
+    headers: {
+      'Authorization': `Bot ${token}`,
+      'Content-Type': 'application/json',
     },
-  )
+    body: JSON.stringify({ archived: false }),
+  })
 }
 
-function buildDiscordFileForm(payload: DiscordChannelFilePayload): FormData {
+function buildDiscordFilesForm(payload: DiscordChannelFilesPayload): FormData {
   const form = new FormData()
   const messagePayload: Record<string, unknown> = {
     content: payload.content ?? null,
     embeds: payload.embeds ?? [],
     components: payload.components ?? [],
     allowed_mentions: { parse: [] },
-    attachments: [{ id: 0, filename: payload.filename }],
+    attachments: payload.files.map((file, id) => ({ id, filename: file.filename })),
   }
 
   form.append('payload_json', JSON.stringify(messagePayload))
-  form.append('files[0]', new Blob([payload.data], { type: payload.contentType }), payload.filename)
+  appendDiscordFiles(form, payload.files)
   return form
+}
+
+function appendDiscordFiles(form: FormData, files: DiscordFileAttachment[]): void {
+  for (const [index, file] of files.entries())
+    form.append(`files[${index}]`, new Blob([file.data], { type: file.contentType }), file.filename)
 }
 
 export async function editGuildMemberRoles(
@@ -343,18 +365,14 @@ export async function editGuildMemberRoles(
   userId: string,
   roleIds: string[],
 ): Promise<void> {
-  await requestDiscord(
-    'edit guild member roles',
-    `https://discord.com/api/v10/guilds/${guildId}/members/${userId}`,
-    {
-      method: 'PATCH',
-      headers: {
-        'Authorization': `Bot ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ roles: roleIds }),
+  await requestDiscord('edit guild member roles', `https://discord.com/api/v10/guilds/${guildId}/members/${userId}`, {
+    method: 'PATCH',
+    headers: {
+      'Authorization': `Bot ${token}`,
+      'Content-Type': 'application/json',
     },
-  )
+    body: JSON.stringify({ roles: roleIds }),
+  })
 }
 
 export async function addGuildMemberRole(
@@ -437,20 +455,13 @@ export async function updateGuildRole(
   return response.json<DiscordGuildRoleResponse>()
 }
 
-export async function fetchGuildRoles(
-  token: string,
-  guildId: string,
-): Promise<DiscordGuildRoleResponse[]> {
-  const response = await requestDiscord(
-    'fetch guild roles',
-    `https://discord.com/api/v10/guilds/${guildId}/roles`,
-    {
-      method: 'GET',
-      headers: {
-        Authorization: `Bot ${token}`,
-      },
+export async function fetchGuildRoles(token: string, guildId: string): Promise<DiscordGuildRoleResponse[]> {
+  const response = await requestDiscord('fetch guild roles', `https://discord.com/api/v10/guilds/${guildId}/roles`, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bot ${token}`,
     },
-  )
+  })
   const payload = await response.json<unknown>()
   if (!Array.isArray(payload)) return []
   return payload.filter((role): role is DiscordGuildRoleResponse => {
@@ -458,36 +469,68 @@ export async function fetchGuildRoles(
   })
 }
 
-export async function fetchGuildMemberPage(token: string, guildId: string, after?: string): Promise<Array<{ user: { id: string, bot?: boolean }, roles: string[] }>> {
-  const response = await requestDiscord('fetch guild members', `https://discord.com/api/v10/guilds/${guildId}/members?limit=1000${after ? `&after=${encodeURIComponent(after)}` : ''}`, {
-    method: 'GET', headers: { Authorization: `Bot ${token}` },
-  })
+export async function fetchGuildMemberPage(
+  token: string,
+  guildId: string,
+  after?: string,
+): Promise<Array<{ user: { id: string; bot?: boolean }; roles: string[] }>> {
+  const response = await requestDiscord(
+    'fetch guild members',
+    `https://discord.com/api/v10/guilds/${guildId}/members?limit=1000${after ? `&after=${encodeURIComponent(after)}` : ''}`,
+    {
+      method: 'GET',
+      headers: { Authorization: `Bot ${token}` },
+    },
+  )
   const rows = await response.json<unknown>()
-  if (!Array.isArray(rows) || rows.some(row => !row?.user?.id || !Array.isArray(row.roles))) throw new Error('Guild member response is incomplete.')
+  if (!Array.isArray(rows) || rows.some(row => !row?.user?.id || !Array.isArray(row.roles)))
+    throw new Error('Guild member response is incomplete.')
   return rows
 }
 
 export async function fetchGuildChannelRoleOverwriteIds(token: string, guildId: string): Promise<Set<string>> {
-  const response = await requestDiscord('fetch guild channel permissions', `https://discord.com/api/v10/guilds/${guildId}/channels`, { headers: { Authorization: `Bot ${token}` } })
-  const channels = await response.json<Array<{ permission_overwrites?: Array<{ id: string, type: number }> }>>()
-  return new Set(channels.flatMap(channel => (channel.permission_overwrites ?? []).filter(overwrite => overwrite.type === 0).map(overwrite => overwrite.id)))
+  const response = await requestDiscord(
+    'fetch guild channel permissions',
+    `https://discord.com/api/v10/guilds/${guildId}/channels`,
+    { headers: { Authorization: `Bot ${token}` } },
+  )
+  const channels = await response.json<Array<{ permission_overwrites?: Array<{ id: string; type: number }> }>>()
+  return new Set(
+    channels.flatMap(channel =>
+      (channel.permission_overwrites ?? []).filter(overwrite => overwrite.type === 0).map(overwrite => overwrite.id),
+    ),
+  )
 }
 
-export async function deleteGuildRole(
-  token: string,
-  guildId: string,
-  roleId: string,
-): Promise<void> {
-  await requestDiscord(
-    'delete guild role',
-    `https://discord.com/api/v10/guilds/${guildId}/roles/${roleId}`,
-    {
-      method: 'DELETE',
-      headers: {
-        Authorization: `Bot ${token}`,
-      },
+export async function deleteGuildRole(token: string, guildId: string, roleId: string): Promise<void> {
+  await requestDiscord('delete guild role', `https://discord.com/api/v10/guilds/${guildId}/roles/${roleId}`, {
+    method: 'DELETE',
+    headers: {
+      Authorization: `Bot ${token}`,
     },
-  )
+  })
+}
+
+/** A JSON Discord REST call. Returns null for empty responses. */
+export async function discordApi<T = unknown>(
+  token: string,
+  action: string,
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+  path: string,
+  body?: unknown,
+  auditReason?: string,
+): Promise<T | null> {
+  const headers: Record<string, string> = { Authorization: `Bot ${token}` }
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  if (auditReason) headers['X-Audit-Log-Reason'] = encodeURIComponent(auditReason)
+  const response = await requestDiscord(action, `https://discord.com/api/v10${path}`, {
+    method,
+    headers,
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
+  if (response.status === 204) return null
+  const text = await response.text()
+  return text ? (JSON.parse(text) as T) : null
 }
 
 async function requestDiscord(
@@ -536,8 +579,7 @@ function parseDiscordErrorPayload(detail: string): DiscordErrorPayload | null {
     const parsed: unknown = JSON.parse(detail)
     if (!parsed || typeof parsed !== 'object') return null
     return parsed as DiscordErrorPayload
-  }
-  catch {
+  } catch {
     return null
   }
 }

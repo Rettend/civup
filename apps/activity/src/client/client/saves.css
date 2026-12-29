@@ -1,0 +1,118 @@
+.client-saves p {
+  margin: 0;
+}
+.client-saves-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.client-saves-header h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+.client-saves-spacer {
+  flex: 1;
+}
+.client-saves-recording {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg-muted);
+}
+.client-saves-recording::before {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentcolor;
+  content: '';
+  opacity: 0.6;
+}
+.client-saves-recording[data-live] {
+  color: var(--fg);
+}
+.client-saves-recording[data-live]::before {
+  background: var(--loss);
+  opacity: 1;
+}
+.client-saves-notices {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+}
+.client-saves-notices:not(:has(*)) {
+  display: none;
+}
+.client-saves-error {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.client-saves-empty {
+  padding: 32px 16px;
+  color: var(--fg-muted);
+  text-align: center;
+}
+.client-saves-more {
+  display: flex;
+  justify-content: center;
+}
+.client-save-leader {
+  overflow: hidden;
+  color: var(--fg-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.client-save-actions {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.client-saves-upload {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.client-saves-upload progress {
+  width: 100%;
+  max-width: 180px;
+}
+.client-saves-turns {
+  display: grid;
+  gap: 4px;
+  max-height: 50vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.client-saves-turns li {
+  display: grid;
+  grid-template-columns: 80px 1fr auto;
+  align-items: center;
+  gap: 12px;
+}
+@container (max-width: 960px) {
+  .client-save-row .cu-match-row-summary {
+    grid-template-columns: 120px 136px 168px minmax(112px, max-content) minmax(0, 1fr) 32px;
+  }
+}
+@container (max-width: 720px) {
+  .client-save-row .cu-match-row-summary {
+    grid-template-columns: 108px 64px minmax(112px, max-content) minmax(0, 1fr) 32px;
+  }
+  .client-save-row .client-save-actions {
+    display: flex;
+  }
+  .client-save-row .cu-match-row-player {
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+  }
+  .client-save-row .client-save-leader {
+    display: none;
+  }
+}

@@ -1,29 +1,24 @@
-import type { GameMode, QueueEntry } from '@civup/game'
 import type { LobbySessionProjectionOptions } from './mutations.ts'
 import type { LobbyState } from './types.ts'
+import type { GameMode, QueueEntry } from '@civup/game'
 import { slotToTeamIndex } from '@civup/game'
 import { lobbyCancelledEmbed } from '../../embeds/match.ts'
-import { restoreSessionDirectoryMembers } from '../session/directory.ts'
-import { getSessionLobbyProjectionByMatch } from '../session/lobby-projection.ts'
+import { getSessionRecord } from '../../session-runtime/session-do-client.ts'
+import {
+  buildLobbyProjectionFromSessionRecord,
+  buildSessionRosterQueueEntries,
+} from '../../session-runtime/session-record.ts'
 import { syncLobbyDerivedState } from './live-snapshot.ts'
 import { upsertLobbyMessage } from './message.ts'
 import { setLobbyRoster, setLobbyStatus } from './mutations.ts'
 import { buildOpenLobbyRenderPayload } from './render.ts'
 import { filterQueueEntriesForLobby, mapLobbySlotsToEntries, normalizeLobbySlots, sameLobbySlots } from './slots.ts'
 
-export interface DeferredOpenLobbyTransferSource {
-  lobby: LobbyState
-  queueEntries: QueueEntry[]
-  releasedPlayerIds: string[]
-}
+const RESTORE_ATTEMPTS = 4
 
-type LeaveOpenLobbyForJoinResult
-  = | {
-    ok: true
-    transferredFrom: { lobbyId: string, mode: GameMode }
-    deferredSource?: DeferredOpenLobbyTransferSource
-  }
-  | { ok: false, error: string }
+type LeaveOpenLobbyForJoinResult =
+  | { ok: true; transferredFrom: { lobbyId: string; mode: GameMode } }
+  | { ok: false; error: string }
 
 export async function leaveOpenLobbyForLobbyJoin(
   kv: KVNamespace,
@@ -36,7 +31,9 @@ export async function leaveOpenLobbyForLobbyJoin(
   const currentLobby = lobby
   if (currentLobby.status !== 'open') return { ok: false, error: 'You are already in a live match.' }
 
-  const uniqueMovingPlayerIds = [...new Set(movingPlayerIds.filter(playerId => currentLobby.memberPlayerIds.includes(playerId)))]
+  const uniqueMovingPlayerIds = [
+    ...new Set(movingPlayerIds.filter(playerId => currentLobby.memberPlayerIds.includes(playerId))),
+  ]
   if (uniqueMovingPlayerIds.length === 0) {
     return { ok: true, transferredFrom: { lobbyId: currentLobby.id, mode: currentLobby.mode } }
   }
@@ -46,37 +43,48 @@ export async function leaveOpenLobbyForLobbyJoin(
   if (movingPlayerIdSet.has(currentLobby.hostId) && remainingMemberIds.length > 0) {
     return {
       ok: false,
-      error: uniqueMovingPlayerIds.length === 1 && uniqueMovingPlayerIds[0] === currentLobby.hostId
-        ? 'You are hosting another open lobby with other players. Cancel it first.'
-        : `<@${currentLobby.hostId}> is hosting another open lobby with other players. Cancel it first.`,
+      error:
+        uniqueMovingPlayerIds.length === 1 && uniqueMovingPlayerIds[0] === currentLobby.hostId
+          ? 'You are hosting another open lobby with other players. Cancel it first.'
+          : `<@${currentLobby.hostId}> is hosting another open lobby with other players. Cancel it first.`,
     }
   }
 
   void targetMode
-  const sourceLobbyQueueEntries = filterQueueEntriesForLobby(currentLobby, options?.queueEntries ? [...options.queueEntries] : [])
+  const sourceLobbyQueueEntries = filterQueueEntriesForLobby(
+    currentLobby,
+    options?.queueEntries ? [...options.queueEntries] : [],
+  )
 
   if (remainingMemberIds.length === 0) {
-    const cancelledLobby = await setLobbyStatus(kv, currentLobby.id, 'cancelled', currentLobby, {
+    const cancelledLobby = (await setLobbyStatus(kv, currentLobby.id, 'cancelled', currentLobby, {
       ...options,
       queueEntries: sourceLobbyQueueEntries,
-    }) ?? { ...currentLobby, status: 'cancelled' as const }
+    })) ?? { ...currentLobby, status: 'cancelled' as const }
     if (token) {
       try {
-        await upsertLobbyMessage(kv, token, cancelledLobby, {
-          embeds: [lobbyCancelledEmbed(
-            currentLobby.mode,
-            buildCancelledLobbyParticipants(currentLobby, sourceLobbyQueueEntries),
-            'cancel',
-            undefined,
-            currentLobby.draftConfig.leaderDataVersion,
-            currentLobby.draftConfig.redDeath,
-            undefined,
-            currentLobby.draftConfig.civBlitz,
-          )],
-          components: [],
-        }, options)
-      }
-      catch (error) {
+        await upsertLobbyMessage(
+          kv,
+          token,
+          cancelledLobby,
+          {
+            embeds: [
+              lobbyCancelledEmbed(
+                currentLobby.mode,
+                buildCancelledLobbyParticipants(currentLobby, sourceLobbyQueueEntries),
+                'cancel',
+                undefined,
+                currentLobby.draftConfig.leaderDataVersion,
+                currentLobby.draftConfig.redDeath,
+                undefined,
+                currentLobby.draftConfig.civBlitz,
+              ),
+            ],
+            components: [],
+          },
+          options,
+        )
+      } catch (error) {
         console.error(`Failed to update cancelled transfer source lobby ${currentLobby.id}:`, error)
       }
     }
@@ -94,10 +102,14 @@ export async function leaveOpenLobbyForLobbyJoin(
   const previewLobby = { ...currentLobby, memberPlayerIds: remainingMemberIds }
   let nextSlots = normalizeLobbySlots(
     currentLobby.mode,
-    currentLobby.slots.map(playerId => playerId != null && movingPlayerIdSet.has(playerId) ? null : playerId),
+    currentLobby.slots.map(playerId => (playerId != null && movingPlayerIdSet.has(playerId) ? null : playerId)),
     filterQueueEntriesForLobby(previewLobby, sourceLobbyQueueEntries),
   )
-  if (sameLobbySlots(nextSlots, currentLobby.slots) && remainingMemberIds.length === currentLobby.memberPlayerIds.length) nextSlots = currentLobby.slots
+  if (
+    sameLobbySlots(nextSlots, currentLobby.slots) &&
+    remainingMemberIds.length === currentLobby.memberPlayerIds.length
+  )
+    nextSlots = currentLobby.slots
 
   const nextPreviewLobby = {
     ...currentLobby,
@@ -105,31 +117,23 @@ export async function leaveOpenLobbyForLobbyJoin(
     slots: nextSlots,
   }
   const nextLobbyQueueEntries = filterQueueEntriesForLobby(nextPreviewLobby, sourceLobbyQueueEntries)
-  const updatedLobby = await setLobbyRoster(kv, currentLobby.id, {
-    memberPlayerIds: remainingMemberIds,
-    slots: nextSlots,
-    lastActivityAt: changedAt,
-    now: changedAt,
-  }, currentLobby, {
-    ...options,
-    queueEntries: nextLobbyQueueEntries,
-  }) ?? currentLobby
-  await syncLobbyDerivedState(kv, updatedLobby, {
-    queueEntries: nextLobbyQueueEntries,
-    slots: nextSlots,
-  })
-  if (token) {
-    try {
-      const renderPayload = await buildOpenLobbyRenderPayload(kv, updatedLobby, mapLobbySlotsToEntries(nextSlots, nextLobbyQueueEntries))
-      await upsertLobbyMessage(kv, token, updatedLobby, {
-        embeds: renderPayload.embeds,
-        components: renderPayload.components,
-      }, options)
-    }
-    catch (error) {
-      console.error(`Failed to update transfer source lobby ${currentLobby.id}:`, error)
-    }
-  }
+  const updatedLobby =
+    (await setLobbyRoster(
+      kv,
+      currentLobby.id,
+      {
+        memberPlayerIds: remainingMemberIds,
+        slots: nextSlots,
+        lastActivityAt: changedAt,
+        now: changedAt,
+      },
+      currentLobby,
+      {
+        ...options,
+        queueEntries: nextLobbyQueueEntries,
+      },
+    )) ?? currentLobby
+  await publishOpenLobbyRoster(kv, token, updatedLobby, nextSlots, nextLobbyQueueEntries, options)
 
   return {
     ok: true,
@@ -140,106 +144,95 @@ export async function leaveOpenLobbyForLobbyJoin(
   }
 }
 
-export async function finalizeDeferredOpenLobbyTransferSource(
+export async function restoreOpenLobbyTransferSource(
   kv: KVNamespace,
   token: string | undefined,
-  source: DeferredOpenLobbyTransferSource,
-  options?: LobbySessionProjectionOptions,
-): Promise<{ ok: true } | { ok: false, error: string }> {
-  try {
-    const cancelledLobby = await setLobbyStatus(kv, source.lobby.id, 'cancelled', source.lobby, {
-      ...options,
-      queueEntries: source.queueEntries,
-    }) ?? { ...source.lobby, status: 'cancelled' as const }
-    if (token) {
-      try {
-        await upsertLobbyMessage(kv, token, cancelledLobby, {
-          embeds: [lobbyCancelledEmbed(
-            source.lobby.mode,
-            buildCancelledLobbyParticipants(source.lobby, source.queueEntries),
-            'cancel',
-            undefined,
-            source.lobby.draftConfig.leaderDataVersion,
-            source.lobby.draftConfig.redDeath,
-            undefined,
-            source.lobby.draftConfig.civBlitz,
-          )],
-          components: [],
-        }, options)
+  source: { lobby: LobbyState; queueEntries: QueueEntry[] },
+  movingPlayerIds: string[],
+  at: number,
+  options: LobbySessionProjectionOptions,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const failed = {
+    ok: false as const,
+    error: 'Could not restore your previous lobby after the transfer failed. Please refresh and try again.',
+  }
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const record = await getSessionRecord(options.sessionNamespace, source.lobby.id)
+      const current = record && buildLobbyProjectionFromSessionRecord(record)
+      if (!record || current?.status !== 'open') return failed
+
+      const returning = new Set(
+        movingPlayerIds.filter(
+          playerId => source.lobby.memberPlayerIds.includes(playerId) && !current.memberPlayerIds.includes(playerId),
+        ),
+      )
+      if (returning.size === 0) return { ok: true }
+
+      const memberPlayerIds = [...new Set([...source.lobby.memberPlayerIds, ...current.memberPlayerIds])].filter(
+        playerId => returning.has(playerId) || current.memberPlayerIds.includes(playerId),
+      )
+      const slots = [...current.slots]
+      for (const [slot, playerId] of source.lobby.slots.entries()) {
+        if (!playerId || !returning.has(playerId)) continue
+        const freeSlot = slots[slot] === null ? slot : slots.indexOf(null)
+        if (freeSlot >= 0) slots[freeSlot] = playerId
       }
-      catch (error) {
-        console.error(`Failed to update cancelled transfer source lobby ${source.lobby.id}:`, error)
-      }
+      const returningEntries = source.queueEntries.filter(entry => returning.has(entry.playerId))
+      const restored =
+        (await setLobbyRoster(
+          kv,
+          current.id,
+          { memberPlayerIds, slots, lastActivityAt: Math.max(current.lastActivityAt, at), now: Date.now() },
+          current,
+          { ...options, queueEntries: returningEntries },
+        )) ?? current
+      const queueEntries = filterQueueEntriesForLobby(restored, [
+        ...buildSessionRosterQueueEntries(record),
+        ...returningEntries,
+      ])
+      await publishOpenLobbyRoster(kv, token, restored, slots, queueEntries, options)
+      return { ok: true }
+    } catch (error) {
+      if (isSessionVersionStaleError(error) && attempt < RESTORE_ATTEMPTS) continue
+      console.error(`Failed to restore transfer source lobby ${source.lobby.id}:`, error)
+      return failed
     }
-
-    return { ok: true }
-  }
-  catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) }
   }
 }
 
-export async function restoreDeferredOpenLobbyTransferSourceAdmission(
-  source: DeferredOpenLobbyTransferSource,
-  options?: LobbySessionProjectionOptions,
-): Promise<{ ok: true } | { ok: false, error: string }> {
-  if (!options?.db) return { ok: true }
-  try {
-    await restoreSessionDirectoryMembers(options.db, source.lobby.id, source.releasedPlayerIds, Date.now())
-    return { ok: true }
-  }
-  catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) }
-  }
+export function isSessionVersionStaleError(error: unknown): boolean {
+  return error instanceof Error && error.message.includes('Session version is stale')
 }
 
-export async function rollbackDeferredOpenLobbyTransferTarget(
+async function publishOpenLobbyRoster(
   kv: KVNamespace,
-  source: DeferredOpenLobbyTransferSource,
-  target: { lobby: LobbyState, queueEntries: QueueEntry[], at: number },
-  options?: LobbySessionProjectionOptions,
-): Promise<{ ok: true } | { ok: false, error: string }> {
-  const errors: string[] = []
-  let targetRolledBack = false
+  token: string | undefined,
+  lobby: LobbyState,
+  slots: (string | null)[],
+  queueEntries: QueueEntry[],
+  options: LobbySessionProjectionOptions | undefined,
+): Promise<void> {
   try {
-    const currentTarget = options?.db ? await getSessionLobbyProjectionByMatch(options.db, target.lobby.id) ?? target.lobby : target.lobby
-    if (currentTarget.status !== 'open') {
-      errors.push('target lobby is no longer open')
-    }
-    else {
-      const restored = await setLobbyRoster(kv, target.lobby.id, {
-        memberPlayerIds: target.lobby.memberPlayerIds,
-        slots: target.lobby.slots,
-        lastActivityAt: Math.max(target.lobby.lastActivityAt, target.at),
-        now: Date.now(),
-      }, currentTarget, {
-        ...options,
-        queueEntries: target.queueEntries,
-      }) ?? currentTarget
-      await syncLobbyDerivedState(kv, restored, {
-        queueEntries: target.queueEntries,
-        slots: target.lobby.slots,
-      })
-      targetRolledBack = true
-    }
+    await syncLobbyDerivedState(options?.db ?? null, kv, lobby, { queueEntries, slots })
+    if (!token) return
+    const renderPayload = await buildOpenLobbyRenderPayload(kv, lobby, mapLobbySlotsToEntries(slots, queueEntries))
+    await upsertLobbyMessage(
+      kv,
+      token,
+      lobby,
+      { embeds: renderPayload.embeds, components: renderPayload.components },
+      options,
+    )
+  } catch (error) {
+    console.error(`Failed to update transfer source lobby ${lobby.id}:`, error)
   }
-  catch (error) {
-    errors.push(`target rollback failed: ${error instanceof Error ? error.message : String(error)}`)
-  }
-
-  if (!targetRolledBack) return { ok: false, error: errors.join('; ') || 'target rollback failed' }
-
-  const restoredAdmission = await restoreDeferredOpenLobbyTransferSourceAdmission(source, {
-    ...options,
-    queueEntries: source.queueEntries,
-  })
-  if (!restoredAdmission.ok) errors.push(`source admission restore failed: ${restoredAdmission.error}`)
-
-  if (errors.length > 0) return { ok: false, error: errors.join('; ') }
-  return { ok: true }
 }
 
-function buildCancelledLobbyParticipants(lobby: { mode: GameMode, slots: (string | null)[] }, entries: QueueEntry[]) {
+export function buildCancelledLobbyParticipants(
+  lobby: { mode: GameMode; slots: (string | null)[] },
+  entries: QueueEntry[],
+) {
   const entryByPlayerId = new Map(entries.map(entry => [entry.playerId, entry]))
   return lobby.slots
     .map((playerId, slot) => {

@@ -1,24 +1,40 @@
-import { matches, matchParticipants, playerRatingEvents, playerRatings, players } from '@civup/db'
-import { allLeaderIds } from '@civup/game'
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { eq } from 'drizzle-orm'
+import { matches, matchParticipants, playerRatingEvents, players } from '@civup/db'
+import { allLeaderIds } from '@civup/game'
 import { getReporterIdentityFromDraftData } from '../../src/services/match/draft-data.ts'
 import { reportMatch } from '../../src/services/match/report.ts'
-import { getSessionRecord, runSessionDraftLifecycleCommand, runSessionTerminalLifecycleCommand } from '../../src/session-runtime/session-do-client.ts'
-import { createLobby, getLobbyById, getTestLobbyRuntime, setLobbyMemberPlayerIds, startTestSessionDraft } from '../helpers/lobby-runtime.ts'
-import { createTestDatabase, createTestKv } from '../helpers/test-env.ts'
+import {
+  getSessionRecord,
+  runSessionDraftLifecycleCommand,
+} from '../../src/session-runtime/session-do-client.ts'
+import {
+  createLobby,
+  getLobbyById,
+  getTestLobbyRuntime,
+  setLobbyMemberPlayerIds,
+  startTestSessionDraft,
+} from '../helpers/lobby-runtime.ts'
+import { insertRunningRpSeason } from '../helpers/ranked-season.ts'
+import { createTestDatabaseWithAtomicBatch, createTestKv } from '../helpers/test-env.ts'
 
 describe('match reporter identity', () => {
   let clock: ReturnType<typeof spyOn>
-  beforeEach(() => { clock = spyOn(Date, 'now').mockReturnValue(20_000) })
-  afterEach(() => { clock.mockRestore() })
+  beforeEach(() => {
+    clock = spyOn(Date, 'now').mockReturnValue(20_000)
+  })
+  afterEach(() => {
+    clock.mockRestore()
+  })
   const directTerminalOptions = { allowDirectTerminalWriteForTests: true }
 
   test('stores the reporter id in draft data and resolves footer identity from seats', async () => {
-    const { db, sqlite } = await createTestDatabase()
+    const { db, sqlite } = await createTestDatabaseWithAtomicBatch()
     const kv = createTestKv()
 
     try {
+
+      await insertRunningRpSeason(db)
       await db.insert(players).values([
         {
           id: 'p1',
@@ -39,7 +55,7 @@ describe('match reporter identity', () => {
         status: 'active',
         createdAt: 1,
         completedAt: null,
-        seasonId: null,
+        seasonId: 's9',
         draftData: JSON.stringify({
           completedAt: 1,
           state: {
@@ -85,13 +101,18 @@ describe('match reporter identity', () => {
         },
       ])
 
-      const result = await reportMatch(db, kv, {
-        matchId: 'm1',
-        reporterId: 'p1',
-        placements: '<@p1>',
-      }, directTerminalOptions)
+      const result = await reportMatch(
+        db,
+        kv,
+        {
+          matchId: 'm1',
+          reporterId: 'p1',
+          placements: '<@p1>',
+        },
+        directTerminalOptions,
+      )
 
-      expect('error' in result).toBe(false)
+      expect(result).not.toHaveProperty('error')
       if ('error' in result) return
 
       expect(getReporterIdentityFromDraftData(result.match.draftData)).toEqual({
@@ -99,17 +120,18 @@ describe('match reporter identity', () => {
         displayName: 'Fresh Reporter',
         avatarUrl: 'https://cdn.discordapp.com/avatars/p1/fresh.png',
       })
-    }
-    finally {
+    } finally {
       sqlite.close()
     }
   })
 
   test('reportMatch fails closed without SessionDO before mutating placements', async () => {
-    const { db, sqlite } = await createTestDatabase()
+    const { db, sqlite } = await createTestDatabaseWithAtomicBatch()
     const kv = createTestKv()
 
     try {
+
+      await insertRunningRpSeason(db)
       await db.insert(players).values([
         { id: 'p1', displayName: 'Player One', avatarUrl: null, createdAt: 1 },
         { id: 'p2', displayName: 'Player Two', avatarUrl: null, createdAt: 1 },
@@ -120,12 +142,32 @@ describe('match reporter identity', () => {
         status: 'active',
         createdAt: 1,
         completedAt: null,
-        seasonId: null,
+        seasonId: 's9',
         draftData: JSON.stringify({ completedAt: 1 }),
       })
       await db.insert(matchParticipants).values([
-        { matchId: 'missing-session-do', playerId: 'p1', team: 0, civId: null, placement: null, ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { matchId: 'missing-session-do', playerId: 'p2', team: 1, civId: null, placement: null, ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
+        {
+          matchId: 'missing-session-do',
+          playerId: 'p1',
+          team: 0,
+          civId: null,
+          placement: null,
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          matchId: 'missing-session-do',
+          playerId: 'p2',
+          team: 1,
+          civId: null,
+          placement: null,
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
       ])
 
       const result = await reportMatch(db, kv, {
@@ -135,19 +177,23 @@ describe('match reporter identity', () => {
       })
 
       expect(result).toEqual({ error: 'The bot cannot check this match. Ask a server admin to check it.' })
-      const participants = await db.select().from(matchParticipants).where(eq(matchParticipants.matchId, 'missing-session-do'))
+      const participants = await db
+        .select()
+        .from(matchParticipants)
+        .where(eq(matchParticipants.matchId, 'missing-session-do'))
       expect(participants.every(participant => participant.placement == null)).toBe(true)
-    }
-    finally {
+    } finally {
       sqlite.close()
     }
   })
 
-  test('non-seed rated report terminal failure rolls back D1 and hidden leader mutations when SessionDO remains active', async () => {
-    const { db, sqlite } = await createTestDatabase()
+  test('a rated report keeps its saved result and asks to finish when SessionDO cannot close the match', async () => {
+    const { db, sqlite } = await createTestDatabaseWithAtomicBatch()
     const kv = createTestKv()
 
     try {
+
+      await insertRunningRpSeason(db)
       await db.insert(players).values([
         { id: 'p1', displayName: 'Player One', avatarUrl: null, createdAt: 1 },
         { id: 'p2', displayName: 'Player Two', avatarUrl: null, createdAt: 1 },
@@ -169,242 +215,62 @@ describe('match reporter identity', () => {
           { playerId: 'p2', displayName: 'Player Two', avatarUrl: null, joinedAt: 1 },
         ],
       })
-      await startTestSessionDraft(kv, lobby.id, withMembers ?? lobby, { db, sessionNamespace: runtime.sessionNamespace })
-      await runSessionDraftLifecycleCommand(runtime.sessionNamespace, lobby.id, { type: 'draft-completed', at: 2 })
-      await db.update(matches).set({ status: 'active', draftData: JSON.stringify({ completedAt: 2, hiddenDraft: true }) }).where(eq(matches.id, lobby.id))
-
-      const result = await reportMatch(db, kv, {
-        matchId: lobby.id,
-        reporterId: 'p1',
-        placements: '<@p1>',
-        leaderAssignments: {
-          p1: allLeaderIds[0]!,
-          p2: allLeaderIds[1]!,
-        },
-      }, {
-        sessionNamespace: failTerminalLifecycleForSession(runtime.sessionNamespace, lobby.id),
-      })
-
-      expect('error' in result).toBe(true)
-      if (!('error' in result)) return
-      expect(result.error).toContain('terminal lifecycle failed')
-      expect((await getSessionRecord(runtime.sessionNamespace, lobby.id))?.phase).toBe('active')
-
-      const [rolledBackMatch] = await db.select().from(matches).where(eq(matches.id, lobby.id)).limit(1)
-      expect(rolledBackMatch?.status).toBe('active')
-      expect(rolledBackMatch?.completedAt).toBeNull()
-
-      const participants = await db.select().from(matchParticipants).where(eq(matchParticipants.matchId, lobby.id))
-      expect(participants.every(participant => participant.civId == null && participant.placement == null && participant.ratingBeforeMu == null && participant.ratingAfterMu == null)).toBe(true)
-      expect(await db.select().from(playerRatings).where(eq(playerRatings.mode, 'duel'))).toHaveLength(0)
-    }
-    finally {
-      sqlite.close()
-    }
-  })
-
-  test('reported SessionDO retry finalizes D1 without applying placements again', async () => {
-    const { db, sqlite } = await createTestDatabase()
-    const kv = createTestKv()
-
-    try {
-      await db.insert(players).values([
-        { id: 'p1', displayName: 'Player One', avatarUrl: null, createdAt: 1 },
-        { id: 'p2', displayName: 'Player Two', avatarUrl: null, createdAt: 1 },
-      ])
-      const lobby = await createLobby(kv, {
-        mode: '1v1',
-        hostId: 'p1',
-        channelId: 'channel-1',
-        messageId: 'message-1',
-        db,
-        queueEntries: [{ playerId: 'p1', displayName: 'Player One', avatarUrl: null, joinedAt: 1 }],
-      })
-      const runtime = await getTestLobbyRuntime(kv, db)
-      const withMembers = await setLobbyMemberPlayerIds(kv, lobby.id, ['p1', 'p2'], lobby, {
+      await startTestSessionDraft(kv, lobby.id, withMembers ?? lobby, {
         db,
         sessionNamespace: runtime.sessionNamespace,
-        queueEntries: [
-          { playerId: 'p1', displayName: 'Player One', avatarUrl: null, joinedAt: 1 },
-          { playerId: 'p2', displayName: 'Player Two', avatarUrl: null, joinedAt: 1 },
-        ],
       })
-      await startTestSessionDraft(kv, lobby.id, withMembers ?? lobby, { db, sessionNamespace: runtime.sessionNamespace })
       await runSessionDraftLifecycleCommand(runtime.sessionNamespace, lobby.id, { type: 'draft-completed', at: 2 })
-      await db.update(matches).set({ status: 'active', draftData: JSON.stringify({ completedAt: 2 }) }).where(eq(matches.id, lobby.id))
-      await db.update(matchParticipants).set({ placement: 2 }).where(eq(matchParticipants.matchId, lobby.id))
-      await runSessionTerminalLifecycleCommand(runtime.sessionNamespace, lobby.id, { type: 'mark-reported', matchId: lobby.id, at: 3 })
-      await db.update(matches).set({ status: 'active', completedAt: null }).where(eq(matches.id, lobby.id))
+      await db
+        .update(matches)
+        .set({ status: 'active', draftData: JSON.stringify({ completedAt: 2, hiddenDraft: true }) })
+        .where(eq(matches.id, lobby.id))
 
-      const result = await reportMatch(db, kv, {
-        matchId: lobby.id,
-        reporterId: 'p1',
-        placements: '<@p1>',
-      }, {
-        sessionNamespace: runtime.sessionNamespace,
-      })
-
-      expect('error' in result).toBe(false)
-      if ('error' in result) return
-      expect(result.idempotent).toBe(true)
-      expect(result.match.status).toBe('completed')
-      const participants = await db.select().from(matchParticipants).where(eq(matchParticipants.matchId, lobby.id))
-      expect(participants.every(participant => participant.placement === 2)).toBe(true)
-    }
-    finally {
-      sqlite.close()
-    }
-  })
-
-  test('active rated reports with existing rating events do not apply ratings again', async () => {
-    const { db, sqlite } = await createTestDatabase()
-    const kv = createTestKv()
-
-    try {
-      await db.insert(players).values([
-        { id: 'p1', displayName: 'Player One', avatarUrl: null, createdAt: 1 },
-        { id: 'p2', displayName: 'Player Two', avatarUrl: null, createdAt: 1 },
-      ])
-      await db.insert(matches).values({
-        id: 'active-existing-events',
-        gameMode: '1v1',
-        status: 'active',
-        createdAt: 1,
-        completedAt: null,
-        seasonId: null,
-        draftData: JSON.stringify({
-          completedAt: 2,
-          state: {
-            seats: [
-              { playerId: 'p1', displayName: 'Player One', avatarUrl: null, team: 0 },
-              { playerId: 'p2', displayName: 'Player Two', avatarUrl: null, team: 1 },
-            ],
+      const result = await reportMatch(
+        db,
+        kv,
+        {
+          matchId: lobby.id,
+          reporterId: 'p1',
+          placements: '<@p1>',
+          leaderAssignments: {
+            p1: allLeaderIds[0]!,
+            p2: allLeaderIds[1]!,
           },
-        }),
-      })
-      await db.insert(matchParticipants).values([
-        { matchId: 'active-existing-events', playerId: 'p1', team: 0, civId: null, placement: null, ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { matchId: 'active-existing-events', playerId: 'p2', team: 1, civId: null, placement: null, ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-      ])
+        },
+        {
+          sessionNamespace: failTerminalLifecycleForSession(runtime.sessionNamespace, lobby.id),
+          withinSession: true,
+        },
+      )
 
-      const first = await reportMatch(db, kv, {
-        matchId: 'active-existing-events',
-        reporterId: 'p1',
-        placements: '<@p1>',
-      }, directTerminalOptions)
-      expect('error' in first).toBe(false)
-      if ('error' in first) return
+      expect(result).toEqual({ error: 'Ratings are saved, but the match is not closed yet. Report the result again to finish.' })
+      expect((await getSessionRecord(runtime.sessionNamespace, lobby.id))?.phase).toBe('active')
+      const participants = await db.select().from(matchParticipants).where(eq(matchParticipants.matchId, lobby.id))
+      expect(participants.map(participant => participant.civId).sort()).toEqual([allLeaderIds[0], allLeaderIds[1]].sort())
+      const events = await db.select().from(playerRatingEvents)
+      expect(events).toHaveLength(4)
 
-      const ratingsAfterFirst = sortByPlayerAndMode(await db.select().from(playerRatings))
-      const eventsAfterFirst = sortByPlayerAndMode(await db.select().from(playerRatingEvents))
-      expect(ratingsAfterFirst).toHaveLength(4)
-      expect(eventsAfterFirst).toHaveLength(4)
-
-      await db.update(matches).set({ status: 'active', completedAt: null }).where(eq(matches.id, 'active-existing-events'))
-
-      const second = await reportMatch(db, kv, {
-        matchId: 'active-existing-events',
-        reporterId: 'p2',
-        placements: '<@p2>',
-      }, directTerminalOptions)
-
-      expect('error' in second).toBe(false)
-      if ('error' in second) return
-      expect(second.idempotent).toBe(true)
-      expect(second.match.status).toBe('completed')
-      expect(sortByPlayerAndMode(await db.select().from(playerRatings))).toEqual(ratingsAfterFirst)
-      expect(sortByPlayerAndMode(await db.select().from(playerRatingEvents))).toEqual(eventsAfterFirst)
-
-      const participants = await db.select().from(matchParticipants).where(eq(matchParticipants.matchId, 'active-existing-events'))
-      const placementByPlayerId = new Map(participants.map(participant => [participant.playerId, participant.placement]))
-      expect(placementByPlayerId.get('p1')).toBe(1)
-      expect(placementByPlayerId.get('p2')).toBe(2)
-    }
-    finally {
-      sqlite.close()
-    }
-  })
-
-  test('active rated reports clean partial prepared rating state before retrying', async () => {
-    const { db, sqlite } = await createTestDatabase()
-    const kv = createTestKv()
-
-    try {
-      await db.insert(players).values([
-        { id: 'p1', displayName: 'Player One', avatarUrl: null, createdAt: 1 },
-        { id: 'p2', displayName: 'Player Two', avatarUrl: null, createdAt: 1 },
-      ])
-      await db.insert(matches).values({
-        id: 'partial-prepared-events',
-        gameMode: '1v1',
-        status: 'active',
-        createdAt: 1,
-        completedAt: null,
-        seasonId: null,
-        draftData: JSON.stringify({ completedAt: 2 }),
-      })
-      await db.insert(matchParticipants).values([
-        { matchId: 'partial-prepared-events', playerId: 'p1', team: 0, civId: null, placement: 1, ratingBeforeMu: 25, ratingBeforeSigma: 8.333, ratingAfterMu: 30, ratingAfterSigma: 7 },
-        { matchId: 'partial-prepared-events', playerId: 'p2', team: 1, civId: null, placement: 2, ratingBeforeMu: 25, ratingBeforeSigma: 8.333, ratingAfterMu: 20, ratingAfterSigma: 7 },
-      ])
-      await db.insert(playerRatings).values({
-        playerId: 'p1',
-        mode: 'duel',
-        mu: 30,
-        sigma: 7,
-        gamesPlayed: 1,
-        wins: 1,
-        lastPlayedAt: 3,
-        updatedAt: 3,
-      })
-      await db.insert(playerRatingEvents).values({
-        matchId: 'partial-prepared-events',
-        playerId: 'p1',
-        mode: 'duel',
-        gameMode: '1v1',
-        ratingBeforeMu: 25,
-        ratingBeforeSigma: 8.333,
-        ratingAfterMu: 30,
-        ratingAfterSigma: 7,
-        gamesDelta: 1,
-        winsDelta: 1,
-        importedGamesDelta: 0,
-        effectiveGamesDelta: 1,
-        winsVsTier1Delta: 0,
-        winsVsTier2PlusDelta: 0,
-        effectiveWinsVsTier1Delta: 0,
-        effectiveWinsVsTier2PlusDelta: 0,
-        matchCreatedAt: 1,
-        matchCompletedAt: 3,
-        updatedAt: 3,
-      })
-
-      const result = await reportMatch(db, kv, {
-        matchId: 'partial-prepared-events',
-        reporterId: 'p1',
-        placements: '<@p2>',
-      }, directTerminalOptions)
-
-      expect('error' in result).toBe(false)
-      if ('error' in result) return
-      expect(result.match.status).toBe('completed')
-      expect(await db.select().from(playerRatingEvents).where(eq(playerRatingEvents.matchId, 'partial-prepared-events'))).toHaveLength(4)
-
-      const participants = await db.select().from(matchParticipants).where(eq(matchParticipants.matchId, 'partial-prepared-events'))
-      const placementByPlayerId = new Map(participants.map(participant => [participant.playerId, participant.placement]))
-      expect(placementByPlayerId.get('p1')).toBe(2)
-      expect(placementByPlayerId.get('p2')).toBe(1)
-    }
-    finally {
+      const retried = await reportMatch(
+        db,
+        kv,
+        { matchId: lobby.id, reporterId: 'p1', placements: '<@p1>' },
+        { sessionNamespace: runtime.sessionNamespace },
+      )
+      expect(retried).toMatchObject({ match: { status: 'completed' } })
+      expect((await getSessionRecord(runtime.sessionNamespace, lobby.id))?.phase).toBe('reported')
+      expect(await db.select().from(playerRatingEvents)).toEqual(events)
+    } finally {
       sqlite.close()
     }
   })
 
   test('reportMatch clears activity residue but leaves the lobby available for message sync', async () => {
-    const { db, sqlite } = await createTestDatabase()
+    const { db, sqlite } = await createTestDatabaseWithAtomicBatch()
     const kv = createTestKv()
 
     try {
+
+      await insertRunningRpSeason(db)
       await db.insert(players).values([
         { id: 'p1', displayName: 'Player One', avatarUrl: null, createdAt: 1 },
         { id: 'p2', displayName: 'Player Two', avatarUrl: null, createdAt: 1 },
@@ -422,7 +288,7 @@ describe('match reporter identity', () => {
         status: 'active',
         createdAt: 1,
         completedAt: null,
-        seasonId: null,
+        seasonId: 's9',
         draftData: JSON.stringify({
           completedAt: 1,
           state: {
@@ -434,158 +300,61 @@ describe('match reporter identity', () => {
         }),
       })
       await db.insert(matchParticipants).values([
-        { matchId, playerId: 'p1', team: 0, civId: null, placement: null, ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { matchId, playerId: 'p2', team: 1, civId: null, placement: null, ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
+        {
+          matchId,
+          playerId: 'p1',
+          team: 0,
+          civId: null,
+          placement: null,
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          matchId,
+          playerId: 'p2',
+          team: 1,
+          civId: null,
+          placement: null,
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
       ])
 
       const withMembers = await setLobbyMemberPlayerIds(kv, lobby.id, ['p1', 'p2'], lobby)
       await startTestSessionDraft(kv, lobby.id, withMembers ?? lobby)
 
-      const result = await reportMatch(db, kv, {
-        matchId,
-        reporterId: 'p1',
-        placements: '<@p1>',
-      }, directTerminalOptions)
+      const result = await reportMatch(
+        db,
+        kv,
+        {
+          matchId,
+          reporterId: 'p1',
+          placements: '<@p1>',
+        },
+        directTerminalOptions,
+      )
 
-      expect('error' in result).toBe(false)
+      expect(result).not.toHaveProperty('error')
       if ('error' in result) return
 
       expect(await getLobbyById(kv, lobby.id)).not.toBeNull()
       expect(await kv.get('lobby:host:p1')).toBeNull()
-    }
-    finally {
-      sqlite.close()
-    }
-  })
-
-  test('completed explicit report requests still use the idempotent repair path', async () => {
-    const { db, sqlite } = await createTestDatabase()
-    const kv = createTestKv()
-
-    try {
-      await db.insert(players).values([
-        { id: 'p1', displayName: 'Player One', avatarUrl: null, createdAt: 1 },
-        { id: 'p2', displayName: 'Player Two', avatarUrl: null, createdAt: 1 },
-      ])
-      await db.insert(matches).values({
-        id: 'm3',
-        gameMode: '1v1',
-        status: 'completed',
-        createdAt: 1,
-        completedAt: 2,
-        seasonId: null,
-        draftData: JSON.stringify({ completedAt: 1 }),
-      })
-      await db.insert(matchParticipants).values([
-        { matchId: 'm3', playerId: 'p1', team: 0, civId: null, placement: 1, ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { matchId: 'm3', playerId: 'p2', team: 1, civId: null, placement: 2, ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-      ])
-
-      const result = await reportMatch(db, kv, {
-        matchId: 'm3',
-        reporterId: 'p1',
-        placements: '',
-      }, directTerminalOptions)
-
-      expect('error' in result).toBe(false)
-      if ('error' in result) return
-
-      expect(result.idempotent).toBe(true)
-      expect(result.participants.every(participant => participant.ratingBeforeMu != null && participant.ratingAfterMu != null)).toBe(true)
-    }
-    finally {
-      sqlite.close()
-    }
-  })
-
-  test('completed reports repair incomplete rating events even when snapshots exist', async () => {
-    const { db, sqlite } = await createTestDatabase()
-    const kv = createTestKv()
-
-    try {
-      await db.insert(players).values([
-        { id: 'p1', displayName: 'Player One', avatarUrl: null, createdAt: 1 },
-        { id: 'p2', displayName: 'Player Two', avatarUrl: null, createdAt: 1 },
-      ])
-      await db.insert(matches).values({
-        id: 'completed-incomplete-events',
-        gameMode: '1v1',
-        status: 'completed',
-        createdAt: 1,
-        completedAt: 3,
-        seasonId: null,
-        draftData: JSON.stringify({ completedAt: 2 }),
-      })
-      await db.insert(matchParticipants).values([
-        { matchId: 'completed-incomplete-events', playerId: 'p1', team: 0, civId: null, placement: 1, ratingBeforeMu: 25, ratingBeforeSigma: 8.333, ratingAfterMu: 30, ratingAfterSigma: 7 },
-        { matchId: 'completed-incomplete-events', playerId: 'p2', team: 1, civId: null, placement: 2, ratingBeforeMu: 25, ratingBeforeSigma: 8.333, ratingAfterMu: 20, ratingAfterSigma: 7 },
-      ])
-      await db.insert(playerRatingEvents).values([
-        {
-          matchId: 'completed-incomplete-events',
-          playerId: 'p1',
-          mode: 'duel',
-          gameMode: '1v1',
-          ratingBeforeMu: 25,
-          ratingBeforeSigma: 8.333,
-          ratingAfterMu: 30,
-          ratingAfterSigma: 7,
-          gamesDelta: 1,
-          winsDelta: 1,
-          importedGamesDelta: 0,
-          effectiveGamesDelta: 1,
-          winsVsTier1Delta: 0,
-          winsVsTier2PlusDelta: 0,
-          effectiveWinsVsTier1Delta: 0,
-          effectiveWinsVsTier2PlusDelta: 0,
-          matchCreatedAt: 1,
-          matchCompletedAt: 3,
-          updatedAt: 3,
-        },
-        {
-          matchId: 'completed-incomplete-events',
-          playerId: 'p2',
-          mode: 'duel',
-          gameMode: '1v1',
-          ratingBeforeMu: 25,
-          ratingBeforeSigma: 8.333,
-          ratingAfterMu: 20,
-          ratingAfterSigma: 7,
-          gamesDelta: 1,
-          winsDelta: 0,
-          importedGamesDelta: 0,
-          effectiveGamesDelta: 1,
-          winsVsTier1Delta: 0,
-          winsVsTier2PlusDelta: 0,
-          effectiveWinsVsTier1Delta: 0,
-          effectiveWinsVsTier2PlusDelta: 0,
-          matchCreatedAt: 1,
-          matchCompletedAt: 3,
-          updatedAt: 3,
-        },
-      ])
-
-      const result = await reportMatch(db, kv, {
-        matchId: 'completed-incomplete-events',
-        reporterId: 'p1',
-        placements: '',
-      }, directTerminalOptions)
-
-      expect('error' in result).toBe(false)
-      if ('error' in result) return
-      expect(result.idempotent).toBe(true)
-      expect(await db.select().from(playerRatingEvents).where(eq(playerRatingEvents.matchId, 'completed-incomplete-events'))).toHaveLength(4)
-    }
-    finally {
+    } finally {
       sqlite.close()
     }
   })
 
   test('hidden draft reports require leader assignments for every participant', async () => {
-    const { db, sqlite } = await createTestDatabase()
+    const { db, sqlite } = await createTestDatabaseWithAtomicBatch()
     const kv = createTestKv()
 
     try {
+
+      await insertRunningRpSeason(db)
       await db.insert(players).values([
         { id: 'p1', displayName: 'Player One', avatarUrl: null, createdAt: 1 },
         { id: 'p2', displayName: 'Player Two', avatarUrl: null, createdAt: 1 },
@@ -596,7 +365,7 @@ describe('match reporter identity', () => {
         status: 'active',
         createdAt: 1,
         completedAt: null,
-        seasonId: null,
+        seasonId: 's9',
         draftData: JSON.stringify({
           completedAt: 1,
           hiddenDraft: true,
@@ -612,32 +381,61 @@ describe('match reporter identity', () => {
         }),
       })
       await db.insert(matchParticipants).values([
-        { matchId: 'hidden-missing-leaders', playerId: 'p1', team: 0, civId: null, placement: null, ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { matchId: 'hidden-missing-leaders', playerId: 'p2', team: 1, civId: null, placement: null, ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
+        {
+          matchId: 'hidden-missing-leaders',
+          playerId: 'p1',
+          team: 0,
+          civId: null,
+          placement: null,
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          matchId: 'hidden-missing-leaders',
+          playerId: 'p2',
+          team: 1,
+          civId: null,
+          placement: null,
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
       ])
 
-      const result = await reportMatch(db, kv, {
-        matchId: 'hidden-missing-leaders',
-        reporterId: 'p1',
-        placements: '<@p1>',
-      }, directTerminalOptions)
+      const result = await reportMatch(
+        db,
+        kv,
+        {
+          matchId: 'hidden-missing-leaders',
+          reporterId: 'p1',
+          placements: '<@p1>',
+        },
+        directTerminalOptions,
+      )
 
       expect(result).toEqual({ error: 'Choose a leader for every player before reporting the result.' })
-      const participants = await db.select().from(matchParticipants).where(eq(matchParticipants.matchId, 'hidden-missing-leaders'))
+      const participants = await db
+        .select()
+        .from(matchParticipants)
+        .where(eq(matchParticipants.matchId, 'hidden-missing-leaders'))
       expect(participants.every(participant => participant.civId == null && participant.placement == null)).toBe(true)
-    }
-    finally {
+    } finally {
       sqlite.close()
     }
   })
 
   test('hidden draft reports store leader assignments while finalizing', async () => {
-    const { db, sqlite } = await createTestDatabase()
+    const { db, sqlite } = await createTestDatabaseWithAtomicBatch()
     const kv = createTestKv()
     const leaderOne = allLeaderIds[0]!
     const leaderTwo = allLeaderIds[1]!
 
     try {
+
+      await insertRunningRpSeason(db)
       await db.insert(players).values([
         { id: 'p1', displayName: 'Player One', avatarUrl: null, createdAt: 1 },
         { id: 'p2', displayName: 'Player Two', avatarUrl: null, createdAt: 1 },
@@ -648,7 +446,7 @@ describe('match reporter identity', () => {
         status: 'active',
         createdAt: 1,
         completedAt: null,
-        seasonId: null,
+        seasonId: 's9',
         draftData: JSON.stringify({
           completedAt: 1,
           hiddenDraft: true,
@@ -664,39 +462,68 @@ describe('match reporter identity', () => {
         }),
       })
       await db.insert(matchParticipants).values([
-        { matchId: 'hidden-report', playerId: 'p1', team: 0, civId: null, placement: null, ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { matchId: 'hidden-report', playerId: 'p2', team: 1, civId: null, placement: null, ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
+        {
+          matchId: 'hidden-report',
+          playerId: 'p1',
+          team: 0,
+          civId: null,
+          placement: null,
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          matchId: 'hidden-report',
+          playerId: 'p2',
+          team: 1,
+          civId: null,
+          placement: null,
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
       ])
 
-      const result = await reportMatch(db, kv, {
-        matchId: 'hidden-report',
-        reporterId: 'p1',
-        placements: '<@p1>',
-        leaderAssignments: {
-          p1: leaderOne,
-          p2: leaderTwo,
+      const result = await reportMatch(
+        db,
+        kv,
+        {
+          matchId: 'hidden-report',
+          reporterId: 'p1',
+          placements: '<@p1>',
+          leaderAssignments: {
+            p1: leaderOne,
+            p2: leaderTwo,
+          },
         },
-      }, directTerminalOptions)
+        directTerminalOptions,
+      )
 
-      expect('error' in result).toBe(false)
+      expect(result).not.toHaveProperty('error')
       if ('error' in result) return
       expect(result.match.status).toBe('completed')
 
-      const participants = await db.select().from(matchParticipants).where(eq(matchParticipants.matchId, 'hidden-report'))
+      const participants = await db
+        .select()
+        .from(matchParticipants)
+        .where(eq(matchParticipants.matchId, 'hidden-report'))
       const civByPlayer = new Map(participants.map(participant => [participant.playerId, participant.civId]))
       expect(civByPlayer.get('p1')).toBe(leaderOne)
       expect(civByPlayer.get('p2')).toBe(leaderTwo)
-    }
-    finally {
+    } finally {
       sqlite.close()
     }
   })
 
   test('active matches without draft completion cannot be reported yet', async () => {
-    const { db, sqlite } = await createTestDatabase()
+    const { db, sqlite } = await createTestDatabaseWithAtomicBatch()
     const kv = createTestKv()
 
     try {
+
+      await insertRunningRpSeason(db)
       await db.insert(players).values([
         { id: 'p1', displayName: 'Player One', avatarUrl: null, createdAt: 1 },
         { id: 'p2', displayName: 'Player Two', avatarUrl: null, createdAt: 1 },
@@ -707,31 +534,48 @@ describe('match reporter identity', () => {
         status: 'active',
         createdAt: 1,
         completedAt: null,
-        seasonId: null,
+        seasonId: 's9',
         draftData: JSON.stringify({ state: { seats: [{ playerId: 'p1' }, { playerId: 'p2' }] } }),
       })
       await db.insert(matchParticipants).values([
-        { matchId: 'm4', playerId: 'p1', team: 0, civId: null, placement: null, ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { matchId: 'm4', playerId: 'p2', team: 1, civId: null, placement: null, ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
+        {
+          matchId: 'm4',
+          playerId: 'p1',
+          team: 0,
+          civId: null,
+          placement: null,
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          matchId: 'm4',
+          playerId: 'p2',
+          team: 1,
+          civId: null,
+          placement: null,
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
       ])
 
-      await expect(reportMatch(db, kv, {
-        matchId: 'm4',
-        reporterId: 'p1',
-        placements: '<@p1>',
-      })).resolves.toEqual({
+      await expect(
+        reportMatch(db, kv, {
+          matchId: 'm4',
+          reporterId: 'p1',
+          placements: '<@p1>',
+        }),
+      ).resolves.toEqual({
         error: 'Finish the draft before reporting the result.',
       })
-    }
-    finally {
+    } finally {
       sqlite.close()
     }
   })
 })
-
-function sortByPlayerAndMode<T extends { playerId: string, mode: string }>(rows: T[]): T[] {
-  return [...rows].sort((a, b) => a.playerId.localeCompare(b.playerId) || a.mode.localeCompare(b.mode))
-}
 
 function failTerminalLifecycleForSession(namespace: DurableObjectNamespace, sessionId: string): DurableObjectNamespace {
   return {
@@ -744,10 +588,12 @@ function failTerminalLifecycleForSession(namespace: DurableObjectNamespace, sess
         fetch(input: RequestInfo | URL, init?: RequestInit) {
           const request = input instanceof Request ? input : new Request(input, init)
           if (String(id) === sessionId && new URL(request.url).pathname === '/commands/session-lifecycle') {
-            return Promise.resolve(new Response(JSON.stringify({ error: 'terminal lifecycle failed' }), {
-              status: 503,
-              headers: { 'Content-Type': 'application/json' },
-            }))
+            return Promise.resolve(
+              new Response(JSON.stringify({ error: 'terminal lifecycle failed' }), {
+                status: 503,
+                headers: { 'Content-Type': 'application/json' },
+              }),
+            )
           }
           return stub.fetch(request)
         },

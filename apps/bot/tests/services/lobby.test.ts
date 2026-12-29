@@ -1,11 +1,26 @@
 import { describe, expect, test } from 'bun:test'
 import { buildActivityOverviewSnapshotFromDirectory } from '../../src/services/activity/session-state.ts'
 import { leaderboardModeSnapshotKey } from '../../src/services/leaderboard/snapshot.ts'
-import { channelIndexKey, hostKey, idKey, LOBBY_TTL, modeIndexKey } from '../../src/services/lobby/keys.ts'
+import { channelIndexKey, hostKey, LOBBY_TTL, modeIndexKey } from '../../src/services/lobby/keys.ts'
 import { syncLobbyDerivedState } from '../../src/services/lobby/live-snapshot.ts'
 import { STALE_ACTIVE_MATCH_TIMEOUT_MS } from '../../src/services/match/retention.ts'
 import { getSessionLobbyProjectionByMatch } from '../../src/services/session/index.ts'
-import { clearLobbyById, createLobby, getCurrentLobbyHostedBy, getExistingTestLobbyRuntime, getLobbiesByMode, getLobbyByChannel, getLobbyById, setLobbyDraftConfig, setLobbyMaxRole, setLobbyMemberPlayerIds, setLobbyMinRole, setLobbySlots, setLobbyStatus, startTestSessionDraft } from '../helpers/lobby-runtime.ts'
+import {
+  createLobby,
+  getCurrentLobbyHostedBy,
+  getExistingTestLobbyRuntime,
+  getLobbiesByMode,
+  getLobbyByChannel,
+  getLobbyById,
+  seedRankedSeason,
+  setLobbyDraftConfig,
+  setLobbyMaxRole,
+  setLobbyMemberPlayerIds,
+  setLobbyMinRole,
+  setLobbySlots,
+  setLobbyStatus,
+  startTestSessionDraft,
+} from '../helpers/lobby-runtime.ts'
 import { seedRosterEntry as addToQueue, getSeededRosterEntries } from '../helpers/session-roster.ts'
 import { createTrackedKv } from '../helpers/tracked-kv.ts'
 
@@ -18,10 +33,15 @@ test('keeps supported map vote config for ffa lobbies', async () => {
     messageId: 'message-1',
   })
 
-  const updated = await setLobbyDraftConfig(kv, lobby.id, {
-    ...lobby.draftConfig,
-    mapVoteEnabled: true,
-  }, lobby)
+  const updated = await setLobbyDraftConfig(
+    kv,
+    lobby.id,
+    {
+      ...lobby.draftConfig,
+      mapVoteEnabled: true,
+    },
+    lobby,
+  )
 
   expect(updated?.draftConfig.mapVoteEnabled).toBe(true)
 })
@@ -35,10 +55,15 @@ test('keeps supported map vote config for team lobbies', async () => {
     messageId: 'message-1',
   })
 
-  const updated = await setLobbyDraftConfig(kv, lobby.id, {
-    ...lobby.draftConfig,
-    mapVoteEnabled: true,
-  }, lobby)
+  const updated = await setLobbyDraftConfig(
+    kv,
+    lobby.id,
+    {
+      ...lobby.draftConfig,
+      mapVoteEnabled: true,
+    },
+    lobby,
+  )
 
   expect(updated?.draftConfig.mapVoteEnabled).toBe(true)
 })
@@ -52,15 +77,53 @@ test('keeps supported map vote config for duel lobbies', async () => {
     messageId: 'message-1',
   })
 
-  const updated = await setLobbyDraftConfig(kv, lobby.id, {
-    ...lobby.draftConfig,
-    mapVoteEnabled: true,
-  }, lobby)
+  const updated = await setLobbyDraftConfig(
+    kv,
+    lobby.id,
+    {
+      ...lobby.draftConfig,
+      mapVoteEnabled: true,
+    },
+    lobby,
+  )
 
   expect(updated?.draftConfig.mapVoteEnabled).toBe(true)
 })
 
 describe('lobby service D1-backed projection behavior', () => {
+  test('new lobbies are Ranked while a season is running', async () => {
+    const { kv } = createTrackedKv()
+    await seedRankedSeason(kv)
+    const lobby = await createLobby(kv, {
+      mode: '2v2',
+      hostId: 'host-1',
+      channelId: 'channel-1',
+      messageId: 'message-1',
+    })
+    expect(lobby.draftConfig.gameSettings?.playType).toBe('ranked')
+  })
+
+  test('new lobbies are Normal between seasons and before any season exists', async () => {
+    const { kv } = createTrackedKv()
+    await seedRankedSeason(kv, { endsAt: 1000 })
+    const lobby = await createLobby(kv, {
+      mode: '2v2',
+      hostId: 'host-1',
+      channelId: 'channel-1',
+      messageId: 'message-1',
+    })
+    expect(lobby.draftConfig.gameSettings?.playType).toBe('normal')
+
+    const neverSeason = createTrackedKv().kv
+    const first = await createLobby(neverSeason, {
+      mode: '1v1',
+      hostId: 'host-2',
+      channelId: 'channel-2',
+      messageId: 'message-2',
+    })
+    expect(first.draftConfig.gameSettings?.playType).toBe('normal')
+  })
+
   test('setLobbySlots skips KV writes when slots are unchanged', async () => {
     const { kv, operations, resetOperations } = createTrackedKv()
 
@@ -240,12 +303,25 @@ describe('lobby service D1-backed projection behavior', () => {
     const nextSlots = [...(withMembers?.slots ?? lobby.slots)]
     nextSlots[1] = 'player-2'
     const updated = await setLobbySlots(kv, lobby.id, nextSlots, withMembers ?? lobby, { queueEntries })
-    const snapshot = await syncLobbyDerivedState(kv, updated ?? withMembers ?? lobby, { queueEntries, slots: nextSlots })
+    const snapshot = await syncLobbyDerivedState(null, kv, updated ?? withMembers ?? lobby, {
+      queueEntries,
+      slots: nextSlots,
+    })
 
     expect(updated).not.toBeNull()
     expect(snapshot?.revision).toBe(updated?.revision)
-    expect(snapshot?.entries?.[0]).toEqual({ playerId: 'host-1', displayName: 'Host', avatarUrl: null, rankedRole: null })
-    expect(snapshot?.entries?.[1]).toEqual({ playerId: 'player-2', displayName: 'Player 2', avatarUrl: null, rankedRole: null })
+    expect(snapshot?.entries?.[0]).toEqual({
+      playerId: 'host-1',
+      displayName: 'Host',
+      avatarUrl: null,
+      rankedRole: null,
+    })
+    expect(snapshot?.entries?.[1]).toEqual({
+      playerId: 'player-2',
+      displayName: 'Player 2',
+      avatarUrl: null,
+      rankedRole: null,
+    })
   })
 
   test('does not build live snapshots when a lobby stops being open', async () => {
@@ -265,11 +341,11 @@ describe('lobby service D1-backed projection behavior', () => {
       messageId: 'message-1',
     })
 
-    expect(await syncLobbyDerivedState(kv, lobby)).not.toBeNull()
+    expect(await syncLobbyDerivedState(null, kv, lobby)).not.toBeNull()
 
     const draftingLobby = await startTestSessionDraft(kv, lobby.id, lobby)
     expect(draftingLobby).not.toBeNull()
-    await expect(syncLobbyDerivedState(kv, draftingLobby ?? lobby)).resolves.toBeNull()
+    await expect(syncLobbyDerivedState(null, kv, draftingLobby ?? lobby)).resolves.toBeNull()
   })
 
   test('startTestSessionDraft derives the match id from the lobby id', async () => {
@@ -309,7 +385,7 @@ describe('lobby service D1-backed projection behavior', () => {
     })
 
     const updated = await setLobbySlots(kv, lobby.id, ['host-1', null, null, null, null, null, null, null], lobby)
-    const snapshot = await syncLobbyDerivedState(kv, updated ?? lobby)
+    const snapshot = await syncLobbyDerivedState(null, kv, updated ?? lobby)
 
     expect(snapshot?.minPlayers).toBe(6)
     expect(snapshot?.targetSize).toBe(8)
@@ -332,7 +408,7 @@ describe('lobby service D1-backed projection behavior', () => {
       messageId: 'message-1',
     })
 
-    const snapshot = await syncLobbyDerivedState(kv, lobby, { queueEntries: getSeededRosterEntries(kv, 'ffa') })
+    const snapshot = await syncLobbyDerivedState(null, kv, lobby, { queueEntries: getSeededRosterEntries(kv, 'ffa') })
 
     expect(snapshot?.minPlayers).toBe(6)
     expect(snapshot?.targetSize).toBe(8)
@@ -355,8 +431,15 @@ describe('lobby service D1-backed projection behavior', () => {
       messageId: 'message-1',
     })
 
-    const updated = await setLobbySlots(kv, lobby.id, ['host-1', null, null, null, null, null, null, null, null, null, null, null], lobby)
-    const snapshot = await syncLobbyDerivedState(kv, updated ?? lobby, { queueEntries: getSeededRosterEntries(kv, 'ffa') })
+    const updated = await setLobbySlots(
+      kv,
+      lobby.id,
+      ['host-1', null, null, null, null, null, null, null, null, null, null, null],
+      lobby,
+    )
+    const snapshot = await syncLobbyDerivedState(null, kv, updated ?? lobby, {
+      queueEntries: getSeededRosterEntries(kv, 'ffa'),
+    })
 
     expect(snapshot?.minPlayers).toBe(6)
     expect(snapshot?.targetSize).toBe(12)
@@ -372,13 +455,18 @@ describe('lobby service D1-backed projection behavior', () => {
       joinedAt: Date.now(),
     })
 
-    await kv.put(leaderboardModeSnapshotKey('duo'), JSON.stringify({
-      version: 4,
-      updatedAt: Date.now(),
-      rows: [
-        { playerId: 'host-1', mu: 31, sigma: 3, gamesPlayed: 12, wins: 7, lastPlayedAt: null },
-      ],
-    }))
+    await kv.put(
+      leaderboardModeSnapshotKey('duo'),
+      JSON.stringify({
+        version: 6,
+        updatedAt: Date.now(),
+        ratingSystem: 'rp',
+        publicReadsEnabled: true,
+        rows: [
+          { playerId: 'host-1', mu: 31, sigma: 3, gamesPlayed: 12, wins: 7, lastPlayedAt: null, publicRating: 1150 },
+        ],
+      }),
+    )
 
     const lobby = await createLobby(kv, {
       mode: '2v2',
@@ -387,7 +475,7 @@ describe('lobby service D1-backed projection behavior', () => {
       messageId: 'message-1',
     })
 
-    const snapshot = await syncLobbyDerivedState(kv, lobby, { queueEntries: getSeededRosterEntries(kv, '2v2') })
+    const snapshot = await syncLobbyDerivedState(null, kv, lobby, { queueEntries: getSeededRosterEntries(kv, '2v2') })
 
     expect(snapshot?.entries?.[0]).toMatchObject({
       playerId: 'host-1',
@@ -429,7 +517,7 @@ describe('lobby service D1-backed projection behavior', () => {
       messageId: 'message-1',
     })
 
-    const snapshot = await syncLobbyDerivedState(kv, lobby)
+    const snapshot = await syncLobbyDerivedState(null, kv, lobby)
 
     const storedLobby = await getLobbyById(kv, lobby.id)
     expect(storedLobby?.memberPlayerIds).toEqual(['host-1'])
@@ -477,7 +565,7 @@ describe('lobby service D1-backed projection behavior', () => {
     const nextSlots = [...(withMembers?.slots ?? lobby.slots)]
     nextSlots[1] = 'player-2'
     const updated = await setLobbySlots(kv, lobby.id, nextSlots, withMembers ?? lobby)
-    await syncLobbyDerivedState(kv, updated ?? withMembers ?? lobby)
+    await syncLobbyDerivedState(null, kv, updated ?? withMembers ?? lobby)
 
     overview = await buildActivityOverviewSnapshotFromDirectory(runtime.db, 'channel-1')
     expect(overview?.options).toEqual([
@@ -495,7 +583,7 @@ describe('lobby service D1-backed projection behavior', () => {
 
     const draftingLobby = await startTestSessionDraft(kv, lobby.id, updated ?? withMembers ?? lobby)
     expect(draftingLobby).not.toBeNull()
-    await syncLobbyDerivedState(kv, draftingLobby!)
+    await syncLobbyDerivedState(null, kv, draftingLobby!)
 
     overview = await buildActivityOverviewSnapshotFromDirectory(runtime.db, 'channel-1')
     expect(overview?.options).toEqual([
@@ -509,7 +597,7 @@ describe('lobby service D1-backed projection behavior', () => {
 
     const activeLobby = await setLobbyStatus(kv, lobby.id, 'active', draftingLobby!)
     expect(activeLobby).not.toBeNull()
-    await syncLobbyDerivedState(kv, activeLobby!)
+    await syncLobbyDerivedState(null, kv, activeLobby!)
 
     overview = await buildActivityOverviewSnapshotFromDirectory(runtime.db, 'channel-1')
     expect(overview?.options).toEqual([
@@ -533,7 +621,7 @@ describe('lobby service D1-backed projection behavior', () => {
     const runtime = getExistingTestLobbyRuntime(kv)
 
     const closedLobby = await setLobbyDraftConfig(kv, lobby.id, { ...lobby.draftConfig, closed: true }, lobby)
-    await syncLobbyDerivedState(kv, closedLobby ?? lobby)
+    await syncLobbyDerivedState(null, kv, closedLobby ?? lobby)
 
     const overview = await buildActivityOverviewSnapshotFromDirectory(runtime.db, 'channel-closed')
     expect(overview?.options).toEqual([
@@ -544,8 +632,13 @@ describe('lobby service D1-backed projection behavior', () => {
       }),
     ])
 
-    const reopenedLobby = await setLobbyDraftConfig(kv, lobby.id, { ...(closedLobby ?? lobby).draftConfig, closed: false }, closedLobby ?? lobby)
-    await syncLobbyDerivedState(kv, reopenedLobby ?? closedLobby ?? lobby)
+    const reopenedLobby = await setLobbyDraftConfig(
+      kv,
+      lobby.id,
+      { ...(closedLobby ?? lobby).draftConfig, closed: false },
+      closedLobby ?? lobby,
+    )
+    await syncLobbyDerivedState(null, kv, reopenedLobby ?? closedLobby ?? lobby)
 
     const reopenedOverview = await buildActivityOverviewSnapshotFromDirectory(runtime.db, 'channel-closed')
     expect(reopenedOverview?.options).toEqual([
@@ -574,17 +667,21 @@ describe('lobby service D1-backed projection behavior', () => {
       messageId: 'message-1',
     })
 
-    await expect(getCurrentLobbyHostedBy(kv, 'host-1')).resolves.toEqual(expect.objectContaining({
-      id: lobby.id,
-      status: 'open',
-    }))
+    await expect(getCurrentLobbyHostedBy(kv, 'host-1')).resolves.toEqual(
+      expect.objectContaining({
+        id: lobby.id,
+        status: 'open',
+      }),
+    )
 
     const draftingLobby = await startTestSessionDraft(kv, lobby.id, lobby)
     expect(draftingLobby).not.toBeNull()
-    await expect(getCurrentLobbyHostedBy(kv, 'host-1')).resolves.toEqual(expect.objectContaining({
-      id: lobby.id,
-      status: 'drafting',
-    }))
+    await expect(getCurrentLobbyHostedBy(kv, 'host-1')).resolves.toEqual(
+      expect.objectContaining({
+        id: lobby.id,
+        status: 'drafting',
+      }),
+    )
   })
 
   test('keeps a hosted open lobby even when queue metadata is missing', async () => {
@@ -597,30 +694,13 @@ describe('lobby service D1-backed projection behavior', () => {
       messageId: 'message-1',
     })
 
-    await expect(getCurrentLobbyHostedBy(kv, 'host-1')).resolves.toEqual(expect.objectContaining({
-      id: lobby.id,
-      status: 'open',
-    }))
+    await expect(getCurrentLobbyHostedBy(kv, 'host-1')).resolves.toEqual(
+      expect.objectContaining({
+        id: lobby.id,
+        status: 'open',
+      }),
+    )
     await expect(kv.get(hostKey('host-1'))).resolves.toBeNull()
-  })
-
-  test('legacy KV clearing does not remove canonical D1 session projection', async () => {
-    const { kv } = createTrackedKv()
-
-    const lobby = await createLobby(kv, {
-      mode: 'ffa',
-      hostId: 'host-1',
-      channelId: 'channel-1',
-      messageId: 'message-1',
-    })
-    await startTestSessionDraft(kv, lobby.id, lobby)
-
-    await kv.delete(idKey(lobby.id))
-
-    await clearLobbyById(kv, lobby.id)
-
-    await expect(kv.get(hostKey('host-1'))).resolves.toBeNull()
-    await expect(getLobbyById(kv, lobby.id)).resolves.toEqual(expect.objectContaining({ id: lobby.id }))
   })
 
   test('session lobby projection resolves same-id sessions', async () => {
@@ -635,10 +715,12 @@ describe('lobby service D1-backed projection behavior', () => {
     const draftingLobby = await startTestSessionDraft(kv, lobby.id, lobby)
     const { db } = getExistingTestLobbyRuntime(kv)
 
-    await expect(getSessionLobbyProjectionByMatch(db, lobby.id)).resolves.toEqual(expect.objectContaining({
-      id: lobby.id,
-      matchId: lobby.id,
-    }))
+    await expect(getSessionLobbyProjectionByMatch(db, lobby.id)).resolves.toEqual(
+      expect.objectContaining({
+        id: lobby.id,
+        matchId: lobby.id,
+      }),
+    )
     expect(draftingLobby?.matchId).toBe(lobby.id)
   })
 

@@ -1,7 +1,9 @@
-import type { GameMode, QueueEntry } from '@civup/game'
 import type { LobbySnapshot } from '../activity/session-state.ts'
 import type { LeaderboardModeSnapshot } from '../leaderboard/snapshot.ts'
 import type { LobbyState } from './types.ts'
+import type { Database } from '@civup/db'
+import type { GameMode, QueueEntry } from '@civup/game'
+import { toBalanceLeaderboardMode } from '@civup/game'
 import { buildOpenSessionRecordFromLobby } from '../../session-runtime/session-record.ts'
 import { attachLobbyBalanceRatingsToSnapshot, buildLobbySnapshotFromSessionRecord } from '../activity/session-state.ts'
 import { filterQueueEntriesForLobby, normalizeLobbySlots } from './slots.ts'
@@ -9,35 +11,35 @@ import { filterQueueEntriesForLobby, normalizeLobbySlots } from './slots.ts'
 export type { LobbySnapshot }
 
 export async function buildLobbyLiveSnapshot(
+  db: Database | null | undefined,
   kv: KVNamespace,
   mode: GameMode,
   lobby: LobbyState,
   queueEntries: QueueEntry[],
 ): Promise<LobbySnapshot> {
   const slots = normalizeLobbySlots(mode, lobby.slots, queueEntries)
-  return buildLobbyLiveSnapshotFromParts(kv, mode, lobby, queueEntries, slots)
+  return buildLobbyLiveSnapshotFromParts(db, kv, mode, lobby, queueEntries, slots)
 }
 
 export async function buildLobbyLiveSnapshotFromParts(
+  db: Database | null | undefined,
   kv: KVNamespace,
   _mode: GameMode,
   lobby: LobbyState,
   queueEntries: QueueEntry[],
   slots: (string | null)[],
+  balanceSnapshot?: LeaderboardModeSnapshot,
 ): Promise<LobbySnapshot> {
-  return buildLobbySnapshotFromSessionRecord(kv, buildOpenSessionRecordFromLobby({ ...lobby, slots }, queueEntries))
-}
-
-export function attachLobbyBalanceRatings(
-  kv: KVNamespace,
-  mode: GameMode,
-  snapshot: LobbySnapshot,
-  balanceSnapshot?: LeaderboardModeSnapshot | null,
-): Promise<LobbySnapshot> {
-  return attachLobbyBalanceRatingsToSnapshot(kv, mode, snapshot, balanceSnapshot)
+  return buildLobbySnapshotFromSessionRecord(
+    db,
+    kv,
+    buildOpenSessionRecordFromLobby({ ...lobby, slots }, queueEntries),
+    balanceSnapshot,
+  )
 }
 
 export async function syncLobbyDerivedState(
+  db: Database | null | undefined,
   kv: KVNamespace,
   lobby: LobbyState,
   options?: {
@@ -51,8 +53,11 @@ export async function syncLobbyDerivedState(
   const queueEntries = options?.queueEntries ?? filterLobbySnapshotQueueEntries(lobby, [])
 
   const slots = options?.slots ?? normalizeLobbySlots(lobby.mode, lobby.slots, queueEntries)
-  const snapshot = await buildLobbyLiveSnapshotFromParts(kv, lobby.mode, lobby, queueEntries, slots)
-  return attachLobbyBalanceRatings(kv, lobby.mode, snapshot, options?.balanceSnapshot)
+  const board = options?.balanceSnapshot
+  const ownBoard = board?.mode === toBalanceLeaderboardMode(lobby.mode, lobby.draftConfig) ? board : undefined
+  const snapshot = await buildLobbyLiveSnapshotFromParts(db, kv, lobby.mode, lobby, queueEntries, slots, ownBoard)
+  // A mode change passes the previous mode's board, which still goes over the new mode's ratings.
+  return board && !ownBoard ? attachLobbyBalanceRatingsToSnapshot(kv, lobby.mode, snapshot, board) : snapshot
 }
 
 export function filterLobbySnapshotQueueEntries(lobby: LobbyState, queueEntries: QueueEntry[]): QueueEntry[] {

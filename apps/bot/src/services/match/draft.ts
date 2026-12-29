@@ -1,54 +1,103 @@
+import type { DbBatchItem } from '../db/batch.ts'
+import type {
+  ActivateDraftInput,
+  ActivateDraftResult,
+  CancelDraftInput,
+  CancelDraftResult,
+  CreateDraftMatchInput,
+} from './types.ts'
 import type { Database } from '@civup/db'
 import type { DraftDoublePickMetrics, DraftState, GameMode, LeaderDataVersion } from '@civup/game'
-import type { ActivateDraftInput, ActivateDraftResult, CancelDraftInput, CancelDraftResult, CreateDraftMatchInput, ParticipantRow } from './types.ts'
-import { matchBans, matches, matchParticipants, players, seasons } from '@civup/db'
-import { getCivBlitzComponent, isCivBlitzFormatId, isRedDeathFormatId, normalizeAvailableLeaderDataVersion } from '@civup/game'
 import { and, eq, sql } from 'drizzle-orm'
+import { matchBans, matches, matchParticipants, players, seasons } from '@civup/db'
+import {
+  getCivBlitzComponent,
+  getDraftBanCount,
+  isCivBlitzFormatId,
+  isRedDeathFormatId,
+  parseGameSettingsAgreement,
+  getRankedSettingsStartError,
+  validateRankedSettings,
+} from '@civup/game'
+import { getRankedSeason, RANKED_OFF_SEASON_MESSAGE } from '../season/index.ts'
+import { isRankedAgreement } from '../season/policy.ts'
+import { draftLeaderData, getGameSettingsFromDraftData } from './draft-data.ts'
+import { getPendingResultError } from './held-guard.ts'
 
 const MATCH_PARTICIPANT_INSERT_COLUMN_COUNT = 9
 const D1_MAX_SQL_VARIABLES = 100
 
-export async function createDraftMatch(
-  db: Database,
-  input: CreateDraftMatchInput,
-): Promise<void> {
+export class RankedOffSeasonError extends Error {
+  constructor() {
+    super(RANKED_OFF_SEASON_MESSAGE)
+    this.name = 'RankedOffSeasonError'
+  }
+}
+
+export async function createDraftMatch(db: Database, input: CreateDraftMatchInput): Promise<void> {
   const now = input.startedAt ?? Date.now()
+  const settings = input.gameSettings == null ? null : parseGameSettingsAgreement(input.gameSettings)
+  if (settings && !settings.ok) throw new Error(settings.error)
+  const draftData =
+    settings?.ok || input.leaderDataVersion
+      ? JSON.stringify({
+          gameSettings: settings?.value,
+          ...(input.leaderDataVersion ? draftLeaderData(input.leaderDataVersion) : {}),
+        })
+      : null
   if (!Number.isSafeInteger(now) || now < 0) throw new Error('Invalid draft start time.')
   const seasonId = sql<string | null>`(SELECT ${seasons.id} FROM ${seasons}
     WHERE ${seasons.startsAt} <= ${now} AND (${seasons.endsAt} IS NULL OR ${seasons.endsAt} > ${now})
       AND (${seasons.active} = 1 OR ${seasons.endsAt} IS NOT NULL)
     ORDER BY ${seasons.startsAt} DESC LIMIT 1)`
 
-  const [existingMatch] = await db
-    .select()
-    .from(matches)
-    .where(eq(matches.id, input.matchId))
-    .limit(1)
+  const ranked = settings?.ok === true && isRankedAgreement(settings.value)
+  // One round trip for the reads and one for the writes: each D1 call from the session adds to the draft start delay.
+  const [[existingMatch], [existingParticipant], rankedSeason] = await Promise.all([
+    db.select().from(matches).where(eq(matches.id, input.matchId)).limit(1),
+    db
+      .select({ playerId: matchParticipants.playerId })
+      .from(matchParticipants)
+      .where(eq(matchParticipants.matchId, input.matchId))
+      .limit(1),
+    ranked ? getRankedSeason(db, now) : Promise.resolve(null),
+  ])
 
-  if (!existingMatch) {
-    await db.insert(matches).values({
-      id: input.matchId,
-      gameMode: input.mode,
-      status: 'drafting',
-      seasonId,
-      createdAt: now,
-      completedAt: null,
-    })
+  // Last line of defense: callers check earlier to give a better answer, but no ranked match may start off-season.
+  // Calls without settings only come from older tests and tools; real starts always carry the lobby's settings.
+  if (ranked && (!existingMatch || existingMatch.status === 'cancelled') && !rankedSeason) {
+    throw new RankedOffSeasonError()
   }
-  else if (existingMatch.status === 'cancelled') {
-    await db.delete(matchBans).where(eq(matchBans.matchId, input.matchId))
-    await db.delete(matchParticipants).where(eq(matchParticipants.matchId, input.matchId))
-    await db
-      .update(matches)
-      .set({
+
+  const writes: DbBatchItem[] = []
+  if (!existingMatch) {
+    writes.push(
+      db.insert(matches).values({
+        id: input.matchId,
         gameMode: input.mode,
         status: 'drafting',
         seasonId,
-        draftData: null,
         createdAt: now,
         completedAt: null,
-      })
-      .where(eq(matches.id, input.matchId))
+        draftData,
+      }),
+    )
+  } else if (existingMatch.status === 'cancelled') {
+    writes.push(
+      db.delete(matchBans).where(eq(matchBans.matchId, input.matchId)),
+      db.delete(matchParticipants).where(eq(matchParticipants.matchId, input.matchId)),
+      db
+        .update(matches)
+        .set({
+          gameMode: input.mode,
+          status: 'drafting',
+          seasonId,
+          draftData,
+          createdAt: now,
+          completedAt: null,
+        })
+        .where(eq(matches.id, input.matchId)),
+    )
   }
 
   const uniquePlayers = new Map<string, (typeof input.seats)[number]>()
@@ -59,32 +108,29 @@ export async function createDraftMatch(
   }
 
   for (const seat of uniquePlayers.values()) {
-    const updateValues: { displayName: string, avatarUrl?: string } = {
+    const updateValues: { displayName: string; avatarUrl?: string } = {
       displayName: seat.displayName,
     }
     if (seat.avatarUrl) updateValues.avatarUrl = seat.avatarUrl
 
-    await db
-      .insert(players)
-      .values({
-        id: seat.playerId,
-        displayName: seat.displayName,
-        avatarUrl: seat.avatarUrl ?? null,
-        createdAt: now,
-      })
-      .onConflictDoUpdate({
-        target: players.id,
-        set: updateValues,
-      })
+    writes.push(
+      db
+        .insert(players)
+        .values({
+          id: seat.playerId,
+          displayName: seat.displayName,
+          avatarUrl: seat.avatarUrl ?? null,
+          createdAt: now,
+        })
+        .onConflictDoUpdate({
+          target: players.id,
+          set: updateValues,
+        }),
+    )
   }
 
-  const [existingParticipant] = await db
-    .select({ playerId: matchParticipants.playerId })
-    .from(matchParticipants)
-    .where(eq(matchParticipants.matchId, input.matchId))
-    .limit(1)
-
-  if (!existingParticipant && input.seats.length > 0) {
+  const participantsCleared = existingMatch?.status === 'cancelled'
+  if ((participantsCleared || !existingParticipant) && input.seats.length > 0) {
     const participantValues = input.seats.map(seat => ({
       matchId: input.matchId,
       playerId: seat.playerId,
@@ -98,12 +144,28 @@ export async function createDraftMatch(
     }))
 
     for (const chunk of splitValuesForD1InsertLimit(participantValues, MATCH_PARTICIPANT_INSERT_COLUMN_COUNT)) {
-      await db.insert(matchParticipants).values(chunk)
+      writes.push(db.insert(matchParticipants).values(chunk))
     }
   }
+
+  await runWrites(db, writes)
 }
 
-export function splitValuesForD1InsertLimit<T>(values: T[], columnCount: number, maxVariables: number = D1_MAX_SQL_VARIABLES): T[][] {
+async function runWrites(db: Database, writes: DbBatchItem[]): Promise<void> {
+  if (writes.length === 0) return
+  const runner = db as { batch?: (queries: [DbBatchItem, ...DbBatchItem[]]) => Promise<unknown> }
+  if (typeof runner.batch === 'function') {
+    await runner.batch(writes as [DbBatchItem, ...DbBatchItem[]])
+    return
+  }
+  for (const write of writes) await write
+}
+
+export function splitValuesForD1InsertLimit<T>(
+  values: T[],
+  columnCount: number,
+  maxVariables: number = D1_MAX_SQL_VARIABLES,
+): T[][] {
   if (values.length === 0) return []
   if (!Number.isInteger(columnCount) || columnCount <= 0) return [values]
 
@@ -115,17 +177,10 @@ export function splitValuesForD1InsertLimit<T>(values: T[], columnCount: number,
   return chunks
 }
 
-export async function activateDraftMatch(
-  db: Database,
-  input: ActivateDraftInput,
-): Promise<ActivateDraftResult> {
+export async function activateDraftMatch(db: Database, input: ActivateDraftInput): Promise<ActivateDraftResult> {
   const matchId = input.state.matchId
 
-  const [match] = await db
-    .select()
-    .from(matches)
-    .where(eq(matches.id, matchId))
-    .limit(1)
+  const [match] = await db.select().from(matches).where(eq(matches.id, matchId)).limit(1)
 
   if (!match) {
     return { error: `Match **${matchId}** not found.` }
@@ -135,23 +190,39 @@ export async function activateDraftMatch(
     return { error: `Match **${matchId}** cannot be activated (status: ${match.status}).` }
   }
 
-  const participantRows = await db
-    .select()
-    .from(matchParticipants)
-    .where(eq(matchParticipants.matchId, matchId))
+  const rawSettings = input.gameSettings ?? getGameSettingsFromDraftData(match.draftData)
+  const settings = rawSettings == null ? null : parseGameSettingsAgreement(rawSettings)
+  if (settings && !settings.ok) return { error: settings.error }
+  const gameSettings = settings?.ok ? settings.value : undefined
+  const settingsError = getRankedSettingsStartError(
+    validateRankedSettings({
+      agreement: gameSettings,
+      mode: match.gameMode as GameMode,
+      roster: input.state.seats,
+      redDeath: isRedDeathFormatId(input.state.formatId),
+      permanentAlly: input.permanentAlly,
+      mapVoteResult: input.mapVoteResult,
+    }),
+  )
+  if (gameSettings && settingsError) return { error: settingsError }
+
+  const participantRows = await db.select().from(matchParticipants).where(eq(matchParticipants.matchId, matchId))
 
   if (participantRows.length === 0) {
     return { error: `Match **${matchId}** has no participants.` }
   }
 
-  const leaderDataVersion = input.leaderDataVersion ?? 'live'
+  const { leaderDataVersion, bbgBetaVersion } = draftLeaderData(input.leaderDataVersion, match.draftData)
   const civByPlayer = mapCivsFromDraftState(input.state, leaderDataVersion)
   const permanentAlly = isPermanentAllyFfaDraft(match.gameMode as GameMode, input.state, input.permanentAlly)
   const doublePickMetrics = normalizeDoublePickMetrics(input.doublePickMetrics)
   const draftData = JSON.stringify({
+    ...(gameSettings ? { gameSettings } : {}),
     completedAt: input.completedAt,
     hostId: input.hostId,
+    banCount: getDraftBanCount(input.state),
     leaderDataVersion,
+    bbgBetaVersion,
     mapVoteResult: input.mapVoteResult ?? null,
     redDeath: isRedDeathFormatId(input.state.formatId),
     civBlitz: isCivBlitzFormatId(input.state.formatId),
@@ -169,18 +240,10 @@ export async function activateDraftMatch(
       await db
         .update(matchParticipants)
         .set({ civId: nextCivId })
-        .where(
-          and(
-            eq(matchParticipants.matchId, matchId),
-            eq(matchParticipants.playerId, participant.playerId),
-          ),
-        )
+        .where(and(eq(matchParticipants.matchId, matchId), eq(matchParticipants.playerId, participant.playerId)))
     }
 
-    await db
-      .update(matches)
-      .set({ draftData })
-      .where(eq(matches.id, matchId))
+    await db.update(matches).set({ draftData }).where(eq(matches.id, matchId))
 
     return {
       alreadyActive: true,
@@ -199,18 +262,13 @@ export async function activateDraftMatch(
     await db
       .update(matchParticipants)
       .set({ civId: civByPlayer.get(participant.playerId) ?? null })
-      .where(
-        and(
-          eq(matchParticipants.matchId, matchId),
-          eq(matchParticipants.playerId, participant.playerId),
-        ),
-      )
+      .where(and(eq(matchParticipants.matchId, matchId), eq(matchParticipants.playerId, participant.playerId)))
   }
 
   await db.delete(matchBans).where(eq(matchBans.matchId, matchId))
 
   const banRows = input.state.bans
-    .map((ban) => {
+    .map(ban => {
       const seat = input.state.seats[ban.seatIndex]
       if (!seat) return null
       return {
@@ -222,9 +280,7 @@ export async function activateDraftMatch(
     })
     .filter(row => row !== null)
 
-  if (banRows.length > 0) {
-    await db.insert(matchBans).values(banRows)
-  }
+  for (const chunk of splitValuesForD1InsertLimit(banRows, 4)) await db.insert(matchBans).values(chunk)
 
   await db
     .update(matches)
@@ -248,17 +304,14 @@ export async function activateDraftMatch(
   }
 }
 
-export async function cancelDraftMatch(
-  db: Database,
-  input: CancelDraftInput,
-): Promise<CancelDraftResult> {
+export async function cancelDraftMatch(db: Database, input: CancelDraftInput): Promise<CancelDraftResult> {
   const matchId = input.state.matchId
+  if (input.allowActive) {
+    const pending = await getPendingResultError(db, matchId)
+    if (pending) return pending
+  }
 
-  const [match] = await db
-    .select()
-    .from(matches)
-    .where(eq(matches.id, matchId))
-    .limit(1)
+  const [match] = await db.select().from(matches).where(eq(matches.id, matchId)).limit(1)
 
   if (!match) {
     return { error: `Match **${matchId}** not found.` }
@@ -268,10 +321,7 @@ export async function cancelDraftMatch(
     return { error: `Match **${matchId}** cannot be cancelled (status: ${match.status}).` }
   }
 
-  const participantRows = await db
-    .select()
-    .from(matchParticipants)
-    .where(eq(matchParticipants.matchId, matchId))
+  const participantRows = await db.select().from(matchParticipants).where(eq(matchParticipants.matchId, matchId))
 
   if (participantRows.length === 0) {
     return { error: `Match **${matchId}** has no participants.` }
@@ -281,7 +331,8 @@ export async function cancelDraftMatch(
     return { match, participants: participantRows }
   }
 
-  const leaderDataVersion = normalizeAvailableLeaderDataVersion(input.leaderDataVersion)
+  const { leaderDataVersion, bbgBetaVersion } = draftLeaderData(input.leaderDataVersion, match.draftData)
+  const gameSettings = input.gameSettings ?? getGameSettingsFromDraftData(match.draftData)
   const civByPlayer = mapCivsFromDraftState(input.state, leaderDataVersion)
   const doublePickMetrics = normalizeDoublePickMetrics(input.doublePickMetrics)
 
@@ -289,12 +340,7 @@ export async function cancelDraftMatch(
     await db
       .update(matchParticipants)
       .set({ civId: civByPlayer.get(participant.playerId) ?? null })
-      .where(
-        and(
-          eq(matchParticipants.matchId, matchId),
-          eq(matchParticipants.playerId, participant.playerId),
-        ),
-      )
+      .where(and(eq(matchParticipants.matchId, matchId), eq(matchParticipants.playerId, participant.playerId)))
   }
 
   await db.delete(matchBans).where(eq(matchBans.matchId, matchId))
@@ -305,10 +351,13 @@ export async function cancelDraftMatch(
       status: 'cancelled',
       completedAt: input.cancelledAt,
       draftData: JSON.stringify({
+        ...(gameSettings ? { gameSettings } : {}),
         cancelledAt: input.cancelledAt,
         reason: input.reason,
         hostId: input.hostId,
+        banCount: getDraftBanCount(input.state),
         leaderDataVersion,
+        bbgBetaVersion,
         mapVoteResult: input.mapVoteResult ?? null,
         redDeath: isRedDeathFormatId(input.state.formatId),
         civBlitz: isCivBlitzFormatId(input.state.formatId),
@@ -320,16 +369,9 @@ export async function cancelDraftMatch(
     })
     .where(eq(matches.id, matchId))
 
-  const [updatedMatch] = await db
-    .select()
-    .from(matches)
-    .where(eq(matches.id, matchId))
-    .limit(1)
+  const [updatedMatch] = await db.select().from(matches).where(eq(matches.id, matchId)).limit(1)
 
-  const updatedParticipants = await db
-    .select()
-    .from(matchParticipants)
-    .where(eq(matchParticipants.matchId, matchId))
+  const updatedParticipants = await db.select().from(matchParticipants).where(eq(matchParticipants.matchId, matchId))
 
   return { match: updatedMatch!, participants: updatedParticipants }
 }
@@ -349,10 +391,7 @@ function normalizeDoublePickMetrics(metrics: DraftDoublePickMetrics | undefined)
   }
 }
 
-function mapCivsFromDraftState(
-  state: DraftState,
-  leaderDataVersion: LeaderDataVersion,
-): Map<string, string | null> {
+function mapCivsFromDraftState(state: DraftState, leaderDataVersion: LeaderDataVersion): Map<string, string | null> {
   const civByPlayer = new Map<string, string | null>()
   const pickBySeat = new Map<number, string>()
   for (const pick of state.picks) {

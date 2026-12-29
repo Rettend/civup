@@ -1,20 +1,30 @@
-import type { Database } from '@civup/db'
 import type { RankGraphScope } from '../services/player/rank-graph.ts'
-import { createDb } from '@civup/db'
-import { Autocomplete, Command, Option } from 'discord-hono'
-import { getIdentityByUserId } from './identity.ts'
-import { createChannelMessageWithFile, editOriginalInteractionResponseWithFile } from '../services/discord/index.ts'
-import { getKvStore } from '../services/kv/batch.ts'
-import { buildRankGraphImageData, parseRankGraphScope, renderRankGraphPng } from '../services/player/rank-graph.ts'
-import { upsertPlayerProfile } from '../services/player/profile.ts'
-import { sendTransientEphemeralResponse } from '../services/response/ephemeral.ts'
-import { getSystemChannel } from '../services/system/channels.ts'
 import type { SeasonSelection } from '../services/season/selection.ts'
-import { parseSeasonSelection, seasonAutocompleteChoices } from '../services/season/selection.ts'
+import type { Database } from '@civup/db'
+import { Autocomplete, Command, Option } from 'discord-hono'
+import { createDb } from '@civup/db'
+import { DISCORD_EPHEMERAL_MESSAGE_FLAG } from '../constants/discord.ts'
+import { ephemeralResponseEmbed } from '../embeds/response.ts'
+import {
+  createChannelMessageWithFiles,
+  createInteractionFollowupMessage,
+  editOriginalInteractionResponseWithFiles,
+} from '../services/discord/index.ts'
+import { loadAvatarDataUris } from '../services/image/avatar.ts'
+import { getKvStore } from '../services/kv/batch.ts'
+import { upsertPlayerProfile } from '../services/player/profile.ts'
+import {
+  buildRankGraphImageData,
+  buildRankGraphModeImageData,
+  parseRankGraphScope,
+  RankGraphError,
+  renderRankGraphPng,
+} from '../services/player/rank-graph.ts'
+import { sendTransientEphemeralResponse } from '../services/response/ephemeral.ts'
+import { parseSeasonSelection, seasonAutocompleteChoices, SeasonSelectionError } from '../services/season/selection.ts'
+import { getSystemChannel } from '../services/system/channels.ts'
 import { factory } from '../setup.ts'
-import { getDivisionRankPolicy, previewSavedDivisionRanks } from '../services/ranked/division-rank-runtime.ts'
-import { getAssignedRankRoleId } from '../services/ranked/roles.ts'
-import { resolveSeasonSelection } from '../services/season/selection.ts'
+import { getIdentityByUserId } from './identity.ts'
 
 interface Var {
   player?: string
@@ -24,14 +34,15 @@ interface Var {
 }
 
 interface RankCommandImage {
+  scope: RankGraphScope
   filename: string
   data: Uint8Array
 }
 
-type RankCommandResult = { content: string } | { image: RankCommandImage }
+type RankCommandResult = { content: string } | { images: RankCommandImage[] }
 
 export const RANK_GRAPH_MODE_CHOICES = [
-  { name: 'Overall', value: 'overall' },
+  { name: 'All', value: 'all' },
   { name: 'Duel', value: 'duel' },
   { name: 'Duo', value: 'duo' },
   { name: 'Squad', value: 'squad' },
@@ -50,41 +61,44 @@ const DEFAULT_RANK_GRAPH_GAMES = 20
 export const command_rank = factory.autocomplete<Var>(
   new Command('rank', 'View ranked rating history').options(
     new Option('player', 'Player to look up (defaults to you)', 'User'),
-    new Option('mode', 'Rating track').choices(...RANK_GRAPH_MODE_CHOICES),
+    new Option('mode', 'Game mode').choices(...RANK_GRAPH_MODE_CHOICES),
     new Option('games', 'X-axis window').choices(...RANK_GRAPH_GAME_CHOICES),
     new Option('season', 'Choose a season').autocomplete(),
   ),
-  async (c) => {
+  async c => {
     const input = typeof c.focused?.value === 'string' ? c.focused.value : ''
-    return c.resAutocomplete(new Autocomplete(input).choices(...await seasonAutocompleteChoices(createDb(c.env.DB), input, false)))
+    return c.resAutocomplete(
+      new Autocomplete(input).choices(...(await seasonAutocompleteChoices(createDb(c.env.DB), input, false))),
+    )
   },
-  async (c) => {
+  async c => {
     const guildId = c.interaction.guild_id
-    const targetId = c.var.player
-      ?? c.interaction.member?.user?.id
-      ?? c.interaction.user?.id
-    const scope = parseRankGraphScope(c.var.mode) ?? 'overall'
+    const requesterId = c.interaction.member?.user?.id ?? c.interaction.user?.id
+    const targetId = c.var.player ?? requesterId
+    const requestedScope = c.var.mode === 'all' ? 'overall' : parseRankGraphScope(c.var.mode)
+    const scope = requestedScope ?? 'overall'
     const gameLimit = parseRankGraphGameLimit(c.var.games)
-    const isDefaultSelfLookup = !c.var.player && !c.var.mode && !c.var.games && !c.var.season
+    const isSelfLookup = !!requesterId && targetId === requesterId
     let season: SeasonSelection
-    try { season = parseSeasonSelection(c.var.season, false) }
-    catch (error) { return c.res(error instanceof Error ? error.message : 'Choose a season.') }
+    try {
+      season = parseSeasonSelection(c.var.season, false)
+    } catch (error) {
+      return c.res(error instanceof Error ? error.message : 'Choose a season.')
+    }
 
     if (!guildId) return c.res('This command can only be used in a server.')
     if (!targetId) return c.res('Could not identify the player.')
-    if (c.var.mode && !parseRankGraphScope(c.var.mode)) return c.res('Pick a rank mode.')
+    if (c.var.mode && !requestedScope) return c.res('Pick a rank mode.')
     if (c.var.games && gameLimit == null) return c.res('Pick a game window.')
 
     const kv = getKvStore(c.env)
     const commandsChannelId = await getSystemChannel(kv, 'commands')
     const interactionChannelId = c.interaction.channel?.id ?? c.interaction.channel_id ?? null
-    const shouldRedirect = !isDefaultSelfLookup
-      && !!commandsChannelId
-      && !!interactionChannelId
-      && interactionChannelId !== commandsChannelId
-    const responder = isDefaultSelfLookup || shouldRedirect ? c.flags('EPHEMERAL') : c
+    const shouldRedirect =
+      !isSelfLookup && !!commandsChannelId && !!interactionChannelId && interactionChannelId !== commandsChannelId
+    const responder = isSelfLookup || shouldRedirect ? c.flags('EPHEMERAL') : c
 
-    return responder.resDefer(async (c) => {
+    return responder.resDefer(async c => {
       const db = createDb(c.env.DB)
       const identity = getIdentityByUserId(c, targetId)
       if (identity) {
@@ -95,48 +109,62 @@ export const command_rank = factory.autocomplete<Var>(
         })
       }
 
-      const result = await buildRankCommandImage(db, kv, guildId, targetId, {
+      const result = await buildRankCommandImages(db, kv, guildId, targetId, {
         scope,
         gameLimit: gameLimit ?? DEFAULT_RANK_GRAPH_GAMES,
         season,
+        discordToken: c.env.DISCORD_TOKEN,
       })
       if ('content' in result) {
         await c.followup({ content: result.content, allowed_mentions: { parse: [] } })
         return
       }
 
-      if (shouldRedirect && commandsChannelId) {
-        try {
-          await createChannelMessageWithFile({
+      const files = result.images.map(({ filename, data }) => ({ filename, data, contentType: 'image/png' }))
+      try {
+        if (shouldRedirect && commandsChannelId) {
+          await createChannelMessageWithFiles({
             token: c.env.DISCORD_TOKEN,
             channelId: commandsChannelId,
-            filename: result.image.filename,
-            contentType: 'image/png',
-            data: result.image.data,
+            files,
+          })
+        } else {
+          await editOriginalInteractionResponseWithFiles({
+            applicationId: c.env.DISCORD_APPLICATION_ID,
+            interactionToken: c.interaction.token,
+            files,
           })
         }
-        catch (error) {
-          console.error(`Failed to post redirected rank graph output to ${commandsChannelId}:`, error)
-          await sendTransientEphemeralResponse(c, `Failed to post in <#${commandsChannelId}>.`, 'error')
-          return
+      } catch (error) {
+        console.error('Failed to send rank graphs:', { guildId, targetId, scope, shouldRedirect }, error)
+        const payload = {
+          embeds: [ephemeralResponseEmbed('Couldn’t send rank graphs.', 'error')],
+          allowed_mentions: { parse: [] },
         }
-
-        await sendTransientEphemeralResponse(c, `Posted in <#${commandsChannelId}>.`, 'info')
+        try {
+          if (shouldRedirect || isSelfLookup) {
+            await c.followup(payload)
+          } else {
+            // Clear an unanswered public defer before sending a private error.
+            await c.followup()
+            await createInteractionFollowupMessage({
+              applicationId: c.env.DISCORD_APPLICATION_ID,
+              interactionToken: c.interaction.token,
+              payload: { ...payload, flags: DISCORD_EPHEMERAL_MESSAGE_FLAG },
+            })
+          }
+        } catch (feedbackError) {
+          console.error('Failed to send rank graph error:', { guildId, targetId }, feedbackError)
+        }
         return
       }
-
-      await editOriginalInteractionResponseWithFile({
-        applicationId: c.env.DISCORD_APPLICATION_ID,
-        interactionToken: c.interaction.token,
-        filename: result.image.filename,
-        contentType: 'image/png',
-        data: result.image.data,
-      })
+      if (shouldRedirect && commandsChannelId)
+        await sendTransientEphemeralResponse(c, `Posted in <#${commandsChannelId}>.`, 'info')
     })
   },
 )
 
-export async function buildRankCommandImage(
+export async function buildRankCommandImages(
   db: Database,
   kv: KVNamespace,
   guildId: string,
@@ -145,32 +173,32 @@ export async function buildRankCommandImage(
     scope: RankGraphScope
     gameLimit: number
     season?: SeasonSelection
+    discordToken?: string | null
   },
 ): Promise<RankCommandResult> {
-  if (options.scope === 'overall') {
-    const policy = await getDivisionRankPolicy(db, guildId)
-    if (policy?.phase === 'active') {
-      const { season } = await resolveSeasonSelection(db, options.season ?? 'current')
-      if (season?.id === policy.seasonId) {
-        const preview = await previewSavedDivisionRanks(db, kv, guildId, [playerId])
-        const assignment = preview.playerPreviews[0]?.assignment
-        const roleId = assignment ? getAssignedRankRoleId(preview.config, assignment) : preview.config.unrankedRoleId
-        return { content: `<@${playerId}> - ${roleId ? `<@&${roleId}>` : 'Unranked'}` }
-      }
-    }
-  }
-  let data
-  try { data = await buildRankGraphImageData(db, kv, guildId, playerId, options) }
-  catch (error) { return { content: error instanceof Error ? error.message : 'Could not load rating history.' } }
-  if (data.player.points.length === 0) {
-    return { content: 'No ranked games found for this view.' }
-  }
+  try {
+    const data =
+      options.scope === 'overall'
+        ? await buildRankGraphModeImageData(db, kv, guildId, playerId, options)
+        : [await buildRankGraphImageData(db, kv, guildId, playerId, options)]
+    if (options.scope === 'overall' && data.length === 0) return { content: 'Not enough games in this season.' }
+    if (data.every(graph => graph.player.points.length === 0))
+      return { content: 'No ranked games found for this view.' }
 
-  return {
-    image: {
-      filename: `rank-${data.scope}-${data.gameLimit}.png`,
-      data: await renderRankGraphPng(data),
-    },
+    const avatars = await loadAvatarDataUris(data.map(graph => graph.player))
+    const images: RankCommandImage[] = []
+    for (const graph of data) {
+      images.push({
+        scope: graph.scope,
+        filename: `rank-${graph.scope}-${graph.gameLimit}.png`,
+        data: await renderRankGraphPng(graph, avatars),
+      })
+    }
+    return { images }
+  } catch (error) {
+    if (error instanceof RankGraphError || error instanceof SeasonSelectionError) return { content: error.message }
+    console.error('Failed to build rank graphs:', { guildId, playerId, ...options }, error)
+    return { content: 'Could not load rating history.' }
   }
 }
 

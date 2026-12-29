@@ -1,0 +1,222 @@
+.match-pace {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 16px;
+}
+.pace-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(100%, 440px);
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-subtle);
+}
+.pace-card[data-compact] {
+  width: 100%;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.pace-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  margin-bottom: 4px;
+}
+.pace-card[data-compact] .pace-head {
+  gap: 6px;
+  margin: 0;
+}
+.pace-turn {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1;
+}
+.pace-card[data-compact] .pace-turn {
+  font-size: 16px;
+}
+.pace-turn[data-empty] {
+  color: var(--fg-subtle);
+}
+.pace-card[data-compact] .cu-cohort {
+  padding: 0;
+  background: none;
+}
+.pace-no-cohort {
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.pace-tally {
+  display: inline-flex;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.pace-tally > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+.pace-tally [data-tone='good'] {
+  color: var(--good);
+}
+.pace-tally [data-tone='bad'] {
+  color: var(--bad);
+}
+.pace-actions {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+.pace-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 4px 0;
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+.pace-empty > span:first-child {
+  flex: none;
+  font-size: 20px;
+  color: var(--fg-subtle);
+}
+.pace-rows,
+.pace-grid {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pace-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  height: 30px;
+  padding: 0 6px;
+  border-radius: 5px;
+}
+.pace-row:hover,
+.pace-row[data-open] {
+  background: var(--bg-elevated);
+}
+.pace-row-button {
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr) 42px 54px;
+  align-items: center;
+  gap: 10px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pace-row-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+.pace-row-button > .cu-delta {
+  justify-self: end;
+}
+.pace-value {
+  font-size: 14px;
+  font-weight: 700;
+  text-align: right;
+}
+.pace-median {
+  font-size: 12px;
+  color: var(--fg-subtle);
+  text-align: right;
+}
+.pace-bar-empty {
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.pace-curve {
+  padding: 8px 6px 4px;
+}
+.pace-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 14px;
+}
+.pace-grid > li {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 32px;
+  min-width: 0;
+}
+.pace-grid-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pace-grid-line > .cu-delta {
+  margin-left: auto;
+}
+.pace-grid .pace-value {
+  line-height: 20px;
+  font-size: 15px;
+}
+html.pace-window,
+html.pace-window body {
+  background: transparent;
+  overflow: hidden;
+}
+.pace-overlay {
+  max-height: 100vh;
+  box-sizing: border-box;
+  padding: 10px 12px 12px;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  color: var(--fg);
+  overflow: hidden;
+}
+.pace-overlay .pace-head > :not(.pace-actions) {
+  pointer-events: none;
+}
+.pace-card > .pace-groups {
+  align-self: flex-end;
+}
+.pace-groups {
+  display: flex;
+  min-width: 0;
+}
+.pace-groups .civup-segments {
+  flex: 1;
+  flex-wrap: nowrap;
+}
+.pace-groups .civup-segment {
+  min-height: 26px;
+  padding: 1px 6px;
+  font-size: 11px;
+}
+/* A pin marks a group the player chose. Until then it follows their army. */
+.pace-groups[data-locked] .civup-segment[aria-pressed='true'] > span::before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 2px;
+  vertical-align: -1px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath d='M235.33 104l-53.47 53.65c4.56 12.67 6.45 33.89-13.19 60A15.93 15.93 0 0 1 157 224c-.38 0-.75 0-1.13 0a16 16 0 0 1-11.32-4.69L96.29 171 53.66 213.66a8 8 0 0 1-11.32-11.32L85 159.71l-48.3-48.3A16 16 0 0 1 38 87.63c25.42-20.51 49.75-16.48 60.4-13.14L152 20.7a16 16 0 0 1 22.63 0l60.69 60.68a16 16 0 0 1 .01 22.62z'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.pace-grid > li.pace-grid-groups {
+  justify-content: center;
+}

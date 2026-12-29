@@ -1,0 +1,44 @@
+.gallery-mini-sheet {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 320px);
+  align-items: start;
+  gap: 20px;
+}
+.gallery-mini-sheet h2 {
+  margin: 0 0 8px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.gallery-mini-sheet .match-mini {
+  position: static;
+}
+.gallery-actions section {
+  display: grid;
+  justify-items: start;
+  gap: 16px;
+  padding: 20px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-subtle);
+}
+.gallery-actions h2 {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.gallery-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.gallery-lobby-settings {
+  width: 340px;
+}
+
+.gallery-mod-check {
+  max-width: 640px;
+}

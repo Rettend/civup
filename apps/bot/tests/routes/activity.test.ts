@@ -1,19 +1,46 @@
-import { sessionDirectory } from '@civup/db'
-import { PARTYSERVER_NAMESPACE_HEADER, PARTYSERVER_ROOM_HEADER, verifySessionAccessToken } from '@civup/utils'
-import { afterEach, describe, expect, test } from 'bun:test'
+import type { Env } from '../../src/env.ts'
+import { afterEach, describe, expect, setSystemTime, test } from 'bun:test'
 import { eq } from 'drizzle-orm'
 import { Hono } from 'hono'
-import { buildActivityLaunchSnapshot, registerActivityRoutes, resolveLobbyJoinEligibility, selectActivityTargetForUser } from '../../src/routes/activity.ts'
-import { buildOpenLobbySnapshot, buildOpenLobbySnapshotFromParts, resolveOpenLobbyFromBody } from '../../src/routes/lobby/snapshot.ts'
-import { storeActivityFollowTargetSelection, storeActivityLaunchTargetSelection } from '../../src/services/activity/launch-target.ts'
-import { leaderboardModeSnapshotKey } from '../../src/services/leaderboard/snapshot.ts'
+import { sessionDirectory } from '@civup/db'
+import { PARTYSERVER_NAMESPACE_HEADER, PARTYSERVER_ROOM_HEADER, verifySessionAccessToken } from '@civup/utils'
+import {
+  buildActivityLaunchSnapshot,
+  registerActivityRoutes,
+  selectActivityTargetForUser,
+} from '../../src/routes/activity.ts'
+import {
+  buildOpenLobbySnapshot,
+  buildOpenLobbySnapshotFromParts,
+  resolveOpenLobbyFromBody,
+} from '../../src/routes/lobby/snapshot.ts'
+import {
+  storeActivityFollowTargetSelection,
+  storeActivityLaunchTargetSelection,
+} from '../../src/services/activity/launch-target.ts'
+import {
+  getStoredLeaderboardModeSnapshot,
+  leaderboardModeSnapshotKey,
+} from '../../src/services/leaderboard/snapshot.ts'
+import { syncLobbyDerivedState } from '../../src/services/lobby/live-snapshot.ts'
 import { setRankedRoleCurrentRoles } from '../../src/services/ranked/roles.ts'
-import { buildTestLobbyEnv, createLobby, getExistingTestLobbyRuntime, getLobbyById, setLobbyDraftConfig, setLobbyMaxRole, setLobbyMemberPlayerIds, setLobbyMinRole, setLobbySlots, setLobbyStatus, startTestSessionDraft } from '../helpers/lobby-runtime.ts'
+import {
+  buildTestLobbyEnv,
+  createLobby,
+  getExistingTestLobbyRuntime,
+  getLobbyById,
+  setLobbyDraftConfig,
+  setLobbyMaxRole,
+  setLobbyMemberPlayerIds,
+  setLobbyMinRole,
+  setLobbySlots,
+  setLobbyStatus,
+  startTestSessionDraft,
+} from '../helpers/lobby-runtime.ts'
 import { seedRosterEntry as addToQueue } from '../helpers/session-roster.ts'
 import { createTrackedKv } from '../helpers/tracked-kv.ts'
 
 const originalFetch = globalThis.fetch
-const TITAN_ROLE_ID = '99999999999999999'
 const activityNamespaces = new WeakMap<KVNamespace, DurableObjectNamespace>()
 
 afterEach(() => {
@@ -21,175 +48,25 @@ afterEach(() => {
 })
 
 describe('activity lobby join eligibility', () => {
-  test('returns the first empty slot when the viewer can join', async () => {
+  test('allows spectators to join private lobbies', async () => {
     const { kv } = createTrackedKv()
-    const lobby = await createLobby(kv, {
-      mode: '2v2',
-      hostId: 'host-1',
-      channelId: 'channel-1',
-      messageId: 'message-1',
-    })
-    await addToQueue(kv, '2v2', {
-      playerId: 'host-1',
-      displayName: 'Host 1',
-      avatarUrl: null,
-      joinedAt: Date.now(),
-    })
+    const lobby = await openLobbyWith(kv, 'channel-1', ['host-1'])
+    await setLobbyDraftConfig(kv, lobby.id, { ...lobby.draftConfig, closed: true }, lobby)
 
-    const snapshot = await buildOpenLobbySnapshot(kv, '2v2', lobby)
-    const eligibility = await resolveLobbyJoinEligibility('token', kv, 'player-2', lobby, snapshot)
-
-    expect(eligibility).toEqual({
+    expect(await joinEligibility(kv, 'channel-1', 'player-2', lobby.id)).toEqual({
       canJoin: true,
       blockedReason: null,
-      pendingSlot: 1,
+      pendingSlot: expect.any(Number),
     })
   })
 
-  test('blocks spectators from joining closed open lobbies', async () => {
+  test('blocks joining while drafting in another channel', async () => {
     const { kv } = createTrackedKv()
-    const lobby = await createLobby(kv, {
-      mode: '2v2',
-      hostId: 'host-1',
-      channelId: 'channel-1',
-      messageId: 'message-1',
-    })
-    const closedLobby = await setLobbyDraftConfig(kv, lobby.id, { ...lobby.draftConfig, closed: true }, lobby)
-    const snapshot = await buildOpenLobbySnapshot(kv, '2v2', closedLobby ?? lobby)
-
-    const eligibility = await resolveLobbyJoinEligibility('token', kv, 'player-2', closedLobby ?? lobby, snapshot)
-
-    expect(eligibility).toEqual({
-      canJoin: false,
-      blockedReason: 'This lobby is closed.',
-      pendingSlot: null,
-    })
-  })
-
-  test('blocks joining another lobby after reopening while already in a live match', async () => {
-    const { kv } = createTrackedKv()
-    const liveLobby = await createLobby(kv, {
-      mode: '2v2',
-      hostId: 'player-1',
-      channelId: 'channel-1',
-      messageId: 'message-live',
-    })
-    const openLobby = await createLobby(kv, {
-      mode: '2v2',
-      hostId: 'host-2',
-      channelId: 'channel-1',
-      messageId: 'message-open',
-    })
-
-    await addToQueue(kv, '2v2', {
-      playerId: 'player-1',
-      displayName: 'Player 1',
-      avatarUrl: null,
-      joinedAt: Date.now(),
-    })
-    await addToQueue(kv, '2v2', {
-      playerId: 'host-2',
-      displayName: 'Host 2',
-      avatarUrl: null,
-      joinedAt: Date.now() + 1,
-    })
+    const liveLobby = await openLobbyWith(kv, 'channel-1', ['player-1'])
+    const openLobby = await openLobbyWith(kv, 'channel-2', ['host-2'])
     await startTestSessionDraft(kv, liveLobby.id, liveLobby)
 
-    const selected = await selectActivityTargetForUser(undefined, 'secret', kv, 'channel-1', 'player-1', {
-      kind: 'lobby',
-      id: openLobby.id,
-    }, activityRuntimeOptions(kv))
-    expect(selected.ok).toBe(true)
-    if (!selected.ok) return
-    const snapshot = selected.snapshot
-    expect(snapshot.selection?.kind).toBe('lobby')
-    if (snapshot.selection?.kind !== 'lobby') return
-
-    expect(snapshot.selection.option.id).toBe(openLobby.id)
-    expect(snapshot.selection.joinEligibility).toEqual({
-      canJoin: false,
-      blockedReason: 'You are already in a live match.',
-      pendingSlot: null,
-    })
-  })
-
-  test('ignores stale live-match lobbies when D1 shows no live match', async () => {
-    const { kv } = createTrackedKv()
-    const liveLobby = await createLobby(kv, {
-      mode: '2v2',
-      hostId: 'player-1',
-      channelId: 'channel-1',
-      messageId: 'message-live',
-    })
-    const openLobby = await createLobby(kv, {
-      mode: '2v2',
-      hostId: 'host-2',
-      channelId: 'channel-2',
-      messageId: 'message-open',
-    })
-
-    await addToQueue(kv, '2v2', {
-      playerId: 'player-1',
-      displayName: 'Player 1',
-      avatarUrl: null,
-      joinedAt: Date.now(),
-    })
-    await addToQueue(kv, '2v2', {
-      playerId: 'host-2',
-      displayName: 'Host 2',
-      avatarUrl: null,
-      joinedAt: Date.now() + 1,
-    })
-    await startTestSessionDraft(kv, liveLobby.id, liveLobby)
-
-    const snapshot = await buildOpenLobbySnapshot(kv, '2v2', openLobby)
-    const eligibility = await resolveLobbyJoinEligibility('token', kv, 'player-1', openLobby, snapshot, {
-      db: buildDb([]),
-    })
-
-    expect(eligibility).toEqual({
-      canJoin: true,
-      blockedReason: null,
-      pendingSlot: 1,
-    })
-  })
-
-  test('blocks joining when the active match is not yet reportable', async () => {
-    const { kv } = createTrackedKv()
-    const liveLobby = await createLobby(kv, {
-      mode: '2v2',
-      hostId: 'player-1',
-      channelId: 'channel-1',
-      messageId: 'message-live',
-    })
-    const openLobby = await createLobby(kv, {
-      mode: '2v2',
-      hostId: 'host-2',
-      channelId: 'channel-2',
-      messageId: 'message-open',
-    })
-
-    await addToQueue(kv, '2v2', {
-      playerId: 'player-1',
-      displayName: 'Player 1',
-      avatarUrl: null,
-      joinedAt: Date.now(),
-    })
-    await addToQueue(kv, '2v2', {
-      playerId: 'host-2',
-      displayName: 'Host 2',
-      avatarUrl: null,
-      joinedAt: Date.now() + 1,
-    })
-    const draftingLobby = await startTestSessionDraft(kv, liveLobby.id, liveLobby)
-    await setLobbyStatus(kv, liveLobby.id, 'active', draftingLobby ?? liveLobby)
-
-    const snapshot = await buildOpenLobbySnapshot(kv, '2v2', openLobby)
-    const eligibility = await resolveLobbyJoinEligibility('token', kv, 'player-1', openLobby, snapshot, {
-      db: activityRuntimeOptions(kv).db,
-    })
-
-    expect(eligibility).toEqual({
+    expect(await joinEligibility(kv, 'channel-2', 'player-1', openLobby.id)).toEqual({
       canJoin: false,
       blockedReason: 'You are already in a live match.',
       pendingSlot: null,
@@ -198,86 +75,10 @@ describe('activity lobby join eligibility', () => {
 
   test('allows joining another open lobby when the viewer is not the source host', async () => {
     const { kv } = createTrackedKv()
-    const sourceLobby = await createLobby(kv, {
-      mode: '2v2',
-      hostId: 'host-1',
-      channelId: 'channel-1',
-      messageId: 'message-source',
-    })
-    const targetLobby = await createLobby(kv, {
-      mode: '2v2',
-      hostId: 'host-2',
-      channelId: 'channel-2',
-      messageId: 'message-target',
-    })
+    await openLobbyWith(kv, 'channel-1', ['host-1', 'player-1'])
+    const targetLobby = await openLobbyWith(kv, 'channel-2', ['host-2'])
 
-    await addToQueue(kv, '2v2', {
-      playerId: 'host-1',
-      displayName: 'Host 1',
-      avatarUrl: null,
-      joinedAt: Date.now(),
-    })
-    await addToQueue(kv, '2v2', {
-      playerId: 'player-1',
-      displayName: 'Player 1',
-      avatarUrl: null,
-      joinedAt: Date.now() + 1,
-    })
-    await addToQueue(kv, '2v2', {
-      playerId: 'host-2',
-      displayName: 'Host 2',
-      avatarUrl: null,
-      joinedAt: Date.now() + 2,
-    })
-
-    const populatedSource = await setLobbyMemberPlayerIds(kv, sourceLobby.id, ['host-1', 'player-1'], sourceLobby)
-    await setLobbySlots(kv, sourceLobby.id, ['host-1', 'player-1', null, null], populatedSource ?? sourceLobby)
-
-    const snapshot = await buildOpenLobbySnapshot(kv, '2v2', targetLobby)
-    const eligibility = await resolveLobbyJoinEligibility('token', kv, 'player-1', targetLobby, snapshot, activityRuntimeOptions(kv))
-
-    expect(eligibility).toEqual({
-      canJoin: true,
-      blockedReason: null,
-      pendingSlot: 1,
-    })
-  })
-
-  test('ignores stale open-lobby member residue when evaluating another lobby', async () => {
-    const { kv } = createTrackedKv()
-    const sourceLobby = await createLobby(kv, {
-      mode: '2v2',
-      hostId: 'host-1',
-      channelId: 'channel-1',
-      messageId: 'message-source',
-    })
-    const targetLobby = await createLobby(kv, {
-      mode: '2v2',
-      hostId: 'host-2',
-      channelId: 'channel-2',
-      messageId: 'message-target',
-    })
-
-    await addToQueue(kv, '2v2', {
-      playerId: 'host-1',
-      displayName: 'Host 1',
-      avatarUrl: null,
-      joinedAt: Date.now(),
-    })
-    await addToQueue(kv, '2v2', {
-      playerId: 'host-2',
-      displayName: 'Host 2',
-      avatarUrl: null,
-      joinedAt: Date.now() + 1,
-    })
-
-    const staleSource = await setLobbyMemberPlayerIds(kv, sourceLobby.id, ['host-1', 'player-1'], sourceLobby)
-    await setLobbySlots(kv, sourceLobby.id, ['host-1', null, null, null], staleSource ?? sourceLobby)
-
-    const snapshot = await buildOpenLobbySnapshot(kv, '2v2', targetLobby)
-    const eligibility = await resolveLobbyJoinEligibility('token', kv, 'player-1', targetLobby, snapshot, activityRuntimeOptions(kv))
-
-    expect(eligibility).toEqual({
+    expect(await joinEligibility(kv, 'channel-2', 'player-1', targetLobby.id)).toEqual({
       canJoin: true,
       blockedReason: null,
       pendingSlot: 1,
@@ -286,130 +87,65 @@ describe('activity lobby join eligibility', () => {
 
   test('blocks joining another open lobby when the viewer is hosting players in the source lobby', async () => {
     const { kv } = createTrackedKv()
-    const sourceLobby = await createLobby(kv, {
-      mode: '2v2',
-      hostId: 'player-1',
-      channelId: 'channel-1',
-      messageId: 'message-source',
-    })
-    const targetLobby = await createLobby(kv, {
-      mode: '2v2',
-      hostId: 'host-2',
-      channelId: 'channel-2',
-      messageId: 'message-target',
-    })
+    await openLobbyWith(kv, 'channel-1', ['player-1', 'ally-1'])
+    const targetLobby = await openLobbyWith(kv, 'channel-2', ['host-2'])
 
-    await addToQueue(kv, '2v2', {
-      playerId: 'player-1',
-      displayName: 'Player 1',
-      avatarUrl: null,
-      joinedAt: Date.now(),
-    })
-    await addToQueue(kv, '2v2', {
-      playerId: 'ally-1',
-      displayName: 'Ally 1',
-      avatarUrl: null,
-      joinedAt: Date.now() + 1,
-    })
-    await addToQueue(kv, '2v2', {
-      playerId: 'host-2',
-      displayName: 'Host 2',
-      avatarUrl: null,
-      joinedAt: Date.now() + 2,
-    })
-
-    const populatedSource = await setLobbyMemberPlayerIds(kv, sourceLobby.id, ['player-1', 'ally-1'], sourceLobby)
-    await setLobbySlots(kv, sourceLobby.id, ['player-1', 'ally-1', null, null], populatedSource ?? sourceLobby)
-
-    const snapshot = await buildOpenLobbySnapshot(kv, '2v2', targetLobby)
-    const eligibility = await resolveLobbyJoinEligibility('token', kv, 'player-1', targetLobby, snapshot, activityRuntimeOptions(kv))
-
-    expect(eligibility).toEqual({
+    expect(await joinEligibility(kv, 'channel-2', 'player-1', targetLobby.id)).toEqual({
       canJoin: false,
       blockedReason: 'You are hosting another open lobby with other players. Cancel it first.',
       pendingSlot: null,
     })
   })
 
-  test('allows direct activity joins even when the viewer misses the matchmaking min rank', async () => {
+  test.each([
+    ['min', setLobbyMinRole],
+    ['max', setLobbyMaxRole],
+  ])('allows direct activity joins to a lobby with a matchmaking %s rank', async (_bound, setRole) => {
     const { kv } = createTrackedKv()
-    const lobby = await createLobby(kv, {
-      mode: '2v2',
-      guildId: 'guild-1',
-      hostId: 'host-1',
-      channelId: 'channel-1',
-      messageId: 'message-1',
-    })
-    await addToQueue(kv, '2v2', {
-      playerId: 'host-1',
-      displayName: 'Host 1',
-      avatarUrl: null,
-      joinedAt: Date.now(),
-    })
+    const lobby = await openLobbyWith(kv, 'channel-1', ['host-1'], 'guild-1')
+    await setRole(kv, lobby.id, 'tier2')
+    await setRankedRoleCurrentRoles(kv, 'guild-1', { tier2: '11111111111111111' })
 
-    await setLobbyMinRole(kv, lobby.id, 'tier2')
-    await setRankedRoleCurrentRoles(kv, 'guild-1', {
-      tier2: '11111111111111111',
-    })
-
-    globalThis.fetch = (async () => new Response(JSON.stringify({ roles: [] }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    })) as typeof fetch
-
-    const storedLobby = await getLobbyById(kv, lobby.id)
-    expect(storedLobby).not.toBeNull()
-
-    const gatedLobby = await buildOpenLobbySnapshot(kv, '2v2', storedLobby!)
-    const eligibility = await resolveLobbyJoinEligibility('token', kv, 'player-2', storedLobby!, gatedLobby)
-
-    expect(eligibility).toEqual({
-      canJoin: true,
-      blockedReason: null,
-      pendingSlot: 1,
-    })
-  })
-
-  test('allows direct activity joins even when the viewer exceeds the matchmaking max rank', async () => {
-    const { kv } = createTrackedKv()
-    const lobby = await createLobby(kv, {
-      mode: '2v2',
-      guildId: 'guild-1',
-      hostId: 'host-1',
-      channelId: 'channel-1',
-      messageId: 'message-1',
-    })
-    await addToQueue(kv, '2v2', {
-      playerId: 'host-1',
-      displayName: 'Host 1',
-      avatarUrl: null,
-      joinedAt: Date.now(),
-    })
-
-    await setLobbyMaxRole(kv, lobby.id, 'tier2')
-    await setRankedRoleCurrentRoles(kv, 'guild-1', {
-      tier1: TITAN_ROLE_ID,
-      tier2: '11111111111111111',
-    })
-
-    globalThis.fetch = (async () => new Response(JSON.stringify({ roles: [TITAN_ROLE_ID] }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    })) as typeof fetch
-
-    const storedLobby = await getLobbyById(kv, lobby.id)
-    expect(storedLobby).not.toBeNull()
-
-    const gatedLobby = await buildOpenLobbySnapshot(kv, '2v2', storedLobby!)
-    const eligibility = await resolveLobbyJoinEligibility('token', kv, 'player-2', storedLobby!, gatedLobby)
-
-    expect(eligibility).toEqual({
+    expect(await joinEligibility(kv, 'channel-1', 'player-2', lobby.id)).toEqual({
       canJoin: true,
       blockedReason: null,
       pendingSlot: 1,
     })
   })
 })
+
+async function openLobbyWith(kv: KVNamespace, channelId: string, playerIds: string[], guildId?: string) {
+  const lobby = await createLobby(kv, {
+    mode: '2v2',
+    guildId,
+    hostId: playerIds[0]!,
+    channelId,
+    messageId: `message-${playerIds[0]}`,
+  })
+  for (const [index, playerId] of playerIds.entries()) {
+    await addToQueue(kv, '2v2', { playerId, displayName: playerId, avatarUrl: null, joinedAt: Date.now() + index })
+  }
+  if (playerIds.length > 1) {
+    const joined = await setLobbyMemberPlayerIds(kv, lobby.id, playerIds, lobby)
+    const slots = Array.from({ length: 4 }, (_, index) => playerIds[index] ?? null)
+    await setLobbySlots(kv, lobby.id, slots, joined ?? lobby)
+  }
+  return (await getLobbyById(kv, lobby.id))!
+}
+
+async function joinEligibility(kv: KVNamespace, channelId: string, userId: string, lobbyId: string) {
+  const selected = await selectActivityTargetForUser(
+    'secret',
+    kv,
+    channelId,
+    userId,
+    { kind: 'lobby', id: lobbyId },
+    activityRuntimeOptions(kv),
+  )
+  return selected.ok && selected.snapshot.selection?.kind === 'lobby'
+    ? selected.snapshot.selection.joinEligibility
+    : null
+}
 
 describe('activity target selection', () => {
   test('rejects a clicked target when it is already gone', async () => {
@@ -429,16 +165,20 @@ describe('activity target selection', () => {
       avatarUrl: null,
       joinedAt: Date.now(),
     })
-    const response = await app.request('/api/activity/target', {
-      method: 'POST',
-      headers: buildAuthHeaders('spectator-1'),
-      body: JSON.stringify({
-        channelId: 'channel-1',
-        userId: 'spectator-1',
-        kind: 'match',
-        id: 'missing-match',
-      }),
-    }, buildEnv(kv))
+    const response = await app.request(
+      '/api/activity/target',
+      {
+        method: 'POST',
+        headers: buildAuthHeaders('spectator-1'),
+        body: JSON.stringify({
+          channelId: 'channel-1',
+          userId: 'spectator-1',
+          kind: 'match',
+          id: 'missing-match',
+        }),
+      },
+      buildEnv(kv),
+    )
 
     expect(response.status).toBe(409)
     await expect(response.json()).resolves.toEqual({ error: 'That target is no longer available.' })
@@ -481,12 +221,21 @@ describe('activity target selection', () => {
       joinedAt: Date.now() + 2,
     })
 
-    const populatedCurrentLobby = await setLobbyMemberPlayerIds(kv, currentLobby.id, ['host-1', 'player-1'], currentLobby)
+    const populatedCurrentLobby = await setLobbyMemberPlayerIds(
+      kv,
+      currentLobby.id,
+      ['host-1', 'player-1'],
+      currentLobby,
+    )
     await setLobbySlots(kv, currentLobby.id, ['host-1', 'player-1', null, null], populatedCurrentLobby ?? currentLobby)
 
-    const response = await app.request('/api/lobby/user/player-1', {
-      headers: buildAuthHeaders('player-1'),
-    }, buildEnv(kv))
+    const response = await app.request(
+      '/api/lobby/user/player-1',
+      {
+        headers: buildAuthHeaders('player-1'),
+      },
+      buildEnv(kv),
+    )
 
     expect(response.status).toBe(200)
     await expect(response.json()).resolves.toEqual(expect.objectContaining({ id: currentLobby.id }))
@@ -508,8 +257,29 @@ describe('activity target selection', () => {
       joinedAt: Date.now(),
     })
 
-    const snapshot = await buildOpenLobbySnapshot(kv, '2v2', lobby)
+    const snapshot = await buildOpenLobbySnapshot(null, kv, '2v2', lobby)
     expect(snapshot.steamLobbyLink).toBe('steam://joinlobby/289070/12345678901234567/76561198000000000')
+  })
+
+  test('reads the leaderboard once for each open lobby snapshot', async () => {
+    const { kv, operations, resetOperations } = createTrackedKv({ trackReads: true })
+    const key = leaderboardModeSnapshotKey('duo')
+    await kv.put(key, JSON.stringify({ version: 8, updatedAt: 1, ratingSystem: 'rp', rows: [] }))
+    const lobby = await createLobby(kv, { mode: '2v2', hostId: 'host-1', channelId: 'channel-1', messageId: 'm1' })
+    const board = (await getStoredLeaderboardModeSnapshot(kv, 'duo'))!
+
+    for (const [build, reads] of [
+      [() => buildOpenLobbySnapshot(null, kv, '2v2', lobby), 1],
+      [() => syncLobbyDerivedState(null, kv, lobby), 1],
+      [() => syncLobbyDerivedState(null, kv, lobby, { balanceSnapshot: board }), 0],
+    ] as const) {
+      resetOperations()
+      // Past the time a parsed board is shared, so each build has to load it itself.
+      setSystemTime(Date.now() + 60_000)
+      expect((await build())?.entries.find(entry => entry)?.balanceRating).toBeDefined()
+      expect(operations.filter(operation => operation.key === key)).toHaveLength(reads)
+    }
+    setSystemTime()
   })
 
   test('includes cached balance ratings in open lobby snapshots', async () => {
@@ -527,27 +297,35 @@ describe('activity target selection', () => {
       messageId: 'message-1',
       queueEntries: [hostQueueEntry],
     })
-    await kv.put(leaderboardModeSnapshotKey('duo'), JSON.stringify({
-      version: 4,
-      updatedAt: Date.now(),
-      rows: [
-        { playerId: 'host-1', mu: 31, sigma: 3, gamesPlayed: 12, wins: 7, lastPlayedAt: null },
-      ],
-    }))
+    await kv.put(
+      leaderboardModeSnapshotKey('duo'),
+      JSON.stringify({
+        version: 6,
+        updatedAt: Date.now(),
+        ratingSystem: 'rp',
+        publicReadsEnabled: true,
+        rows: [
+          { playerId: 'host-1', mu: 31, sigma: 3, gamesPlayed: 12, wins: 7, lastPlayedAt: null, publicRating: 1150 },
+        ],
+      }),
+    )
 
-    const snapshot = await buildOpenLobbySnapshotFromParts(kv, '2v2', lobby, [hostQueueEntry], lobby.slots)
+    const snapshot = await buildOpenLobbySnapshotFromParts(null, kv, '2v2', lobby, [hostQueueEntry], lobby.slots)
     const hostEntry = snapshot.entries.find(entry => entry?.playerId === 'host-1') ?? null
 
-    expect(hostEntry).toEqual(expect.objectContaining({
-      playerId: 'host-1',
-      balanceRating: expect.objectContaining({
-        mu: 31,
-        sigma: 3,
-        gamesPlayed: 12,
-        wins: 7,
-        rank: 1,
+    expect(hostEntry).toEqual(
+      expect.objectContaining({
+        playerId: 'host-1',
+        balanceRating: expect.objectContaining({
+          mu: 31,
+          sigma: 3,
+          gamesPlayed: 12,
+          wins: 7,
+          rank: 1,
+          publicRating: 1150,
+        }),
       }),
-    }))
+    )
   })
 
   test('does not auto-select unrelated open lobbies for spectators', async () => {
@@ -566,18 +344,26 @@ describe('activity target selection', () => {
       joinedAt: Date.now(),
     })
 
-    const snapshot = await buildActivityLaunchSnapshot(undefined, 'secret', kv, 'channel-1', 'spectator-1', activityRuntimeOptions(kv))
+    const snapshot = await buildActivityLaunchSnapshot(
+      'secret',
+      kv,
+      'channel-1',
+      'spectator-1',
+      activityRuntimeOptions(kv),
+    )
     expect(snapshot.selection).toBeNull()
     expect(snapshot.options).toHaveLength(1)
-    expect(snapshot.options[0]).toEqual(expect.objectContaining({
-      kind: 'lobby',
-      channelId: 'channel-1',
-      isHost: false,
-      isMember: false,
-    }))
+    expect(snapshot.options[0]).toEqual(
+      expect.objectContaining({
+        kind: 'lobby',
+        channelId: 'channel-1',
+        isHost: false,
+        isMember: false,
+      }),
+    )
   })
 
-  test('prefers the viewer\'s current lobby by canonical membership', async () => {
+  test("prefers the viewer's current lobby by canonical membership", async () => {
     const { kv } = createTrackedKv()
     const currentLobby = await createLobby(kv, {
       mode: '2v2',
@@ -611,10 +397,21 @@ describe('activity target selection', () => {
       joinedAt: Date.now() + 2,
     })
 
-    const populatedCurrentLobby = await setLobbyMemberPlayerIds(kv, currentLobby.id, ['host-1', 'player-1'], currentLobby)
+    const populatedCurrentLobby = await setLobbyMemberPlayerIds(
+      kv,
+      currentLobby.id,
+      ['host-1', 'player-1'],
+      currentLobby,
+    )
     await setLobbySlots(kv, currentLobby.id, ['host-1', 'player-1', null, null], populatedCurrentLobby ?? currentLobby)
 
-    const snapshot = await buildActivityLaunchSnapshot(undefined, 'secret', kv, currentLobby.channelId, 'player-1', activityRuntimeOptions(kv))
+    const snapshot = await buildActivityLaunchSnapshot(
+      'secret',
+      kv,
+      currentLobby.channelId,
+      'player-1',
+      activityRuntimeOptions(kv),
+    )
     expect(snapshot.selection?.kind).toBe('lobby')
     if (snapshot.selection?.kind !== 'lobby') return
 
@@ -630,8 +427,18 @@ describe('activity target selection', () => {
       channelId: 'channel-1',
       messageId: 'message-active',
     })
-    await addToQueue(kv, '2v2', { playerId: 'player-1', displayName: 'Player 1', avatarUrl: null, joinedAt: Date.now() })
-    await addToQueue(kv, '2v2', { playerId: 'player-2', displayName: 'Player 2', avatarUrl: null, joinedAt: Date.now() + 1 })
+    await addToQueue(kv, '2v2', {
+      playerId: 'player-1',
+      displayName: 'Player 1',
+      avatarUrl: null,
+      joinedAt: Date.now(),
+    })
+    await addToQueue(kv, '2v2', {
+      playerId: 'player-2',
+      displayName: 'Player 2',
+      avatarUrl: null,
+      joinedAt: Date.now() + 1,
+    })
     const draftingLobby = await startTestSessionDraft(kv, oldMatchLobby.id, oldMatchLobby)
     await setLobbyStatus(kv, oldMatchLobby.id, 'active', draftingLobby ?? oldMatchLobby)
 
@@ -642,11 +449,19 @@ describe('activity target selection', () => {
       messageId: 'message-current',
     })
 
-    const snapshot = await buildActivityLaunchSnapshot(undefined, 'secret', kv, currentLobby.channelId, 'player-1', activityRuntimeOptions(kv))
-    expect(snapshot.options).toEqual(expect.arrayContaining([
-      expect.objectContaining({ kind: 'match', id: oldMatchLobby.id, status: 'completed', isMember: true }),
-      expect.objectContaining({ kind: 'lobby', id: currentLobby.id, isHost: true }),
-    ]))
+    const snapshot = await buildActivityLaunchSnapshot(
+      'secret',
+      kv,
+      currentLobby.channelId,
+      'player-1',
+      activityRuntimeOptions(kv),
+    )
+    expect(snapshot.options).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'match', id: oldMatchLobby.id, status: 'completed', isMember: true }),
+        expect.objectContaining({ kind: 'lobby', id: currentLobby.id, isHost: true }),
+      ]),
+    )
     expect(snapshot.selection?.kind).toBe('lobby')
     expect(snapshot.selection?.option.id).toBe(currentLobby.id)
   })
@@ -659,14 +474,38 @@ describe('activity target selection', () => {
       channelId: 'channel-1',
       messageId: 'message-active',
     })
-    await addToQueue(kv, '2v2', { playerId: 'player-1', displayName: 'Player 1', avatarUrl: null, joinedAt: Date.now() })
-    await addToQueue(kv, '2v2', { playerId: 'player-2', displayName: 'Player 2', avatarUrl: null, joinedAt: Date.now() + 1 })
+    await addToQueue(kv, '2v2', {
+      playerId: 'player-1',
+      displayName: 'Player 1',
+      avatarUrl: null,
+      joinedAt: Date.now(),
+    })
+    await addToQueue(kv, '2v2', {
+      playerId: 'player-2',
+      displayName: 'Player 2',
+      avatarUrl: null,
+      joinedAt: Date.now() + 1,
+    })
     const draftingLobby = await startTestSessionDraft(kv, oldMatchLobby.id, oldMatchLobby)
     await setLobbyStatus(kv, oldMatchLobby.id, 'active', draftingLobby ?? oldMatchLobby)
 
-    const snapshot = await buildActivityLaunchSnapshot(undefined, 'secret', kv, oldMatchLobby.channelId, 'player-1', activityRuntimeOptions(kv))
+    const snapshot = await buildActivityLaunchSnapshot(
+      'secret',
+      kv,
+      oldMatchLobby.channelId,
+      'player-1',
+      activityRuntimeOptions(kv),
+    )
     expect(snapshot.selection).toBeNull()
-    expect(snapshot.options).toEqual([expect.objectContaining({ kind: 'match', id: oldMatchLobby.id, status: 'completed', reported: false, isMember: true })])
+    expect(snapshot.options).toEqual([
+      expect.objectContaining({
+        kind: 'match',
+        id: oldMatchLobby.id,
+        status: 'completed',
+        reported: false,
+        isMember: true,
+      }),
+    ])
   })
 
   test('opens overview from an explicit launch target even when following a lobby', async () => {
@@ -678,12 +517,85 @@ describe('activity target selection', () => {
       messageId: 'message-open',
     })
 
-    await storeActivityFollowTargetSelection(activityRuntimeOptions(kv).activityNamespace, 'secret', 'channel-1', 'player-1', { kind: 'lobby', id: lobby.id })
-    await storeActivityLaunchTargetSelection(activityRuntimeOptions(kv).activityNamespace, 'secret', 'channel-1', 'player-1', { kind: 'overview' })
+    await storeActivityFollowTargetSelection(
+      activityRuntimeOptions(kv).activityNamespace,
+      'secret',
+      'channel-1',
+      'player-1',
+      { kind: 'lobby', id: lobby.id },
+    )
+    await storeActivityLaunchTargetSelection(
+      activityRuntimeOptions(kv).activityNamespace,
+      'secret',
+      'channel-1',
+      'player-1',
+      { kind: 'overview' },
+    )
 
-    const snapshot = await buildActivityLaunchSnapshot(undefined, 'secret', kv, lobby.channelId, 'player-1', activityRuntimeOptions(kv))
+    const snapshot = await buildActivityLaunchSnapshot(
+      'secret',
+      kv,
+      lobby.channelId,
+      'player-1',
+      activityRuntimeOptions(kv),
+    )
     expect(snapshot.selection).toBeNull()
-    expect(snapshot.options).toEqual([expect.objectContaining({ kind: 'lobby', id: lobby.id, isHost: false, isMember: false })])
+    expect(snapshot.options).toEqual([
+      expect.objectContaining({ kind: 'lobby', id: lobby.id, isHost: false, isMember: false }),
+    ])
+  })
+
+  test('a launch target wins over a follow target and each open lobby record is read once', async () => {
+    const { kv } = createTrackedKv()
+    const followed = await createLobby(kv, { mode: '1v1', hostId: 'host-1', channelId: 'channel-1', messageId: 'm1' })
+    const clicked = await createLobby(kv, { mode: '1v1', hostId: 'host-2', channelId: 'channel-1', messageId: 'm2' })
+    const options = activityRuntimeOptions(kv)
+    for (const [store, id] of [
+      [storeActivityFollowTargetSelection, followed.id],
+      [storeActivityLaunchTargetSelection, clicked.id],
+    ] as const)
+      await store(options.activityNamespace, 'secret', 'channel-1', 'spectator-1', { kind: 'lobby', id })
+
+    for (const failOnce of [false, true]) {
+      const reads: string[] = []
+      const sessionNamespace = countRecordReads(options.sessionNamespace, reads, failOnce ? clicked.id : null)
+      const snapshot = await buildActivityLaunchSnapshot('secret', kv, 'channel-1', 'spectator-1', {
+        ...options,
+        sessionNamespace,
+      })
+
+      expect(snapshot.selection?.option.id).toBe(clicked.id)
+      expect(snapshot.options).toHaveLength(2)
+      expect(reads.filter(id => id === followed.id)).toHaveLength(1)
+      // The clicked lobby is read again only when its first read failed.
+      expect(reads.filter(id => id === clicked.id)).toHaveLength(failOnce ? 2 : 1)
+    }
+  })
+
+  test.each([
+    ['a follow choice', storeActivityFollowTargetSelection],
+    ['a button click', storeActivityLaunchTargetSelection],
+  ] as const)('%s made while the sessions load is kept', async (_name, store) => {
+    const { kv } = createTrackedKv()
+    const older = await createLobby(kv, { mode: '1v1', hostId: 'host-1', channelId: 'channel-1', messageId: 'm1' })
+    const newer = await createLobby(kv, { mode: '1v1', hostId: 'host-2', channelId: 'channel-1', messageId: 'm2' })
+    const options = activityRuntimeOptions(kv)
+    const save = (id: string) =>
+      store(options.activityNamespace, 'secret', 'channel-1', 'spectator-1', { kind: 'lobby', id })
+    // The follow choice starts out pointing at a lobby that is gone.
+    await save(store === storeActivityFollowTargetSelection ? 'closed-lobby' : older.id)
+
+    let chosen = false
+    const sessionNamespace = beforeRecordRead(options.sessionNamespace, async () => {
+      if (chosen) return
+      chosen = true
+      await save(newer.id)
+    })
+    const launch = () =>
+      buildActivityLaunchSnapshot('secret', kv, 'channel-1', 'spectator-1', { ...options, sessionNamespace })
+
+    expect((await launch()).selection?.option.id).toBe(newer.id)
+    expect((await launch()).selection?.option.id).toBe(newer.id)
   })
 
   test('opens a clicked reportable active match from a launch target hint', async () => {
@@ -694,20 +606,48 @@ describe('activity target selection', () => {
       channelId: 'channel-1',
       messageId: 'message-active',
     })
-    await addToQueue(kv, '2v2', { playerId: 'player-1', displayName: 'Player 1', avatarUrl: null, joinedAt: Date.now() })
-    await addToQueue(kv, '2v2', { playerId: 'player-2', displayName: 'Player 2', avatarUrl: null, joinedAt: Date.now() + 1 })
+    await addToQueue(kv, '2v2', {
+      playerId: 'player-1',
+      displayName: 'Player 1',
+      avatarUrl: null,
+      joinedAt: Date.now(),
+    })
+    await addToQueue(kv, '2v2', {
+      playerId: 'player-2',
+      displayName: 'Player 2',
+      avatarUrl: null,
+      joinedAt: Date.now() + 1,
+    })
     const draftingLobby = await startTestSessionDraft(kv, matchLobby.id, matchLobby)
     await setLobbyStatus(kv, matchLobby.id, 'active', draftingLobby ?? matchLobby)
 
-    await storeActivityLaunchTargetSelection(activityRuntimeOptions(kv).activityNamespace, 'secret', 'channel-1', 'player-1', { kind: 'match', id: matchLobby.id })
+    await storeActivityLaunchTargetSelection(
+      activityRuntimeOptions(kv).activityNamespace,
+      'secret',
+      'channel-1',
+      'player-1',
+      { kind: 'match', id: matchLobby.id },
+    )
 
-    const snapshot = await buildActivityLaunchSnapshot(undefined, 'secret', kv, matchLobby.channelId, 'player-1', activityRuntimeOptions(kv))
+    const snapshot = await buildActivityLaunchSnapshot(
+      'secret',
+      kv,
+      matchLobby.channelId,
+      'player-1',
+      activityRuntimeOptions(kv),
+    )
     expect(snapshot.selection?.kind).toBe('match')
     if (snapshot.selection?.kind !== 'match') return
     expect(snapshot.selection.matchId).toBe(matchLobby.id)
     expect(snapshot.selection.option.id).toBe(matchLobby.id)
 
-    const reopened = await buildActivityLaunchSnapshot(undefined, 'secret', kv, matchLobby.channelId, 'player-1', activityRuntimeOptions(kv))
+    const reopened = await buildActivityLaunchSnapshot(
+      'secret',
+      kv,
+      matchLobby.channelId,
+      'player-1',
+      activityRuntimeOptions(kv),
+    )
     expect(reopened.selection?.kind).toBe('match')
     if (reopened.selection?.kind !== 'match') return
     expect(reopened.selection.matchId).toBe(matchLobby.id)
@@ -722,15 +662,30 @@ describe('activity target selection', () => {
       messageId: 'message-reported',
     })
 
-    await createDbFromRuntime(kv).update(sessionDirectory).set({
-      phase: 'reported',
-      matchId: lobby.id,
-      updatedAt: Date.now(),
-      closedAt: Date.now(),
-    }).where(eq(sessionDirectory.sessionId, lobby.id))
-    await storeActivityLaunchTargetSelection(activityRuntimeOptions(kv).activityNamespace, 'secret', 'button-channel', 'player-1', { kind: 'match', id: lobby.id })
+    await createDbFromRuntime(kv)
+      .update(sessionDirectory)
+      .set({
+        phase: 'reported',
+        matchId: lobby.id,
+        updatedAt: Date.now(),
+        closedAt: Date.now(),
+      })
+      .where(eq(sessionDirectory.sessionId, lobby.id))
+    await storeActivityLaunchTargetSelection(
+      activityRuntimeOptions(kv).activityNamespace,
+      'secret',
+      'button-channel',
+      'player-1',
+      { kind: 'match', id: lobby.id },
+    )
 
-    const snapshot = await buildActivityLaunchSnapshot(undefined, 'secret', kv, 'channel-1', 'player-1', activityRuntimeOptions(kv))
+    const snapshot = await buildActivityLaunchSnapshot(
+      'secret',
+      kv,
+      'channel-1',
+      'player-1',
+      activityRuntimeOptions(kv),
+    )
     expect(snapshot.selection?.kind).toBe('match')
     if (snapshot.selection?.kind !== 'match') return
     expect(snapshot.selection.matchId).toBe(lobby.id)
@@ -748,14 +703,36 @@ describe('activity target selection', () => {
       channelId: 'activity-channel',
       messageId: 'message-active',
     })
-    await addToQueue(kv, '2v2', { playerId: 'player-1', displayName: 'Player 1', avatarUrl: null, joinedAt: Date.now() })
-    await addToQueue(kv, '2v2', { playerId: 'player-2', displayName: 'Player 2', avatarUrl: null, joinedAt: Date.now() + 1 })
+    await addToQueue(kv, '2v2', {
+      playerId: 'player-1',
+      displayName: 'Player 1',
+      avatarUrl: null,
+      joinedAt: Date.now(),
+    })
+    await addToQueue(kv, '2v2', {
+      playerId: 'player-2',
+      displayName: 'Player 2',
+      avatarUrl: null,
+      joinedAt: Date.now() + 1,
+    })
     const draftingLobby = await startTestSessionDraft(kv, matchLobby.id, matchLobby)
     await setLobbyStatus(kv, matchLobby.id, 'active', draftingLobby ?? matchLobby)
 
-    await storeActivityLaunchTargetSelection(activityRuntimeOptions(kv).activityNamespace, 'secret', 'button-interaction-channel', 'player-1', { kind: 'match', id: matchLobby.id })
+    await storeActivityLaunchTargetSelection(
+      activityRuntimeOptions(kv).activityNamespace,
+      'secret',
+      'button-interaction-channel',
+      'player-1',
+      { kind: 'match', id: matchLobby.id },
+    )
 
-    const snapshot = await buildActivityLaunchSnapshot(undefined, 'secret', kv, 'activity-channel', 'player-1', activityRuntimeOptions(kv))
+    const snapshot = await buildActivityLaunchSnapshot(
+      'secret',
+      kv,
+      'activity-channel',
+      'player-1',
+      activityRuntimeOptions(kv),
+    )
     expect(snapshot.selection?.kind).toBe('match')
     if (snapshot.selection?.kind !== 'match') return
     expect(snapshot.selection.matchId).toBe(matchLobby.id)
@@ -769,17 +746,45 @@ describe('activity target selection', () => {
       channelId: 'channel-1',
       messageId: 'message-active',
     })
-    await addToQueue(kv, '2v2', { playerId: 'player-1', displayName: 'Player 1', avatarUrl: null, joinedAt: Date.now() })
-    await addToQueue(kv, '2v2', { playerId: 'player-2', displayName: 'Player 2', avatarUrl: null, joinedAt: Date.now() + 1 })
+    await addToQueue(kv, '2v2', {
+      playerId: 'player-1',
+      displayName: 'Player 1',
+      avatarUrl: null,
+      joinedAt: Date.now(),
+    })
+    await addToQueue(kv, '2v2', {
+      playerId: 'player-2',
+      displayName: 'Player 2',
+      avatarUrl: null,
+      joinedAt: Date.now() + 1,
+    })
     const draftingLobby = await startTestSessionDraft(kv, matchLobby.id, matchLobby)
     await setLobbyStatus(kv, matchLobby.id, 'active', draftingLobby ?? matchLobby)
 
-    await storeActivityLaunchTargetSelection(activityRuntimeOptions(kv).activityNamespace, 'secret', 'button-interaction-channel', 'player-1', { kind: 'match', id: matchLobby.id })
+    await storeActivityLaunchTargetSelection(
+      activityRuntimeOptions(kv).activityNamespace,
+      'secret',
+      'button-interaction-channel',
+      'player-1',
+      { kind: 'match', id: matchLobby.id },
+    )
 
-    const staleHydrate = await buildActivityLaunchSnapshot(undefined, 'secret', kv, 'empty-channel', 'player-1', activityRuntimeOptions(kv))
+    const staleHydrate = await buildActivityLaunchSnapshot(
+      'secret',
+      kv,
+      'empty-channel',
+      'player-1',
+      activityRuntimeOptions(kv),
+    )
     expect(staleHydrate.selection).toBeNull()
 
-    const snapshot = await buildActivityLaunchSnapshot(undefined, 'secret', kv, 'channel-1', 'player-1', activityRuntimeOptions(kv))
+    const snapshot = await buildActivityLaunchSnapshot(
+      'secret',
+      kv,
+      'channel-1',
+      'player-1',
+      activityRuntimeOptions(kv),
+    )
     expect(snapshot.selection?.kind).toBe('match')
     if (snapshot.selection?.kind !== 'match') return
     expect(snapshot.selection.matchId).toBe(matchLobby.id)
@@ -808,22 +813,34 @@ describe('activity target selection', () => {
     })
     await startTestSessionDraft(kv, liveLobby.id, liveLobby)
 
-    const snapshot = await buildActivityLaunchSnapshot(undefined, 'secret', kv, 'channel-1', 'spectator-1', activityRuntimeOptions(kv))
+    const snapshot = await buildActivityLaunchSnapshot(
+      'secret',
+      kv,
+      'channel-1',
+      'spectator-1',
+      activityRuntimeOptions(kv),
+    )
     expect(snapshot.selection).toBeNull()
-    expect(snapshot.options).toEqual(expect.arrayContaining([
+    expect(snapshot.options).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'lobby',
+          id: invalidLobby.id,
+          participantCount: 1,
+        }),
+        expect.objectContaining({
+          kind: 'match',
+          id: liveLobby.id,
+        }),
+      ]),
+    )
+    await expect(
+      resolveOpenLobbyFromBody(createDbFromRuntime(kv), '2v2', { lobbyId: invalidLobby.id }),
+    ).resolves.toEqual(
       expect.objectContaining({
-        kind: 'lobby',
         id: invalidLobby.id,
-        participantCount: 1,
       }),
-      expect.objectContaining({
-        kind: 'match',
-        id: liveLobby.id,
-      }),
-    ]))
-    await expect(resolveOpenLobbyFromBody(createDbFromRuntime(kv), '2v2', { lobbyId: invalidLobby.id })).resolves.toEqual(expect.objectContaining({
-      id: invalidLobby.id,
-    }))
+    )
   })
 
   test('does not auto-select unrelated live matches for spectators', async () => {
@@ -837,7 +854,13 @@ describe('activity target selection', () => {
 
     await startTestSessionDraft(kv, lobby.id, lobby)
 
-    const snapshot = await buildActivityLaunchSnapshot(undefined, 'secret', kv, lobby.channelId, 'spectator-1', activityRuntimeOptions(kv))
+    const snapshot = await buildActivityLaunchSnapshot(
+      'secret',
+      kv,
+      lobby.channelId,
+      'spectator-1',
+      activityRuntimeOptions(kv),
+    )
     expect(snapshot.selection).toBeNull()
     expect(snapshot.options).toEqual([
       expect.objectContaining({
@@ -861,16 +884,24 @@ describe('activity target selection', () => {
 
     await startTestSessionDraft(kv, lobby.id, lobby)
 
-    const snapshot = await buildActivityLaunchSnapshot(undefined, 'secret', kv, lobby.channelId, 'host-1', activityRuntimeOptions(kv))
+    const snapshot = await buildActivityLaunchSnapshot(
+      'secret',
+      kv,
+      lobby.channelId,
+      'host-1',
+      activityRuntimeOptions(kv),
+    )
     expect(snapshot.selection?.kind).toBe('match')
     if (snapshot.selection?.kind !== 'match') return
     expect(snapshot.selection.matchId).toBe(lobby.id)
     expect(snapshot.selection.steamLobbyLink).toBe('steam://joinlobby/289070/12345678901234567/76561198000000000')
     expect(snapshot.selection.sessionAccessToken).not.toBeNull()
-    await expect(verifySessionAccessToken('secret', snapshot.selection.sessionAccessToken, {
-      sessionId: lobby.id,
-      userId: 'host-1',
-    })).resolves.not.toBeNull()
+    await expect(
+      verifySessionAccessToken('secret', snapshot.selection.sessionAccessToken, {
+        sessionId: lobby.id,
+        userId: 'host-1',
+      }),
+    ).resolves.not.toBeNull()
   })
 
   test('keeps live match activity tokens valid for long games', async () => {
@@ -884,15 +915,23 @@ describe('activity target selection', () => {
 
     await startTestSessionDraft(kv, lobby.id, lobby)
 
-    const snapshot = await buildActivityLaunchSnapshot(undefined, 'secret', kv, lobby.channelId, 'host-1', activityRuntimeOptions(kv))
+    const snapshot = await buildActivityLaunchSnapshot(
+      'secret',
+      kv,
+      lobby.channelId,
+      'host-1',
+      activityRuntimeOptions(kv),
+    )
     expect(snapshot.selection?.kind).toBe('match')
     if (snapshot.selection?.kind !== 'match') return
 
-    await expect(verifySessionAccessToken('secret', snapshot.selection.sessionAccessToken, {
-      sessionId: lobby.id,
-      userId: 'host-1',
-      nowMs: Date.now() + 5 * 60 * 60 * 1000,
-    })).resolves.not.toBeNull()
+    await expect(
+      verifySessionAccessToken('secret', snapshot.selection.sessionAccessToken, {
+        sessionId: lobby.id,
+        userId: 'host-1',
+        nowMs: Date.now() + 5 * 60 * 60 * 1000,
+      }),
+    ).resolves.not.toBeNull()
   })
 
   test('allows authenticated spectators to open live session targets read-only when selected', async () => {
@@ -913,10 +952,17 @@ describe('activity target selection', () => {
 
     await startTestSessionDraft(kv, lobby.id, lobby)
 
-    const selected = await selectActivityTargetForUser(undefined, 'secret', kv, lobby.channelId, 'spectator-1', {
-      kind: 'match',
-      id: lobby.id,
-    }, activityRuntimeOptions(kv))
+    const selected = await selectActivityTargetForUser(
+      'secret',
+      kv,
+      lobby.channelId,
+      'spectator-1',
+      {
+        kind: 'match',
+        id: lobby.id,
+      },
+      activityRuntimeOptions(kv),
+    )
     expect(selected.ok).toBe(true)
     if (!selected.ok) return
 
@@ -925,10 +971,12 @@ describe('activity target selection', () => {
     if (snapshot.selection?.kind !== 'match') return
     expect(snapshot.selection.matchId).toBe(lobby.id)
     expect(snapshot.selection.sessionAccessToken).not.toBeNull()
-    await expect(verifySessionAccessToken('secret', snapshot.selection.sessionAccessToken, {
-      sessionId: lobby.id,
-      userId: 'spectator-1',
-    })).resolves.not.toBeNull()
+    await expect(
+      verifySessionAccessToken('secret', snapshot.selection.sessionAccessToken, {
+        sessionId: lobby.id,
+        userId: 'spectator-1',
+      }),
+    ).resolves.not.toBeNull()
   })
 
   test('does not auto-select spectator matches without local target state', async () => {
@@ -948,13 +996,31 @@ describe('activity target selection', () => {
     })
     await startTestSessionDraft(kv, lobby.id, lobby)
 
-    const snapshot = await buildActivityLaunchSnapshot(undefined, 'secret', kv, lobby.channelId, 'spectator-1', activityRuntimeOptions(kv))
+    const snapshot = await buildActivityLaunchSnapshot(
+      'secret',
+      kv,
+      lobby.channelId,
+      'spectator-1',
+      activityRuntimeOptions(kv),
+    )
     expect(snapshot.selection).toBeNull()
     expect(snapshot.options).toEqual([expect.objectContaining({ kind: 'match', id: lobby.id })])
   })
 
-  test('selectActivityTargetForUser returns a valid spectator lobby snapshot', async () => {
+  test('selectActivityTargetForUser includes only the spectator’s own extra Placement states', async () => {
     const { kv } = createTrackedKv()
+    const state = { m: 1, v: 0.35, k: 20, e: 20, last: 2 }
+    const states = { 'spectator-1': state, 'other': state }
+    await kv.put(
+      leaderboardModeSnapshotKey('duo'),
+      JSON.stringify({
+        version: 8,
+        updatedAt: 1,
+        ratingSystem: 'rp',
+        rows: [],
+        placement: { policy: 'placement-v1', startsAt: 1, statesByPlayerId: states, modeStatesByPlayerId: states },
+      }),
+    )
     const lobby = await createLobby(kv, {
       mode: '2v2',
       hostId: 'host-1',
@@ -962,14 +1028,27 @@ describe('activity target selection', () => {
       messageId: 'message-1',
     })
 
-    const selected = await selectActivityTargetForUser(undefined, 'secret', kv, 'channel-1', 'spectator-1', {
-      kind: 'lobby',
-      id: lobby.id,
-    }, activityRuntimeOptions(kv))
+    const selected = await selectActivityTargetForUser(
+      'secret',
+      kv,
+      'channel-1',
+      'spectator-1',
+      {
+        kind: 'lobby',
+        id: lobby.id,
+      },
+      activityRuntimeOptions(kv),
+    )
     expect(selected.ok).toBe(true)
     if (!selected.ok) return
     expect(selected.snapshot.selection?.kind).toBe('lobby')
     expect(selected.snapshot.selection?.option.id).toBe(lobby.id)
+    if (selected.snapshot.selection?.kind === 'lobby') {
+      const forecast = selected.snapshot.selection.lobby.placement
+      expect(forecast?.viewerIncluded).toBe(true)
+      expect(forecast?.statesByPlayerId).toEqual({ 'spectator-1': state })
+      expect(forecast?.modeStatesByPlayerId).toEqual({ 'spectator-1': state })
+    }
   })
 
   test('selecting a full lobby from overview is spectator-only and does not take a slot', async () => {
@@ -993,10 +1072,17 @@ describe('activity target selection', () => {
     await setLobbySlots(kv, lobby.id, playerIds, fullLobby ?? lobby)
 
     const options = activityRuntimeOptions(kv)
-    const selected = await selectActivityTargetForUser(undefined, 'secret', kv, 'channel-1', 'spectator-1', {
-      kind: 'lobby',
-      id: lobby.id,
-    }, options)
+    const selected = await selectActivityTargetForUser(
+      'secret',
+      kv,
+      'channel-1',
+      'spectator-1',
+      {
+        kind: 'lobby',
+        id: lobby.id,
+      },
+      options,
+    )
     expect(selected.ok).toBe(true)
     if (!selected.ok) return
     expect(selected.snapshot.selection?.kind).toBe('lobby')
@@ -1006,7 +1092,7 @@ describe('activity target selection', () => {
     }
     expect(selected.snapshot.options.find(option => option.id === lobby.id)?.isMember).toBe(false)
 
-    const reopened = await buildActivityLaunchSnapshot(undefined, 'secret', kv, 'channel-1', 'spectator-1', options)
+    const reopened = await buildActivityLaunchSnapshot('secret', kv, 'channel-1', 'spectator-1', options)
     expect(reopened.selection?.kind).toBe('lobby')
     expect(reopened.selection?.option.id).toBe(lobby.id)
     expect(reopened.selection?.option.isMember).toBe(false)
@@ -1038,10 +1124,17 @@ describe('activity target selection', () => {
     await setLobbySlots(kv, lobby.id, ['host-1', 'player-2', null, null], partialLobby ?? lobby)
 
     const options = activityRuntimeOptions(kv)
-    const selected = await selectActivityTargetForUser(undefined, 'secret', kv, 'channel-1', 'spectator-1', {
-      kind: 'lobby',
-      id: lobby.id,
-    }, options)
+    const selected = await selectActivityTargetForUser(
+      'secret',
+      kv,
+      'channel-1',
+      'spectator-1',
+      {
+        kind: 'lobby',
+        id: lobby.id,
+      },
+      options,
+    )
     expect(selected.ok).toBe(true)
     if (!selected.ok) return
     expect(selected.snapshot.selection?.kind).toBe('lobby')
@@ -1053,7 +1146,7 @@ describe('activity target selection', () => {
     expect(persistedLobby?.memberPlayerIds).not.toContain('spectator-1')
     expect(persistedLobby?.slots).not.toContain('spectator-1')
 
-    const reopened = await buildActivityLaunchSnapshot(undefined, 'secret', kv, 'channel-1', 'spectator-1', options)
+    const reopened = await buildActivityLaunchSnapshot('secret', kv, 'channel-1', 'spectator-1', options)
     expect(reopened.selection?.kind).toBe('lobby')
     expect(reopened.selection?.option.id).toBe(lobby.id)
     expect(reopened.selection?.option.isMember).toBe(false)
@@ -1081,32 +1174,45 @@ describe('activity target selection', () => {
     await setLobbySlots(kv, lobby.id, playerIds, fullLobby ?? lobby)
 
     const options = activityRuntimeOptions(kv)
-    const selected = await selectActivityTargetForUser(undefined, 'secret', kv, 'channel-1', 'spectator-1', {
-      kind: 'lobby',
-      id: lobby.id,
-    }, options)
+    const selected = await selectActivityTargetForUser(
+      'secret',
+      kv,
+      'channel-1',
+      'spectator-1',
+      {
+        kind: 'lobby',
+        id: lobby.id,
+      },
+      options,
+    )
     expect(selected.ok).toBe(true)
 
-    await createDbFromRuntime(kv).update(sessionDirectory).set({
-      rosterJson: JSON.stringify({
-        participants: [...playerIds.map((playerId, index) => ({
-          playerId,
-          displayName: `Player ${index + 1}`,
-          avatarUrl: null,
-          joinedAt: index + 1,
-          slotIndex: index,
-        })), {
-          playerId: 'spectator-1',
-          displayName: 'Spectator One',
-          avatarUrl: null,
-          joinedAt: 99,
-          slotIndex: null,
-        }],
-        slots: playerIds,
-      }),
-    }).where(eq(sessionDirectory.sessionId, lobby.id))
+    await createDbFromRuntime(kv)
+      .update(sessionDirectory)
+      .set({
+        rosterJson: JSON.stringify({
+          participants: [
+            ...playerIds.map((playerId, index) => ({
+              playerId,
+              displayName: `Player ${index + 1}`,
+              avatarUrl: null,
+              joinedAt: index + 1,
+              slotIndex: index,
+            })),
+            {
+              playerId: 'spectator-1',
+              displayName: 'Spectator One',
+              avatarUrl: null,
+              joinedAt: 99,
+              slotIndex: null,
+            },
+          ],
+          slots: playerIds,
+        }),
+      })
+      .where(eq(sessionDirectory.sessionId, lobby.id))
 
-    const reopened = await buildActivityLaunchSnapshot(undefined, 'secret', kv, 'channel-1', 'spectator-1', options)
+    const reopened = await buildActivityLaunchSnapshot('secret', kv, 'channel-1', 'spectator-1', options)
     expect(reopened.selection?.kind).toBe('lobby')
     expect(reopened.selection?.option.id).toBe(lobby.id)
     expect(reopened.selection?.option.isMember).toBe(false)
@@ -1128,10 +1234,30 @@ describe('activity target selection', () => {
       messageId: 'message-target',
     })
 
-    await addToQueue(kv, '2v2', { playerId: 'source-host', displayName: 'Source Host', avatarUrl: null, joinedAt: Date.now() })
-    await addToQueue(kv, '2v2', { playerId: 'spectator-1', displayName: 'Spectator One', avatarUrl: null, joinedAt: Date.now() + 1 })
-    const sourceWithSpectator = await setLobbyMemberPlayerIds(kv, sourceLobby.id, ['source-host', 'spectator-1'], sourceLobby)
-    await setLobbySlots(kv, sourceLobby.id, ['source-host', 'spectator-1', null, null], sourceWithSpectator ?? sourceLobby)
+    await addToQueue(kv, '2v2', {
+      playerId: 'source-host',
+      displayName: 'Source Host',
+      avatarUrl: null,
+      joinedAt: Date.now(),
+    })
+    await addToQueue(kv, '2v2', {
+      playerId: 'spectator-1',
+      displayName: 'Spectator One',
+      avatarUrl: null,
+      joinedAt: Date.now() + 1,
+    })
+    const sourceWithSpectator = await setLobbyMemberPlayerIds(
+      kv,
+      sourceLobby.id,
+      ['source-host', 'spectator-1'],
+      sourceLobby,
+    )
+    await setLobbySlots(
+      kv,
+      sourceLobby.id,
+      ['source-host', 'spectator-1', null, null],
+      sourceWithSpectator ?? sourceLobby,
+    )
 
     const targetPlayerIds = ['target-host', 'player-2', 'player-3', 'player-4']
     for (let index = 0; index < targetPlayerIds.length; index++) {
@@ -1146,10 +1272,17 @@ describe('activity target selection', () => {
     await setLobbySlots(kv, targetLobby.id, targetPlayerIds, fullTarget ?? targetLobby)
 
     const options = activityRuntimeOptions(kv)
-    const selected = await selectActivityTargetForUser(undefined, 'secret', kv, 'channel-1', 'spectator-1', {
-      kind: 'lobby',
-      id: targetLobby.id,
-    }, options)
+    const selected = await selectActivityTargetForUser(
+      'secret',
+      kv,
+      'channel-1',
+      'spectator-1',
+      {
+        kind: 'lobby',
+        id: targetLobby.id,
+      },
+      options,
+    )
 
     expect(selected.ok).toBe(true)
     if (!selected.ok) return
@@ -1165,7 +1298,7 @@ describe('activity target selection', () => {
     expect(targetAfter?.memberPlayerIds).not.toContain('spectator-1')
     expect(targetAfter?.slots).not.toContain('spectator-1')
 
-    const reopened = await buildActivityLaunchSnapshot(undefined, 'secret', kv, 'channel-1', 'spectator-1', options)
+    const reopened = await buildActivityLaunchSnapshot('secret', kv, 'channel-1', 'spectator-1', options)
     expect(reopened.selection?.kind).toBe('lobby')
     expect(reopened.selection?.option.id).toBe(targetLobby.id)
     expect(reopened.selection?.option.isMember).toBe(false)
@@ -1188,14 +1321,26 @@ describe('activity target selection', () => {
     })
 
     await addToQueue(kv, '1v1', { playerId: 'host-1', displayName: 'Host One', avatarUrl: null, joinedAt: Date.now() })
-    await addToQueue(kv, '1v1', { playerId: 'target-host', displayName: 'Target Host', avatarUrl: null, joinedAt: Date.now() + 1 })
+    await addToQueue(kv, '1v1', {
+      playerId: 'target-host',
+      displayName: 'Target Host',
+      avatarUrl: null,
+      joinedAt: Date.now() + 1,
+    })
     const populatedSource = await setLobbyMemberPlayerIds(kv, sourceLobby.id, ['host-1'], sourceLobby)
     await setLobbySlots(kv, sourceLobby.id, ['host-1', null], populatedSource ?? sourceLobby)
 
-    const selected = await selectActivityTargetForUser(undefined, 'secret', kv, 'channel-1', 'host-1', {
-      kind: 'lobby',
-      id: targetLobby.id,
-    }, activityRuntimeOptions(kv))
+    const selected = await selectActivityTargetForUser(
+      'secret',
+      kv,
+      'channel-1',
+      'host-1',
+      {
+        kind: 'lobby',
+        id: targetLobby.id,
+      },
+      activityRuntimeOptions(kv),
+    )
 
     expect(selected.ok).toBe(true)
     if (!selected.ok) return
@@ -1229,16 +1374,38 @@ describe('activity target selection', () => {
       messageId: 'message-target',
     })
 
-    await addToQueue(kv, '1v1', { playerId: 'source-host', displayName: 'Source Host', avatarUrl: null, joinedAt: Date.now() })
-    await addToQueue(kv, '1v1', { playerId: 'player-1', displayName: 'Player One', avatarUrl: null, joinedAt: Date.now() + 1 })
-    await addToQueue(kv, '1v1', { playerId: 'target-host', displayName: 'Target Host', avatarUrl: null, joinedAt: Date.now() + 2 })
+    await addToQueue(kv, '1v1', {
+      playerId: 'source-host',
+      displayName: 'Source Host',
+      avatarUrl: null,
+      joinedAt: Date.now(),
+    })
+    await addToQueue(kv, '1v1', {
+      playerId: 'player-1',
+      displayName: 'Player One',
+      avatarUrl: null,
+      joinedAt: Date.now() + 1,
+    })
+    await addToQueue(kv, '1v1', {
+      playerId: 'target-host',
+      displayName: 'Target Host',
+      avatarUrl: null,
+      joinedAt: Date.now() + 2,
+    })
     const populatedSource = await setLobbyMemberPlayerIds(kv, sourceLobby.id, ['source-host', 'player-1'], sourceLobby)
     await setLobbySlots(kv, sourceLobby.id, ['source-host', 'player-1'], populatedSource ?? sourceLobby)
 
-    const selected = await selectActivityTargetForUser(undefined, 'secret', kv, 'channel-1', 'player-1', {
-      kind: 'lobby',
-      id: targetLobby.id,
-    }, activityRuntimeOptions(kv))
+    const selected = await selectActivityTargetForUser(
+      'secret',
+      kv,
+      'channel-1',
+      'player-1',
+      {
+        kind: 'lobby',
+        id: targetLobby.id,
+      },
+      activityRuntimeOptions(kv),
+    )
 
     expect(selected.ok).toBe(true)
     if (!selected.ok) return
@@ -1256,32 +1423,142 @@ describe('activity target selection', () => {
 })
 
 describe('browser context routes', () => {
+  test('account bootstrap opens private lobbies for spectators and moderators', async () => {
+    const { kv } = createTrackedKv()
+    const app = new Hono<Env>()
+    app.use('*', async (c, next) => {
+      c.set('accountIdentity', {
+        accountId: 'account-uuid',
+        userId: c.req.header('test-player') ?? 'spectator',
+        displayName: 'Player',
+        avatarUrl: null,
+        guildId: null,
+        guildPermissions: null,
+        appModerator: c.req.header('test-moderator') === 'true',
+      })
+      await next()
+    })
+    registerActivityRoutes(app)
+    const lobby = await createLobby(kv, { mode: '1v1', hostId: 'host', channelId: 'channel', messageId: 'message' })
+    await setLobbyDraftConfig(kv, lobby.id, { ...lobby.draftConfig, closed: true }, lobby)
+    const env = { ...buildEnv(kv), ALLOWED_DISCORD_GUILD_ID: undefined, ACTIVITY_PUBLIC_ORIGIN: undefined }
+    for (const moderator of ['false', 'true']) {
+      const response = await app.request(
+        `/api/activity/session/${lobby.id}`,
+        { headers: { 'test-moderator': moderator } },
+        env,
+      )
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({ status: 'available', sessionId: lobby.id })
+    }
+    const member = await app.request(`/api/activity/session/${lobby.id}`, { headers: { 'test-player': 'host' } }, env)
+    expect(member.status).toBe(200)
+    expect(await member.json()).toMatchObject({ status: 'available', sessionId: lobby.id })
+    const indexedOnly = await app.request(`/api/activity/session/${lobby.id}`, {}, { ...env, SessionDO: undefined })
+    expect(indexedOnly.status).toBe(503)
+  })
+
+  test('verified standalone accounts open a session without guild membership or legacy browser enablement', async () => {
+    const { kv } = createTrackedKv()
+    const app = new Hono<Env>()
+    app.use('*', async (c, next) => {
+      c.set('accountIdentity', {
+        accountId: 'account',
+        userId: 'spectator',
+        displayName: 'Player',
+        avatarUrl: null,
+        guildId: null,
+        guildPermissions: null,
+        appModerator: false,
+      })
+      await next()
+    })
+    registerActivityRoutes(app as any)
+    const lobby = await createLobby(kv, {
+      mode: '1v1',
+      guildId: '999999999999999999',
+      hostId: 'host',
+      channelId: 'channel',
+      messageId: 'message',
+    })
+    const env = { ...buildEnv(kv), ALLOWED_DISCORD_GUILD_ID: undefined, ACTIVITY_PUBLIC_ORIGIN: undefined }
+    const response = await app.request(`/api/activity/session/${lobby.id}`, {}, env)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ sessionId: lobby.id, status: 'available' })
+  })
+
+  test('account channel bootstrap stays within the existing Discord feed guild', async () => {
+    const { kv } = createTrackedKv()
+    const app = new Hono<Env>()
+    app.use('*', async (c, next) => {
+      c.set('accountIdentity', {
+        accountId: 'account-uuid',
+        userId: 'spectator',
+        displayName: 'Player',
+        avatarUrl: null,
+        guildId: null,
+        guildPermissions: null,
+        appModerator: false,
+      })
+      await next()
+    })
+    registerActivityRoutes(app)
+    const allowed = await createLobby(kv, {
+      mode: '1v1',
+      hostId: 'host',
+      guildId: '111111111111111111',
+      channelId: 'shared-channel',
+      messageId: 'first',
+    })
+    await createLobby(kv, {
+      mode: '1v1',
+      hostId: 'other-host',
+      guildId: '999999999999999999',
+      channelId: 'shared-channel',
+      messageId: 'second',
+    })
+    const response = await app.request('/api/activity/channel/shared-channel', {}, buildEnv(kv))
+    expect(response.status).toBe(200)
+    expect((await response.json<any>()).snapshot.options.map((option: any) => option.lobbyId)).toEqual([allowed.id])
+    const guildless = await app.request(
+      '/api/activity/channel/shared-channel',
+      {},
+      { ...buildEnv(kv), ALLOWED_DISCORD_GUILD_ID: undefined },
+    )
+    expect((await guildless.json<any>()).snapshot.options).toEqual([])
+  })
   test('materializes a direct open session without launch or follow-target state', async () => {
     const { kv } = createTrackedKv()
     const app = new Hono()
     registerActivityRoutes(app as any)
     const lobby = await createLobby(kv, {
       mode: '2v2',
-      guildId: '9108888884804558460',
+      guildId: '111111111111111111',
       hostId: 'host-1',
       channelId: 'channel-1',
       messageId: 'message-1',
     })
     await addToQueue(kv, '2v2', { playerId: 'host-1', displayName: 'Host', avatarUrl: null, joinedAt: 1 })
 
-    const response = await app.request(`/api/activity/session/${lobby.id}`, {
-      headers: buildAuthHeaders('spectator-1'),
-    }, buildEnv(kv))
+    const response = await app.request(
+      `/api/activity/session/${lobby.id}`,
+      {
+        headers: buildAuthHeaders('spectator-1'),
+      },
+      buildEnv(kv),
+    )
 
     expect(response.status).toBe(200)
     const context = await response.json<any>()
-    expect(context).toEqual(expect.objectContaining({
-      status: 'available',
-      sessionId: lobby.id,
-      matchId: null,
-      phase: 'open',
-      selection: expect.objectContaining({ kind: 'lobby' }),
-    }))
+    expect(context).toEqual(
+      expect.objectContaining({
+        status: 'available',
+        sessionId: lobby.id,
+        matchId: null,
+        phase: 'open',
+        selection: expect.objectContaining({ kind: 'lobby' }),
+      }),
+    )
   })
 
   test('filters channel and direct contexts to the configured guild', async () => {
@@ -1289,18 +1566,34 @@ describe('browser context routes', () => {
     const app = new Hono()
     registerActivityRoutes(app as any)
     const allowed = await createLobby(kv, {
-      mode: '1v1', guildId: '9108888884804558460', hostId: 'allowed-host', channelId: 'channel-shared', messageId: 'allowed-message',
+      mode: '1v1',
+      guildId: '111111111111111111',
+      hostId: 'allowed-host',
+      channelId: 'channel-shared',
+      messageId: 'allowed-message',
     })
     const denied = await createLobby(kv, {
-      mode: '1v1', guildId: '999999999999999999', hostId: 'denied-host', channelId: 'channel-shared', messageId: 'denied-message',
+      mode: '1v1',
+      guildId: '999999999999999999',
+      hostId: 'denied-host',
+      channelId: 'channel-shared',
+      messageId: 'denied-message',
     })
 
-    const channelResponse = await app.request('/api/activity/channel/channel-shared', { headers: buildAuthHeaders('spectator') }, buildEnv(kv))
+    const channelResponse = await app.request(
+      '/api/activity/channel/channel-shared',
+      { headers: buildAuthHeaders('spectator') },
+      buildEnv(kv),
+    )
     expect(channelResponse.status).toBe(200)
     const channel = await channelResponse.json<any>()
     expect(channel.snapshot.options.map((option: any) => option.lobbyId)).toEqual([allowed.id])
 
-    const deniedResponse = await app.request(`/api/activity/session/${denied.id}`, { headers: buildAuthHeaders('spectator') }, buildEnv(kv))
+    const deniedResponse = await app.request(
+      `/api/activity/session/${denied.id}`,
+      { headers: buildAuthHeaders('spectator') },
+      buildEnv(kv),
+    )
     expect(deniedResponse.status).toBe(403)
   })
 
@@ -1309,26 +1602,41 @@ describe('browser context routes', () => {
     const app = new Hono()
     registerActivityRoutes(app as any)
     const lobby = await createLobby(kv, {
-      mode: '1v1', guildId: '9108888884804558460', hostId: 'host-1', channelId: 'channel-1', messageId: 'message-1',
+      mode: '1v1',
+      guildId: '111111111111111111',
+      hostId: 'host-1',
+      channelId: 'channel-1',
+      messageId: 'message-1',
     })
     const db = createDbFromRuntime(kv)
-    await db.update(sessionDirectory).set({ phase: 'active', matchId: 'different-match-id', version: 2 }).where(eq(sessionDirectory.sessionId, lobby.id))
+    await db
+      .update(sessionDirectory)
+      .set({ phase: 'active', matchId: 'different-match-id', version: 2 })
+      .where(eq(sessionDirectory.sessionId, lobby.id))
     const env = { ...buildEnv(kv), SessionDO: undefined }
 
-    const response = await app.request(`/api/activity/session/${lobby.id}`, { headers: buildAuthHeaders('spectator') }, env)
+    const response = await app.request(
+      `/api/activity/session/${lobby.id}`,
+      { headers: buildAuthHeaders('spectator') },
+      env,
+    )
     expect(response.status).toBe(200)
     const context = await response.json<any>()
     expect(context.sessionId).toBe(lobby.id)
     expect(context.matchId).toBe('different-match-id')
     expect(context.selection.matchId).toBe('different-match-id')
-    await expect(verifySessionAccessToken('secret', context.selection.sessionAccessToken, {
-      sessionId: lobby.id,
-      userId: 'spectator',
-    })).resolves.not.toBeNull()
-    await expect(verifySessionAccessToken('secret', context.selection.sessionAccessToken, {
-      sessionId: 'different-match-id',
-      userId: 'spectator',
-    })).resolves.toBeNull()
+    await expect(
+      verifySessionAccessToken('secret', context.selection.sessionAccessToken, {
+        sessionId: lobby.id,
+        userId: 'spectator',
+      }),
+    ).resolves.not.toBeNull()
+    await expect(
+      verifySessionAccessToken('secret', context.selection.sessionAccessToken, {
+        sessionId: 'different-match-id',
+        userId: 'spectator',
+      }),
+    ).resolves.toBeNull()
   })
 })
 
@@ -1356,7 +1664,7 @@ function buildEnv(kv: KVNamespace) {
       DISCORD_TOKEN: 'token',
       CIVUP_SECRET: 'secret',
       ACTIVITY_PUBLIC_ORIGIN: 'https://activity.example.com',
-      ALLOWED_DISCORD_GUILD_ID: '9108888884804558460',
+      ALLOWED_DISCORD_GUILD_ID: '111111111111111111',
     }),
     KV: browserKv,
   } as any
@@ -1364,7 +1672,12 @@ function buildEnv(kv: KVNamespace) {
 
 function activityRuntimeOptions(kv: KVNamespace) {
   const runtime = getExistingTestLobbyRuntime(kv)
-  return { db: runtime.d1, sessionNamespace: runtime.sessionNamespace, activityNamespace: getTestActivityNamespace(kv), internalSecret: 'secret' }
+  return {
+    db: runtime.d1,
+    sessionNamespace: runtime.sessionNamespace,
+    activityNamespace: getTestActivityNamespace(kv),
+    internalSecret: 'secret',
+  }
 }
 
 function getTestActivityNamespace(kv: KVNamespace): DurableObjectNamespace {
@@ -1381,10 +1694,16 @@ function getTestActivityNamespace(kv: KVNamespace): DurableObjectNamespace {
       return {
         async fetch(input: RequestInfo | URL, init?: RequestInit) {
           const request = input instanceof Request ? input : new Request(input, init)
-          if (request.headers.get(PARTYSERVER_ROOM_HEADER) !== roomId || request.headers.get(PARTYSERVER_NAMESPACE_HEADER) !== 'activity') {
+          if (
+            request.headers.get(PARTYSERVER_ROOM_HEADER) !== roomId ||
+            request.headers.get(PARTYSERVER_NAMESPACE_HEADER) !== 'activity'
+          ) {
             return new Response('Missing namespace or room headers', { status: 500 })
           }
-          if (request.method === 'GET') return new Response(JSON.stringify({ target: rooms.get(roomId) ?? null }), { headers: { 'Content-Type': 'application/json' } })
+          if (request.method === 'GET')
+            return new Response(JSON.stringify({ target: rooms.get(roomId) ?? null }), {
+              headers: { 'Content-Type': 'application/json' },
+            })
           if (request.method === 'DELETE') {
             rooms.set(roomId, null)
             return new Response(JSON.stringify({ ok: true }), { headers: { 'Content-Type': 'application/json' } })
@@ -1402,52 +1721,44 @@ function getTestActivityNamespace(kv: KVNamespace): DurableObjectNamespace {
   return namespace
 }
 
-function createDbFromRuntime(kv: KVNamespace) {
-  return getExistingTestLobbyRuntime(kv).db
+function countRecordReads(namespace: DurableObjectNamespace, reads: string[], failOnceId: string | null) {
+  return {
+    idFromName: (name: string) => namespace.idFromName(name),
+    get(id: DurableObjectId) {
+      const stub = namespace.get(id)
+      return {
+        async fetch(input: RequestInfo | URL, init?: RequestInit) {
+          const request = input instanceof Request ? input : new Request(input, init)
+          if (new URL(request.url).pathname === '/record') {
+            reads.push(String(id))
+            if (String(id) === failOnceId && reads.filter(read => read === failOnceId).length === 1)
+              throw new Error('Record read failed')
+          }
+          return stub.fetch(request)
+        },
+      } as DurableObjectStub
+    },
+  } as unknown as DurableObjectNamespace
 }
 
-function buildDb(
-  liveMatches:
-    | string[]
-    | {
-      liveMatchPlayerIds?: string[] | null
-      liveMatchIds?: string[] | null
-    }
-    | null,
-): D1Database {
-  if (liveMatches == null) return {} as D1Database
-
-  const config = Array.isArray(liveMatches)
-    ? { liveMatchPlayerIds: liveMatches, liveMatchIds: [] }
-    : liveMatches
-  const livePlayerIdSet = new Set(config.liveMatchPlayerIds ?? [])
-  const liveMatchIdSet = new Set(config.liveMatchIds ?? [])
-
+function beforeRecordRead(namespace: DurableObjectNamespace, run: () => Promise<void>) {
   return {
-    prepare(query?: string) {
+    idFromName: (name: string) => namespace.idFromName(name),
+    get(id: DurableObjectId) {
+      const stub = namespace.get(id)
       return {
-        bind(...values: unknown[]) {
-          return {
-            async all() {
-              if (typeof query === 'string' && query.includes('FROM matches') && query.includes('WHERE id IN')) {
-                return {
-                  results: values
-                    .filter((value): value is string => typeof value === 'string' && liveMatchIdSet.has(value))
-                    .map(id => ({ id })),
-                }
-              }
-
-              return {
-                results: values
-                  .filter((value): value is string => typeof value === 'string' && livePlayerIdSet.has(value))
-                  .map(playerId => ({ playerId, matchId: `match:${playerId}` })),
-              }
-            },
-          }
+        async fetch(input: RequestInfo | URL, init?: RequestInit) {
+          const request = input instanceof Request ? input : new Request(input, init)
+          if (new URL(request.url).pathname === '/record') await run()
+          return stub.fetch(request)
         },
-      }
+      } as DurableObjectStub
     },
-  } as D1Database
+  } as unknown as DurableObjectNamespace
+}
+
+function createDbFromRuntime(kv: KVNamespace) {
+  return getExistingTestLobbyRuntime(kv).db
 }
 
 function buildAuthHeaders(userId: string): HeadersInit {

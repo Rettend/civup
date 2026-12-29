@@ -1,8 +1,11 @@
 import { createActivitySession } from '@civup/utils'
+import { BROWSER_SESSION_COOKIE } from './account-proxy.ts'
 import { exchangeDiscordAuthorizationCode, loadDiscordIdentity } from './discord-auth.ts'
 
-export const BROWSER_SESSION_COOKIE = '__Host-civup-session'
+export { BROWSER_SESSION_COOKIE }
+
 export const OAUTH_TRANSACTION_COOKIE = '__Host-civup-oauth'
+const ACCOUNT_SESSION_COOKIE = '__gau-session-token'
 export const BROWSER_SESSION_MAX_AGE_SECONDS = 8 * 60 * 60
 export const OAUTH_TRANSACTION_MAX_AGE_SECONDS = 10 * 60
 
@@ -30,10 +33,18 @@ interface OAuthTransaction {
   exp: number
 }
 
+const EXPIRED_SIGN_IN = 'This sign-in took too long or was started in another tab. Sign in again.'
+const FAILED_SIGN_IN = 'Discord did not finish signing you in. Try again.'
+const SIGN_IN_PAGE_STYLE =
+  'body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#111318;color:#e8e6e3;font:16px/1.5 system-ui,sans-serif}main{max-width:28rem;padding:2rem;text-align:center}h1{font-size:1.4rem;margin:0 0 .75rem}a{display:inline-block;margin-top:.5rem;padding:.6rem 1.1rem;border-radius:.4rem;background:#5865f2;color:#fff;text-decoration:none;font-weight:600}'
+
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
-export async function handleBrowserOAuthRequest(request: Request, env: BrowserAuthEnvironment): Promise<Response | null> {
+export async function handleBrowserOAuthRequest(
+  request: Request,
+  env: BrowserAuthEnvironment,
+): Promise<Response | null> {
   const url = new URL(request.url)
   if (url.pathname === '/api/auth/discord' && request.method === 'GET') return startBrowserOAuth(request, env)
   if (url.pathname === '/api/auth/discord/callback' && request.method === 'GET') return finishBrowserOAuth(request, env)
@@ -79,8 +90,7 @@ export function validateBrowserReturnPath(value: string | null): string | null {
     const url = new URL(value, 'https://civup.invalid')
     if (url.origin !== 'https://civup.invalid' || !url.pathname.startsWith('/web/')) return null
     return `${url.pathname}${url.search}${url.hash}`
-  }
-  catch {
+  } catch {
     return null
   }
 }
@@ -93,7 +103,8 @@ async function startBrowserOAuth(request: Request, env: BrowserAuthEnvironment):
 
   const requestUrl = new URL(request.url)
   const returnTo = validateBrowserReturnPath(requestUrl.searchParams.get('returnTo'))
-  if (!returnTo) return json({ error: 'returnTo must be a local /web/ path' }, 400)
+  if (!returnTo)
+    return signInPage('This sign-in link does not work. Open the lobby link from Discord again.', null, 400)
 
   const state = randomBase64Url(32)
   const verifier = randomBase64Url(48)
@@ -134,11 +145,11 @@ async function finishBrowserOAuth(request: Request, env: BrowserAuthEnvironment)
   const url = new URL(request.url)
   const transaction = await verifyTransaction(config.secret, readCookie(request, OAUTH_TRANSACTION_COOKIE))
   const returnTo = transaction?.returnTo ?? '/web/'
-  if (!transaction) return oauthError('This sign-in request is missing, expired, or invalid.', returnTo)
-  if (!safeEqual(transaction.state, url.searchParams.get('state') ?? '')) return oauthError('Discord sign-in state did not match.', returnTo)
+  if (!transaction || !safeEqual(transaction.state, url.searchParams.get('state') ?? ''))
+    return oauthError(EXPIRED_SIGN_IN, returnTo)
   if (url.searchParams.has('error')) return oauthError('Discord sign-in was cancelled.', returnTo)
   const code = url.searchParams.get('code')?.trim() ?? ''
-  if (!code) return oauthError('Discord did not return an authorization code.', returnTo)
+  if (!code) return oauthError(FAILED_SIGN_IN, returnTo)
 
   try {
     const token = await exchangeDiscordAuthorizationCode(env, {
@@ -148,30 +159,50 @@ async function finishBrowserOAuth(request: Request, env: BrowserAuthEnvironment)
     })
     if (!token.ok) {
       console.error('[browser-auth] Discord token exchange failed', { status: token.status, detail: token.detail })
-      return oauthError('Discord sign-in could not be completed.', returnTo)
+      return oauthError(FAILED_SIGN_IN, returnTo)
     }
     const identity = await loadDiscordIdentity(token.accessToken, config.guildId)
-    if (!identity.ok) return oauthError(identity.status === 403 ? 'You must be a member of the configured Discord server.' : 'Discord membership could not be verified.', returnTo)
+    if (!identity.ok) {
+      if (identity.status !== 403) console.error('[browser-auth] Discord membership check failed', identity.error)
+      return oauthError(
+        identity.status === 403
+          ? 'Only members of the Discord server can play here. Join the server, then sign in again.'
+          : 'Could not check your Discord server membership. Try again.',
+        returnTo,
+      )
+    }
 
-    const session = await createActivitySession(config.secret, identity)
+    const session = await createActivitySession(config.secret, {
+      userId: identity.userId,
+      displayName: identity.displayName,
+      avatarUrl: identity.avatarUrl,
+      guildId: identity.guildId,
+      guildPermissions: identity.guildPermissions,
+    })
     const headers = new Headers({ 'Location': returnTo, 'Cache-Control': 'no-store' })
     headers.append('Set-Cookie', browserSessionCookie(session))
     headers.append('Set-Cookie', clearTransactionCookie())
+    // A leftover website account cookie would otherwise take precedence over this sign-in.
+    if (readCookie(request, ACCOUNT_SESSION_COOKIE) !== null)
+      headers.append('Set-Cookie', `${ACCOUNT_SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`)
     return new Response(null, { status: 303, headers })
-  }
-  catch (error) {
+  } catch (error) {
     console.error('[browser-auth] callback failed', error)
-    return oauthError('Discord sign-in could not be completed.', returnTo)
+    return oauthError(FAILED_SIGN_IN, returnTo)
   }
 }
 
 function canonicalRedirect(request: Request, config: BrowserAccessConfiguration): Response | null {
   const url = new URL(request.url)
   const canonical = new URL(config.origin)
-  if (url.origin === config.origin || (url.host === canonical.host && canonical.protocol === 'https:' && isForwardedHttps(request))) return null
+  if (
+    url.origin === config.origin ||
+    (url.host === canonical.host && canonical.protocol === 'https:' && isForwardedHttps(request))
+  )
+    return null
   return new Response(null, {
     status: 307,
-    headers: { Location: `${config.origin}${url.pathname}${url.search}`, 'Cache-Control': 'no-store' },
+    headers: { 'Location': `${config.origin}${url.pathname}${url.search}`, 'Cache-Control': 'no-store' },
   })
 }
 
@@ -183,34 +214,34 @@ function isForwardedHttps(request: Request): boolean {
   if (!visitor) return false
   try {
     return (JSON.parse(visitor) as { scheme?: unknown }).scheme === 'https'
-  }
-  catch {
+  } catch {
     return false
   }
 }
 
 function oauthError(message: string, returnTo: string): Response {
   const retryPath = validateBrowserReturnPath(returnTo) ?? '/web/'
-  const retry = `/api/auth/discord?returnTo=${encodeURIComponent(retryPath)}`
-  const body = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Sign-in failed</title><body><main><h1>Sign-in failed</h1><p>${escapeHtml(message)}</p><p><a href="${escapeHtml(retry)}">Try Discord sign-in again</a></p></main></body></html>`
+  return signInPage(message, `/api/auth/discord?returnTo=${encodeURIComponent(retryPath)}`, 400)
+}
+
+function signInPage(message: string, retry: string | null, status: number): Response {
+  const action = retry ? `<p><a href="${escapeHtml(retry)}">Sign in with Discord again</a></p>` : ''
+  const body = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Could not sign in</title><style>${SIGN_IN_PAGE_STYLE}</style><body><main><h1>Could not sign in</h1><p>${escapeHtml(message)}</p>${action}</main></body></html>`
   return new Response(body, {
-    status: 400,
+    status,
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store',
-      'Content-Security-Policy': "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      'Content-Security-Policy':
+        "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
       'Referrer-Policy': 'no-referrer',
-      'Set-Cookie': clearTransactionCookie(),
+      ...(retry ? { 'Set-Cookie': clearTransactionCookie() } : {}),
     },
   })
 }
 
 function unavailableResponse(): Response {
-  return json({ error: 'Browser access is disabled or not configured' }, 503)
-}
-
-function json(value: unknown, status: number): Response {
-  return new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } })
+  return signInPage('Signing in from a web browser is not available right now.', null, 503)
 }
 
 function transactionCookie(value: string): string {
@@ -232,18 +263,20 @@ async function verifyTransaction(secret: string, value: string | null): Promise<
   if (!payload || !signature || extra || !safeEqual(signature, await hmac(secret, payload))) return null
   try {
     const parsed = JSON.parse(decoder.decode(fromBase64Url(payload))) as Partial<OAuthTransaction>
-    if (typeof parsed.state !== 'string' || typeof parsed.verifier !== 'string' || typeof parsed.exp !== 'number') return null
+    if (typeof parsed.state !== 'string' || typeof parsed.verifier !== 'string' || typeof parsed.exp !== 'number')
+      return null
     const returnTo = validateBrowserReturnPath(typeof parsed.returnTo === 'string' ? parsed.returnTo : null)
     if (!returnTo || parsed.exp <= Date.now()) return null
     return { state: parsed.state, verifier: parsed.verifier, returnTo, exp: parsed.exp }
-  }
-  catch {
+  } catch {
     return null
   }
 }
 
 async function hmac(secret: string, value: string): Promise<string> {
-  const key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  const key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, [
+    'sign',
+  ])
   return base64Url(new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(value))))
 }
 
@@ -265,7 +298,7 @@ function base64Url(bytes: Uint8Array): string {
 
 function fromBase64Url(value: string): Uint8Array {
   const normalized = value.replace(/-/g, '+').replace(/_/g, '/')
-  const padded = normalized + '='.repeat((4 - normalized.length % 4) % 4)
+  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4)
   return Uint8Array.from(atob(padded), char => char.charCodeAt(0))
 }
 
@@ -281,10 +314,10 @@ function safeEqual(left: string, right: string): boolean {
 function normalizeOrigin(value: string | undefined): string | null {
   try {
     const url = new URL(value?.trim() ?? '')
-    if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash) return null
+    if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash)
+      return null
     return url.origin
-  }
-  catch {
+  } catch {
     return null
   }
 }
@@ -295,5 +328,8 @@ function normalizeDiscordId(value: string | undefined): string | null {
 }
 
 function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char)
+  return value.replace(
+    /[&<>"']/g,
+    char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char,
+  )
 }

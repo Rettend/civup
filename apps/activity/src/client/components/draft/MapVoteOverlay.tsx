@@ -1,25 +1,28 @@
-import type { MapVoteMapOption } from '@civup/game'
-import type { JSXElement } from 'solid-js'
-import { MAP_VOTE_MAPS } from '@civup/game'
-import { For, Show } from 'solid-js'
+import type { MapScriptId, MapVoteMapOption, MapVotePosition } from '@civup/game'
+import { createMemo, For, Show } from 'solid-js'
+import { getMapVotePositions, getMapVoteTiles, MAP_SCRIPT_BY_ID, MAX_MAP_VOTE_MAP_PICKS } from '@civup/game'
+import { t } from '~/client/client/i18n'
 import { resolveAssetUrl } from '~/client/lib/asset-url'
 import { cn } from '~/client/lib/css'
 import {
   confirmMapVote,
+  currentMode,
   draftStore,
+  getNextMapVoteSelection,
   gridExpanded,
   gridOpen,
-  isMobileLayout,
   mapVoteHasConfirmed,
   mapVotePhase,
   mapVoteReadyToConfirm,
-  mapVoteSelectedMaps,
+  mapVotePicks,
+  sendMapVoteSelection,
   setGridExpanded,
   setGridOpen,
   toggleMapVoteSelectedMap,
 } from '~/client/stores'
-
-const MAPS_WITH_RANDOM_FIRST = [...MAP_VOTE_MAPS].sort((left, right) => Number(right.id === 'random') - Number(left.id === 'random'))
+import { Button, Tabs } from '../ui'
+import { MapVoteBadges } from './MapVoteBadges'
+import './map-vote.css'
 
 export function MapVoteOverlay() {
   return (
@@ -32,13 +35,11 @@ export function MapVoteOverlay() {
             gridExpanded() ? 'items-stretch top-3' : 'items-end top-6',
           )}
         >
-          <div class={cn(
-            'pointer-events-auto relative z-30',
-            isMobileLayout()
-              ? 'w-[min(calc(100vw-1rem),32rem)]'
-              : 'w-[min(calc(100vw-1.5rem),52rem)] xl:w-fit xl:max-w-[calc(100vw-1.5rem)]',
-            gridExpanded() && 'h-full',
-          )}
+          <div
+            class={cn(
+              'pointer-events-auto relative z-30 w-full max-w-[73.125rem] mx-2 max-h-full flex',
+              gridExpanded() && 'h-full',
+            )}
           >
             <VotePanel />
           </div>
@@ -48,20 +49,47 @@ export function MapVoteOverlay() {
   )
 }
 
-function MapVotePanelFrame(props: { children: JSXElement, footer?: JSXElement, footerClass?: string, bodyClass?: string }) {
-  const expandLabel = () => gridExpanded() ? 'Restore map vote size' : 'Expand map vote'
+function VotePanel() {
+  const picks = createMemo(mapVotePicks)
+  const disabled = () => draftStore.seatIndex == null || mapVoteHasConfirmed()
+  const expandLabel = () => (gridExpanded() ? 'Restore map vote size' : 'Expand map vote')
+  const adjustableMaps = createMemo(() =>
+    picks()
+      .map(pick => pick.map)
+      .filter(map => getMapVotePositions(map, currentMode()).length > 1),
+  )
+
+  const panelSlots = createMemo<Map<MapScriptId, number>>(previous => {
+    const maps = adjustableMaps()
+    const slots = new Map<MapScriptId, number>()
+    let next = 1
+    for (const [index, map] of maps.entries()) {
+      // Keep surviving panels in place unless a later rank needs the space.
+      const last = MAX_MAP_VOTE_MAP_PICKS - maps.length + index + 1
+      const slot = Math.min(last, Math.max(next, previous?.get(map) ?? next))
+      slots.set(map, slot)
+      next = slot + 1
+    }
+    return slots
+  })
+
+  function choosePosition(map: MapScriptId, position: MapVotePosition) {
+    const next = getNextMapVoteSelection({
+      maps: picks().map(pick => (pick.map === map ? { map, position } : pick)),
+    })
+    if (next?.changed) sendMapVoteSelection(next.selection)
+  }
 
   return (
     <div
       class={cn(
-        'anim-overlay-in relative z-10 flex w-full flex-col overflow-hidden rounded-lg border border-border bg-bg-subtle shadow-2xl grid-panel-glow',
-        gridExpanded() ? 'h-full' : 'max-h-[50vh] sm:max-h-[56vh] lg:max-h-[62vh] xl:max-h-[68vh]',
+        'map-vote-panel anim-overlay-in grid-panel-glow flex w-full flex-col overflow-hidden rounded-lg border border-border bg-bg-subtle shadow-2xl',
+        gridExpanded() ? 'h-full' : 'max-h-full',
       )}
     >
-      <div class="px-3 pb-3 pt-2 border-b border-border-subtle flex shrink-0 items-center justify-between">
+      <div class="map-vote-header px-3 py-2 border-b border-border-subtle flex shrink-0 items-center justify-between">
         <button
-          class="text-fg-subtle shrink-0 cursor-pointer hover:text-fg-muted"
-          title={expandLabel()}
+          class="text-fg-subtle p-1 cursor-pointer hover:text-fg-muted"
           aria-label={expandLabel()}
           onClick={() => setGridExpanded(prev => !prev)}
         >
@@ -69,89 +97,79 @@ function MapVotePanelFrame(props: { children: JSXElement, footer?: JSXElement, f
             <div class="i-ph-caret-line-down-bold text-sm" />
           </Show>
         </button>
-
+        <div class="text-sm text-fg font-semibold">{t('map')}</div>
         <button
-          class="text-fg-subtle shrink-0 cursor-pointer hover:text-fg-muted"
-          title="Close map vote"
+          class="text-fg-subtle p-1 cursor-pointer hover:text-fg-muted"
           aria-label="Close map vote"
           onClick={() => setGridOpen(false)}
         >
           <div class="i-ph-x-bold text-sm" />
         </button>
       </div>
-
-      <div class={cn('px-4 pb-4 pt-3 min-h-0 flex-1', props.bodyClass)}>
-        {props.children}
+      <div class="map-vote-grid flex-1 min-h-0 overflow-y-auto">
+        <For each={getMapVoteTiles(currentMode())}>
+          {option => {
+            const rank = () => picks().findIndex(pick => pick.map === option.id) + 1
+            return (
+              <MapVoteOptionCard
+                option={option}
+                rank={rank()}
+                selected={rank() > 0}
+                position={picks()[rank() - 1]?.position}
+                disabled={disabled()}
+                onSelect={() => toggleMapVoteSelectedMap(option.id)}
+              />
+            )
+          }}
+        </For>
       </div>
-
-      <Show when={props.footer != null}>
-        <div class={cn('px-4 py-3 border-t border-border-subtle flex items-center justify-center shrink-0', props.footerClass)}>
-          {props.footer}
-        </div>
-      </Show>
-    </div>
-  )
-}
-
-function VotePanel() {
-  const canVote = () => draftStore.seatIndex != null
-  const isRevealing = () => mapVotePhase() === 'reveal'
-
-  return (
-    <MapVotePanelFrame
-      bodyClass="overflow-y-auto overflow-x-hidden"
-      footerClass={isRevealing() ? 'h-0 overflow-hidden border-t-0 py-0' : ''}
-      footer={(
-        <button
-          type="button"
-          class={cn(
-            'rounded px-4 py-1.5 text-sm font-semibold transition-colors',
-            isRevealing() && 'pointer-events-none opacity-0',
-            mapVoteReadyToConfirm() && canVote()
-              ? 'bg-accent text-black cursor-pointer hover:bg-accent/80'
-              : 'bg-accent/20 text-accent/50 cursor-default',
-          )}
-          disabled={isRevealing() || !mapVoteReadyToConfirm() || !canVote()}
+      <div class="map-vote-footer border-t border-border-subtle flex shrink-0 items-center justify-center">
+        <Show when={currentMode() !== 'ffa'}>
+          <div class="map-vote-positions" role="group" aria-label={t('team_spawns')}>
+            <For each={adjustableMaps()}>
+              {map => {
+                const tile = MAP_SCRIPT_BY_ID[map]
+                const rank = () => picks().findIndex(pick => pick.map === map) + 1
+                const options = createMemo(() =>
+                  getMapVotePositions(map, currentMode()).map(option => ({ value: option.id, label: option.name })),
+                )
+                return (
+                  <div class="map-vote-position" style={{ '--panel-slot': panelSlots().get(map) }}>
+                    <div class="text-xs text-fg font-semibold flex gap-1.5 items-center">
+                      <span class="text-accent rounded bg-accent/15 inline-grid h-4 w-4 place-items-center">
+                        {rank()}
+                      </span>
+                      {tile.name}
+                      <Show when={tile.hint}>
+                        <span class="text-fg-muted font-medium">{tile.hint}</span>
+                      </Show>
+                    </div>
+                    <Tabs<MapVotePosition>
+                      ariaLabel={[tile.name, tile.hint].filter(Boolean).join(' ')}
+                      options={options()}
+                      value={() => picks()[rank() - 1]?.position ?? 'standard'}
+                      disabled={disabled}
+                      onChange={position => choosePosition(map, position)}
+                    />
+                  </div>
+                )
+              }}
+            </For>
+          </div>
+        </Show>
+        <Button
+          variant="primary"
+          disabled={!mapVoteReadyToConfirm() || disabled()}
           onClick={() => {
             if (confirmMapVote()) setGridOpen(false)
           }}
         >
-          <Show when={!mapVoteHasConfirmed()} fallback="Vote Submitted">Confirm Vote</Show>
-        </button>
-      )}
-    >
-      <MapColumn disabled={!canVote() || mapVoteHasConfirmed()} />
-    </MapVotePanelFrame>
-  )
-}
-
-function MapOptionSection(props: { title: string, gridClass: string, children: JSXElement }) {
-  return (
-    <div class="flex flex-col gap-2">
-      <div class="text-sm text-white leading-none font-semibold px-1">{props.title}</div>
-      <div class={cn('pr-1', props.gridClass)}>{props.children}</div>
+          <Show when={!mapVoteHasConfirmed()} fallback="Vote Submitted">
+            Confirm Vote
+          </Show>
+        </Button>
+      </div>
     </div>
-  )
-}
-
-function MapColumn(props: { disabled: boolean }) {
-  return (
-    <MapOptionSection
-      title="Map"
-      gridClass="flex flex-wrap content-start justify-start gap-2"
-    >
-      <For each={MAPS_WITH_RANDOM_FIRST}>
-        {option => (
-          <MapVoteOptionCard
-            option={option}
-            rank={mapVoteSelectedMaps().indexOf(option.id) + 1}
-            selected={mapVoteSelectedMaps().includes(option.id)}
-            disabled={props.disabled}
-            onSelect={() => toggleMapVoteSelectedMap(option.id)}
-          />
-        )}
-      </For>
-    </MapOptionSection>
   )
 }
 
@@ -159,63 +177,45 @@ function MapVoteOptionCard(props: {
   option: MapVoteMapOption
   rank: number
   selected: boolean
+  position?: MapVotePosition
   disabled: boolean
   onSelect: () => void
 }) {
   return (
     <button
+      aria-pressed={props.selected ? 'true' : 'false'}
       type="button"
       disabled={props.disabled}
       class={cn(
-        'group relative flex w-20 max-w-20 shrink-0 cursor-pointer flex-col overflow-hidden rounded-lg border border-border bg-bg/50 text-left transition-all',
+        'map-vote-tile group relative flex min-w-0 cursor-pointer flex-col overflow-hidden rounded-lg border border-border bg-bg/50 text-left transition-colors',
         'hover:border-accent/60 hover:bg-bg/70',
         'disabled:cursor-default disabled:opacity-80 disabled:hover:border-border disabled:hover:bg-bg/50',
-        props.selected && 'border-accent/80 bg-accent/10 shadow-[0_0_0_2px_var(--accent-subtle)] hover:border-accent hover:bg-accent/18',
+        props.selected &&
+          'border-accent/80 bg-accent/10 shadow-[0_0_0_2px_var(--accent-subtle)] hover:border-accent hover:bg-accent/18',
       )}
       onClick={() => props.onSelect()}
     >
-      <div class="bg-bg-muted/45 flex w-full aspect-square items-center justify-center relative overflow-hidden">
-        <MapVoteSelectionRankBadge rank={props.rank} />
-        <Show when={props.option.imageUrl} fallback={<MapVoteOptionIcon option={props.option} selected={props.selected} />}>
+      <div class="map-vote-art bg-bg-muted/45 flex w-full aspect-square items-center justify-center relative overflow-hidden">
+        <MapVoteBadges rank={props.rank} position={props.position} hint={props.option.badgeLeft} />
+        <Show
+          when={props.option.imageUrl}
+          fallback={<MapVoteOptionIcon option={props.option} selected={props.selected} />}
+        >
           {url => (
-            <img
-              src={resolveAssetUrl(url()) ?? url()}
-              alt={props.option.name}
-              class="h-full w-full inset-0 absolute object-cover"
-            />
-          )}
-        </Show>
-
-        <Show when={props.option.badgeLeft}>
-          {value => (
-            <span
-              class={cn(
-                'px-1.5 py-0.5 rounded-tr-lg bottom-0 left-0 absolute z-10 font-medium leading-none whitespace-nowrap bg-black/65',
-                props.selected ? 'text-accent' : 'text-fg-muted/90',
-              )}
-              style={{ 'font-size': '10px' }}
-            >
-              {value()}
-            </span>
-          )}
-        </Show>
-        <Show when={props.option.badgeRight}>
-          {value => (
-            <span
-              class={cn(
-                'px-1.5 py-0.5 rounded-bl-lg right-0 top-0 absolute z-10 font-medium leading-none whitespace-nowrap bg-black/65',
-                props.selected ? 'text-accent' : 'text-fg-muted/90',
-              )}
-              style={{ 'font-size': '10px' }}
-            >
-              {value()}
-            </span>
+            <img src={resolveAssetUrl(url()) ?? url()} alt="" class="h-full w-full inset-0 absolute object-cover" />
           )}
         </Show>
       </div>
 
-      <div class="px-2 py-1 border-t border-border-subtle flex h-8 items-center justify-center">
-        <div class={cn('text-xs text-center font-semibold leading-tight', props.selected ? 'text-accent' : 'text-fg-muted')}>
+      <div class="px-0.5 py-1 border-t border-border-subtle flex h-8 w-full items-center justify-center">
+        <div
+          class={cn(
+            'text-xs text-center font-semibold leading-tight',
+            hasLongWord(props.option.name) && 'tracking-tight',
+            props.selected ? 'text-accent' : 'text-fg-muted',
+          )}
+          style={hasLongWord(props.option.name) ? { 'font-size': '11px' } : undefined}
+        >
           {props.option.name}
         </div>
       </div>
@@ -223,32 +223,11 @@ function MapVoteOptionCard(props: {
   )
 }
 
-function MapVoteSelectionRankBadge(props: { rank: number }) {
-  const iconClass = () => {
-    switch (props.rank) {
-      case 1:
-        return 'i-ph-number-one-bold'
-      case 2:
-        return 'i-ph-number-two-bold'
-      case 3:
-        return 'i-ph-number-three-bold'
-      default:
-        return null
-    }
-  }
-
-  return (
-    <Show when={iconClass()} keyed>
-      {icon => (
-        <span class="px-1.5 py-0.5 rounded-br-lg bg-black/65 left-0 top-0 absolute z-10">
-          <span class={cn(icon, 'block h-3.5 w-3.5 text-accent')} />
-        </span>
-      )}
-    </Show>
-  )
+function hasLongWord(name: string) {
+  return name.split(' ').some(word => word.length > 10)
 }
 
-function MapVoteOptionIcon(props: { option: MapVoteMapOption, selected: boolean }) {
+function MapVoteOptionIcon(props: { option: MapVoteMapOption; selected: boolean }) {
   const isRandom = () => props.option.id === 'random'
 
   return (

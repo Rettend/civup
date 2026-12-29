@@ -1,12 +1,34 @@
-import type { DraftCancelReason, DraftSeat, GameMode, LeaderDataVersion, QueueEntry, ResolvedMapVoteResult } from '@civup/game'
+import type {
+  DraftCancelReason,
+  DraftSeat,
+  GameMode,
+  LeaderDataVersion,
+  QueueEntry,
+  ResolvedMapVoteResult,
+} from '@civup/game'
 import type { PublicRatingSnapshot } from '@civup/rating'
-import { formatMapVoteResultLabel, formatModeLabel, getLeader, hasBetaLeaderData, isTeamMode, teamSize as modeTeamSize, normalizeAvailableLeaderDataVersion } from '@civup/game'
-import { displayRating } from '@civup/rating'
 import { Button, Components, Embed } from 'discord-hono'
+import {
+  formatMapVoteResultLabel,
+  formatModeLabel,
+  getLeader,
+  betaLeaderDataVersionLabel,
+  hasBetaLeaderData,
+  liveLeaderDataVersionLabel,
+  isTeamMode,
+  teamSize as modeTeamSize,
+} from '@civup/game'
+import { displayRating } from '@civup/rating'
 import { leaderEmojiMention } from '../constants/leader-emojis.ts'
-import { formatDisplayRatingChange, formatPublicRatingSnapshotChange, formatUnrankedResultMarker } from './rating-change.ts'
+import {
+  formatDisplayRatingChange,
+  formatPublicRatingSnapshotChange,
+  formatUnrankedResultMarker,
+} from './rating-change.ts'
 
 interface LobbyParticipant extends PublicRatingSnapshot {
+  ratingPending?: boolean
+  provisional?: boolean
   playerId: string
   team: number | null
   civId: string | null
@@ -15,9 +37,6 @@ interface LobbyParticipant extends PublicRatingSnapshot {
   ratingBeforeSigma?: number | null
   ratingAfterMu?: number | null
   ratingAfterSigma?: number | null
-  leaderboardBeforeRank?: number | null
-  leaderboardAfterRank?: number | null
-  leaderboardEligibleCount?: number | null
 }
 
 interface ModerationContext {
@@ -32,17 +51,29 @@ interface ReporterContext {
   avatarUrl?: string | null
 }
 
-export type LobbyStage = 'open' | 'closed' | 'drafting' | 'draft-complete' | 'reported' | 'cancelled' | 'scrubbed' | 'timeout'
+export type LobbyStage =
+  | 'open'
+  | 'closed'
+  | 'drafting'
+  | 'draft-complete'
+  | 'reported'
+  | 'cancelled'
+  | 'scrubbed'
+  | 'timeout'
 
 interface LobbyModeDisplayOptions {
+  reporter?: ReporterContext | null
+  bbgBetaVersion?: string | null
   redDeath?: boolean
   civBlitz?: boolean
   targetSize?: number
+  /** Unranked games say so in the title. CivBlitz is always unranked and its name already says it. */
+  unranked?: boolean
 }
 
 const STAGE_LABELS: Record<LobbyStage, string> = {
-  'open': 'LOBBY OPEN',
-  'closed': 'LOBBY CLOSED',
+  'open': 'PUBLIC LOBBY',
+  'closed': 'PRIVATE LOBBY',
   'drafting': 'DRAFTING',
   'draft-complete': 'DRAFT COMPLETE',
   'reported': 'RESULT REPORTED',
@@ -52,14 +83,14 @@ const STAGE_LABELS: Record<LobbyStage, string> = {
 }
 
 const STAGE_COLORS: Record<LobbyStage, number> = {
-  'open': 0x2563EB,
-  'closed': 0x8B5CF6,
-  'drafting': 0x0EA5A4,
-  'draft-complete': 0xD97706,
+  'open': 0x2563eb,
+  'closed': 0x8b5cf6,
+  'drafting': 0x0ea5a4,
+  'draft-complete': 0xd97706,
   'reported': 0x475569,
-  'cancelled': 0x6B7280,
-  'scrubbed': 0xA8B1BD,
-  'timeout': 0x6B7280,
+  'cancelled': 0x6b7280,
+  'scrubbed': 0xa8b1bd,
+  'timeout': 0x6b7280,
 }
 
 export function lobbyOpenEmbed(
@@ -70,14 +101,19 @@ export function lobbyOpenEmbed(
   maxRoleId?: string | null,
   leaderDataVersion?: LeaderDataVersion | null,
   redDeath = false,
-  options: { reservedSlotLabels?: (string | null)[], closed?: boolean, civBlitz?: boolean } = {},
+  options: { reservedSlotLabels?: (string | null)[]; closed?: boolean; civBlitz?: boolean; unranked?: boolean } = {},
 ): Embed {
   const reservedSlotLabels = options.reservedSlotLabels ?? []
-  const embed = baseLobbyEmbed(mode, options.closed ? 'closed' : 'open', leaderDataVersion, { redDeath, civBlitz: options.civBlitz, targetSize })
+  const embed = baseLobbyEmbed(mode, options.closed ? 'closed' : 'open', leaderDataVersion, {
+    redDeath,
+    civBlitz: options.civBlitz,
+    targetSize,
+    unranked: options.unranked,
+  })
   const rankFields = [
     minRoleId ? { name: 'Min Rank', value: `<@&${minRoleId}>`, inline: true } : null,
     maxRoleId ? { name: 'Max Rank', value: `<@&${maxRoleId}>`, inline: true } : null,
-  ].flatMap(field => field ? [field] : [])
+  ].flatMap(field => (field ? [field] : []))
 
   while (rankFields.length > 0 && rankFields.length % 3 !== 0) rankFields.push(blankInlineField())
   const infoFields = rankFields
@@ -103,19 +139,21 @@ export function lobbyOpenEmbed(
   if (isTeamMode(mode)) {
     const teamSize = modeTeamSize(mode, targetSize) ?? 1
     const totalTeams = Math.max(1, Math.floor(targetSize / teamSize))
-    const fields = layoutTeamFields(Array.from({ length: totalTeams }, (_, teamIndex) => {
-      const teamLines = Array.from({ length: teamSize }, (_, index) => {
-        const slotIndex = (teamIndex * teamSize) + index
-        const playerId = entries[slotIndex]?.playerId
-        return `${index + 1}. ${formatOpenSlot(playerId, reservedSlotLabels[slotIndex])}`
-      }).join('\n')
+    const fields = layoutTeamFields(
+      Array.from({ length: totalTeams }, (_, teamIndex) => {
+        const teamLines = Array.from({ length: teamSize }, (_, index) => {
+          const slotIndex = teamIndex * teamSize + index
+          const playerId = entries[slotIndex]?.playerId
+          return `${index + 1}. ${formatOpenSlot(playerId, reservedSlotLabels[slotIndex])}`
+        }).join('\n')
 
-      return {
-        name: `Team ${String.fromCharCode(65 + teamIndex)}`,
-        value: teamLines,
-        inline: true,
-      }
-    }))
+        return {
+          name: `Team ${String.fromCharCode(65 + teamIndex)}`,
+          value: teamLines,
+          inline: true,
+        }
+      }),
+    )
     return infoFields.length > 0 ? embed.fields(...infoFields, ...fields) : embed.fields(...fields)
   }
 
@@ -144,23 +182,42 @@ function formatOpenSlot(playerId: string | null | undefined, reservedLabel?: str
 }
 
 function escapeDiscordFieldText(value: string): string {
-  return value
-    .replace(/\\/g, '\\\\')
-    .replace(/`/g, '\u02CB')
-    .slice(0, 80)
+  return value.replace(/\\/g, '\\\\').replace(/`/g, '\u02CB').slice(0, 80)
 }
 
-export function lobbyDraftingEmbed(mode: GameMode, seats: DraftSeat[], leaderDataVersion?: LeaderDataVersion | null, redDeath = false, civBlitz = false): Embed {
-  const embed = baseLobbyEmbed(mode, 'drafting', leaderDataVersion, { redDeath, civBlitz, targetSize: seats.length })
+export function lobbyDraftingEmbed(
+  mode: GameMode,
+  seats: DraftSeat[],
+  leaderDataVersion?: LeaderDataVersion | null,
+  redDeath = false,
+  civBlitz = false,
+  unranked = false,
+): Embed {
+  const embed = baseLobbyEmbed(mode, 'drafting', leaderDataVersion, {
+    redDeath,
+    civBlitz,
+    targetSize: seats.length,
+    unranked,
+  })
   const hasTeams = seats.some(seat => seat.team != null)
 
   if (hasTeams) {
-    const teamIndexes = Array.from(new Set(seats.flatMap(seat => seat.team == null ? [] : [seat.team]))).sort((a, b) => a - b)
-    return embed.fields(...layoutTeamFields(teamIndexes.map(teamIndex => ({
-      name: `Team ${String.fromCharCode(65 + teamIndex)}`,
-      value: seats.filter(seat => seat.team === teamIndex).map((seat, i) => `${i + 1}. <@${seat.playerId}>`).join('\n') || '`[empty]`',
-      inline: true,
-    }))))
+    const teamIndexes = Array.from(new Set(seats.flatMap(seat => (seat.team == null ? [] : [seat.team])))).sort(
+      (a, b) => a - b,
+    )
+    return embed.fields(
+      ...layoutTeamFields(
+        teamIndexes.map(teamIndex => ({
+          name: `Team ${String.fromCharCode(65 + teamIndex)}`,
+          value:
+            seats
+              .filter(seat => seat.team === teamIndex)
+              .map((seat, i) => `${i + 1}. <@${seat.playerId}>`)
+              .join('\n') || '`[empty]`',
+          inline: true,
+        })),
+      ),
+    )
   }
 
   const playerLines = seats.map((seat, i) => `${i + 1}. <@${seat.playerId}>`).join('\n')
@@ -174,8 +231,23 @@ export function lobbyDraftCompleteEmbed(
   leaderDataVersion?: LeaderDataVersion | null,
   redDeath = false,
   civBlitz = false,
+  unranked = false,
+  bbgBetaVersion?: string | null,
 ): Embed {
-  return lobbyDraftCompleteLeaderEmbed(mode, participants, 'draft-complete', undefined, mapVoteResult, leaderDataVersion, redDeath, participants.length, undefined, undefined, civBlitz)
+  return lobbyDraftCompleteLeaderEmbed(
+    mode,
+    participants,
+    'draft-complete',
+    undefined,
+    mapVoteResult,
+    leaderDataVersion,
+    redDeath,
+    participants.length,
+    undefined,
+    civBlitz,
+    unranked,
+    bbgBetaVersion,
+  )
 }
 
 export function lobbyCancelledEmbed(
@@ -187,6 +259,7 @@ export function lobbyCancelledEmbed(
   redDeath = false,
   footerUser?: ReporterContext | null,
   civBlitz = false,
+  bbgBetaVersion?: string | null,
 ): Embed {
   const stage: 'cancelled' | 'scrubbed' = reason === 'cancel' ? 'cancelled' : 'scrubbed'
   return lobbyDraftCompleteLeaderEmbed(
@@ -195,12 +268,13 @@ export function lobbyCancelledEmbed(
     stage,
     moderation,
     undefined,
-    stage === 'scrubbed' ? undefined : leaderDataVersion,
+    leaderDataVersion,
     redDeath,
     participants.length,
     footerUser,
-    leaderDataVersion,
     civBlitz,
+    false,
+    bbgBetaVersion,
   )
 }
 
@@ -211,17 +285,43 @@ export function lobbyTimeoutEmbed(
   redDeath = false,
   civBlitz = false,
 ): Embed {
-  return lobbyDraftCompleteLeaderEmbed(mode, participants, 'timeout', undefined, undefined, leaderDataVersion, redDeath, participants.length, undefined, undefined, civBlitz)
+  return lobbyDraftCompleteLeaderEmbed(
+    mode,
+    participants,
+    'timeout',
+    undefined,
+    undefined,
+    leaderDataVersion,
+    redDeath,
+    participants.length,
+    undefined,
+    civBlitz,
+  )
 }
 
 export function lobbyResultEmbed(
   mode: GameMode,
   participants: LobbyParticipant[],
   moderation?: ModerationContext,
-  options: { rankedRoleLines?: string[], reporter?: ReporterContext | null, mapVoteResult?: ResolvedMapVoteResult | null, leaderDataVersion?: LeaderDataVersion | null, civBlitz?: boolean, unranked?: boolean } = {},
+  options: {
+    reporter?: ReporterContext | null
+    mapVoteResult?: ResolvedMapVoteResult | null
+    leaderDataVersion?: LeaderDataVersion | null
+    bbgBetaVersion?: string | null
+    civBlitz?: boolean
+    unranked?: boolean
+  } = {},
   redDeath = false,
 ): Embed {
-  return lobbyReportedEmbed(mode, participants, moderation, options, redDeath, participants.length, options.civBlitz === true)
+  return lobbyReportedEmbed(
+    mode,
+    participants,
+    moderation,
+    options,
+    redDeath,
+    participants.length,
+    options.civBlitz === true,
+  )
 }
 
 export function lobbyComponents(mode: GameMode, lobbyId: string): Components {
@@ -238,12 +338,25 @@ function baseLobbyEmbed(
   leaderDataVersion?: LeaderDataVersion | null,
   options: LobbyModeDisplayOptions = {},
 ): Embed {
+  const modeLabel = formatModeLabel(mode, mode, {
+    redDeath: options.redDeath,
+    civBlitz: options.civBlitz,
+    targetSize: options.targetSize,
+  })
   const embed = new Embed()
-    .title(`${STAGE_LABELS[stage]}  -  ${formatModeLabel(mode, mode, { redDeath: options.redDeath, civBlitz: options.civBlitz, targetSize: options.targetSize })}`)
+    .title(`${STAGE_LABELS[stage]}  -  ${options.unranked && !options.civBlitz ? `${modeLabel} UNRANKED` : modeLabel}`)
     .color(STAGE_COLORS[stage])
 
-  const footerText = formatLeaderDataVersionFooter(leaderDataVersion, options.redDeath)
-  return footerText ? embed.footer({ text: footerText }) : embed
+  const reporter = buildReporterFooter(options.reporter)
+  const { bbgBetaVersion = betaLeaderDataVersionLabel } = options
+  let version: string | undefined
+  if (!options.redDeath && !options.civBlitz) {
+    if (leaderDataVersion === 'beta') version = bbgBetaVersion ? `BBG ${bbgBetaVersion} Beta` : 'BBG Beta'
+    if (leaderDataVersion === 'live' && hasBetaLeaderData)
+      version = liveLeaderDataVersionLabel ? `BBG ${liveLeaderDataVersionLabel} Live` : 'BBG Live'
+  }
+  const text = [reporter?.text, version].filter(Boolean).join(', ')
+  return text ? embed.footer({ ...reporter, text }) : embed
 }
 
 function lobbyDraftCompleteLeaderEmbed(
@@ -256,41 +369,65 @@ function lobbyDraftCompleteLeaderEmbed(
   redDeath = false,
   targetSize?: number,
   footerUser?: ReporterContext | null,
-  leaderNameDataVersion?: LeaderDataVersion | null,
   civBlitz = false,
+  unranked = false,
+  bbgBetaVersion?: string | null,
 ): Embed {
-  const embed = baseLobbyEmbed(mode, stage, leaderDataVersion, { redDeath, civBlitz, targetSize })
-  const resolvedLeaderDataVersion = leaderNameDataVersion ?? leaderDataVersion
+  const embed = baseLobbyEmbed(mode, stage, leaderDataVersion, {
+    redDeath,
+    civBlitz,
+    targetSize,
+    unranked,
+    bbgBetaVersion,
+    reporter: footerUser,
+  })
   const hasTeams = participants.some(participant => participant.team != null)
   const moderationField = buildModerationField(moderation)
   const mapField = buildMapField(mapVoteResult)
-  const userFooter = buildReporterFooter(footerUser)
-  if (userFooter) embed.footer(userFooter)
 
   if (hasTeams) {
-    const teamIndexes = Array.from(new Set(participants.flatMap(participant => participant.team == null ? [] : [participant.team]))).sort((a, b) => a - b)
-    const teamFields = layoutTeamFields(teamIndexes.map((teamIndex) => {
-      const teamParticipants = participants.filter(participant => participant.team === teamIndex)
-      return {
-        name: `Team ${String.fromCharCode(65 + teamIndex)}`,
-        value: teamParticipants.map((participant, index) => `${index + 1}. <@${participant.playerId}> - ${formatLeaderName(participant.civId, resolvedLeaderDataVersion)}`).join('\n') || '`[empty]`',
-        inline: true,
-      }
-    }))
-    const fields = [mapField, moderationField, ...teamFields].filter((field): field is Exclude<typeof field, null> => field !== null)
+    const teamIndexes = Array.from(
+      new Set(participants.flatMap(participant => (participant.team == null ? [] : [participant.team]))),
+    ).sort((a, b) => a - b)
+    const teamFields = layoutTeamFields(
+      teamIndexes.map(teamIndex => {
+        const teamParticipants = participants.filter(participant => participant.team === teamIndex)
+        return {
+          name: `Team ${String.fromCharCode(65 + teamIndex)}`,
+          value:
+            teamParticipants
+              .map(
+                (participant, index) =>
+                  `${index + 1}. <@${participant.playerId}> - ${formatLeaderName(participant.civId, leaderDataVersion)}`,
+              )
+              .join('\n') || '`[empty]`',
+          inline: true,
+        }
+      }),
+    )
+    const fields = [mapField, moderationField, ...teamFields].filter(
+      (field): field is Exclude<typeof field, null> => field !== null,
+    )
     return embed.fields(...fields)
   }
 
   const lines = participants
-    .map((participant, index) => `${index + 1}. <@${participant.playerId}> - ${formatLeaderName(participant.civId, resolvedLeaderDataVersion)}`)
+    .map(
+      (participant, index) =>
+        `${index + 1}. <@${participant.playerId}> - ${formatLeaderName(participant.civId, leaderDataVersion)}`,
+    )
     .join('\n')
 
   const playerField = { name: 'Players', value: lines || '`[empty]`', inline: false }
-  const fields = [mapField, moderationField, playerField].filter((field): field is Exclude<typeof field, null> => field !== null)
+  const fields = [mapField, moderationField, playerField].filter(
+    (field): field is Exclude<typeof field, null> => field !== null,
+  )
   return embed.fields(...fields)
 }
 
-function buildMapField(mapVoteResult?: ResolvedMapVoteResult | null): { name: string, value: string, inline: false } | null {
+function buildMapField(
+  mapVoteResult?: ResolvedMapVoteResult | null,
+): { name: string; value: string; inline: false } | null {
   if (!mapVoteResult) return null
   return {
     name: 'Map',
@@ -299,50 +436,50 @@ function buildMapField(mapVoteResult?: ResolvedMapVoteResult | null): { name: st
   }
 }
 
-const LEADERBOARD_UPDATE_TRACKED_PERCENT = 0.10
-const LEADERBOARD_UPDATE_MIN_POSITIONS = 3
-
 function lobbyReportedEmbed(
   mode: GameMode,
   participants: LobbyParticipant[],
   moderation?: ModerationContext,
-  options: { rankedRoleLines?: string[], reporter?: ReporterContext | null, mapVoteResult?: ResolvedMapVoteResult | null, leaderDataVersion?: LeaderDataVersion | null, unranked?: boolean } = {},
+  options: {
+    reporter?: ReporterContext | null
+    mapVoteResult?: ResolvedMapVoteResult | null
+    leaderDataVersion?: LeaderDataVersion | null
+    bbgBetaVersion?: string | null
+    unranked?: boolean
+  } = {},
   redDeath = false,
   targetSize?: number,
   civBlitz = false,
 ): Embed {
-  const embed = baseLobbyEmbed(mode, 'reported', options.leaderDataVersion, { redDeath, civBlitz, targetSize })
+  const embed = baseLobbyEmbed(mode, 'reported', options.leaderDataVersion, {
+    redDeath,
+    civBlitz,
+    targetSize,
+    unranked: options.unranked,
+    bbgBetaVersion: options.bbgBetaVersion,
+    reporter: options.reporter,
+  })
   const usesTeamRows = isTeamMode(mode) || participants.some(participant => participant.team != null)
   const description = usesTeamRows
     ? formatReportedTeamRows(participants, options.leaderDataVersion, options.unranked === true)
     : formatReportedFlatRows(participants, options.leaderDataVersion, options.unranked === true)
-  const leaderboardUpdate = formatLeaderboardUpdate(participants)
-  const rankedRoleUpdate = formatRankedRoleUpdate(options.rankedRoleLines)
   const moderationField = buildModerationField(moderation)
-  const reporterFooter = buildReporterFooter(options.reporter)
   const mapField = buildMapField(options.mapVoteResult)
 
   embed.description(description || '`[empty]`')
-  if (reporterFooter) embed.footer(reporterFooter)
 
-  const fields = [
-    mapField,
-    moderationField,
-    leaderboardUpdate ? { name: 'Leaderboard', value: leaderboardUpdate, inline: false } : null,
-    rankedRoleUpdate ? { name: 'Ranked Roles', value: rankedRoleUpdate, inline: false } : null,
-  ].filter((field): field is { name: string, value: string, inline: false } => field !== null)
+  const fields = [mapField, moderationField].filter(
+    (field): field is { name: string; value: string; inline: false } => field !== null,
+  )
 
   return fields.length > 0 ? embed.fields(...fields) : embed
 }
 
-function formatLeaderDataVersionFooter(leaderDataVersion?: LeaderDataVersion | null, redDeath = false): string | null {
-  if (redDeath) return null
-  if (!leaderDataVersion) return null
-  if (!hasBetaLeaderData) return null
-  return normalizeAvailableLeaderDataVersion(leaderDataVersion) === 'beta' ? 'BBG Beta' : 'BBG Live'
-}
-
-function formatReportedTeamRows(participants: LobbyParticipant[], leaderDataVersion?: LeaderDataVersion | null, unranked = false): string {
+function formatReportedTeamRows(
+  participants: LobbyParticipant[],
+  leaderDataVersion?: LeaderDataVersion | null,
+  unranked = false,
+): string {
   const byTeam = new Map<number, LobbyParticipant[]>()
 
   for (const participant of participants) {
@@ -381,7 +518,11 @@ function formatReportedTeamRows(participants: LobbyParticipant[], leaderDataVers
   return lines.join('\n')
 }
 
-function formatReportedFlatRows(participants: LobbyParticipant[], leaderDataVersion?: LeaderDataVersion | null, unranked = false): string {
+function formatReportedFlatRows(
+  participants: LobbyParticipant[],
+  leaderDataVersion?: LeaderDataVersion | null,
+  unranked = false,
+): string {
   const ordered = [...participants].sort((a, b) => {
     const placementOrder = (a.placement ?? 99) - (b.placement ?? 99)
     if (placementOrder !== 0) return placementOrder
@@ -389,7 +530,7 @@ function formatReportedFlatRows(participants: LobbyParticipant[], leaderDataVers
   })
 
   return ordered
-    .map((participant) => {
+    .map(participant => {
       return `${formatPlacementCode(participant.placement)} ${formatReportedPlayerDetails(participant, leaderDataVersion, unranked)}`
     })
     .join('\n')
@@ -415,21 +556,26 @@ function formatPlacementCode(placement: number | null | undefined): string {
   return `\`${`#${placement}`.padEnd(3, ' ')}\``
 }
 
-function formatReportedPlayerDetails(participant: LobbyParticipant, leaderDataVersion?: LeaderDataVersion | null, unranked = false): string {
+function formatReportedPlayerDetails(
+  participant: LobbyParticipant,
+  leaderDataVersion?: LeaderDataVersion | null,
+  unranked = false,
+): string {
   const rating = formatReportedRating(participant, unranked)
   return `${rating} <@${participant.playerId}> - ${formatLeaderName(participant.civId, leaderDataVersion)}`
 }
 
 function formatReportedRating(participant: LobbyParticipant, unranked = false): string {
+  if (participant.ratingPending) return '`Pending`'
   if (unranked) return formatUnrankedResultMarker(participant.placement)
   const publicChange = formatPublicRatingSnapshotChange(participant)
   if (publicChange != null) return publicChange
 
   if (
-    participant.ratingBeforeMu == null
-    || participant.ratingBeforeSigma == null
-    || participant.ratingAfterMu == null
-    || participant.ratingAfterSigma == null
+    participant.ratingBeforeMu == null ||
+    participant.ratingBeforeSigma == null ||
+    participant.ratingAfterMu == null ||
+    participant.ratingAfterSigma == null
   ) {
     return '`   ?` ❔ `(   ?)`'
   }
@@ -440,58 +586,7 @@ function formatReportedRating(participant: LobbyParticipant, unranked = false): 
   return formatDisplayRatingChange(before, after)
 }
 
-function formatLeaderboardUpdate(participants: LobbyParticipant[]): string | null {
-  if (participants.some(participant => participant.ratingSystem === 'rp')) return null
-  const eligibleCount = participants.find(participant => (participant.leaderboardEligibleCount ?? 0) > 0)?.leaderboardEligibleCount ?? 0
-  const trackedMaxRank = eligibleCount > 0
-    ? Math.max(LEADERBOARD_UPDATE_MIN_POSITIONS, Math.round(eligibleCount * LEADERBOARD_UPDATE_TRACKED_PERCENT))
-    : 0
-
-  const movers = participants
-    .map((participant) => {
-      const after = participant.leaderboardAfterRank ?? null
-      if (after == null) return null
-
-      const before = participant.leaderboardBeforeRank ?? null
-      if (before == null) {
-        return {
-          playerId: participant.playerId,
-          before,
-          after,
-          gain: Number.MAX_SAFE_INTEGER,
-        }
-      }
-
-      const gain = before - after
-      if (gain <= 0 || trackedMaxRank < 1 || after > trackedMaxRank) return null
-
-      return {
-        playerId: participant.playerId,
-        before,
-        after,
-        gain,
-      }
-    })
-    .filter((entry): entry is { playerId: string, before: number | null, after: number, gain: number } => entry !== null)
-    .sort((a, b) => (b.gain - a.gain) || (a.after - b.after))
-
-  if (movers.length === 0) return null
-
-  return movers
-    .slice(0, 3)
-    .map((move) => {
-      if (move.before == null) return `🆕 <@${move.playerId}> entered at ${formatPlacementCode(move.after)}`
-      return `⬆️ <@${move.playerId}> ${formatPlacementCode(move.before)} -> ${formatPlacementCode(move.after)}`
-    })
-    .join('\n')
-}
-
-function formatRankedRoleUpdate(lines: string[] | undefined): string | null {
-  if (!lines || lines.length === 0) return null
-  return lines.join('\n')
-}
-
-function buildReporterFooter(reporter?: ReporterContext | null): { text: string, icon_url?: string } | null {
+function buildReporterFooter(reporter?: ReporterContext | null): { text: string; icon_url?: string } | null {
   if (!reporter?.userId) return null
 
   const displayName = reporter.displayName?.trim() || null
@@ -510,8 +605,7 @@ function formatLeaderName(civId: string | null, leaderDataVersion?: LeaderDataVe
     const name = getLeader(civId, leaderDataVersion ?? 'live').name
     const emoji = leaderEmojiMention(civId)
     return emoji ? `${emoji} ${name}` : name
-  }
-  catch {
+  } catch {
     return civId
   }
 }
@@ -519,26 +613,17 @@ function formatLeaderName(civId: string | null, leaderDataVersion?: LeaderDataVe
 function layoutTeamFields(fields: TeamField[]): TeamField[] {
   if (fields.length !== 4) return fields
 
-  return [
-    fields[0]!,
-    fields[1]!,
-    blankInlineField(),
-    fields[2]!,
-    fields[3]!,
-    blankInlineField(),
-  ]
+  return [fields[0]!, fields[1]!, blankInlineField(), fields[2]!, fields[3]!, blankInlineField()]
 }
 
 function blankInlineField(): TeamField {
   return { name: '\u200B', value: '\u200B', inline: true }
 }
 
-function buildModerationField(moderation?: ModerationContext): { name: string, value: string, inline: false } | null {
+function buildModerationField(moderation?: ModerationContext): { name: string; value: string; inline: false } | null {
   if (!moderation) return null
   const reason = moderation.reason?.trim() || 'No reason.'
-  const actor = moderation.actorId?.trim()
-    ? `<@${moderation.actorId}>`
-    : moderation.actorLabel?.trim() || 'System'
+  const actor = moderation.actorId?.trim() ? `<@${moderation.actorId}>` : moderation.actorLabel?.trim() || 'System'
   return {
     name: 'Note',
     value: `${actor} - ${reason}`,
@@ -546,4 +631,8 @@ function buildModerationField(moderation?: ModerationContext): { name: string, v
   }
 }
 
-interface TeamField { name: string, value: string, inline: true }
+interface TeamField {
+  name: string
+  value: string
+  inline: true
+}

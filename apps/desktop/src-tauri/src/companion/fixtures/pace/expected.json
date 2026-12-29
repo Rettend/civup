@@ -1,0 +1,202 @@
+{
+  "rows": [
+    {
+      "civilization": "CIVILIZATION_ENGLAND",
+      "turn": 1,
+      "metrics": {
+        "cities": 0,
+        "population": 0,
+        "techs": 0,
+        "civics": 0,
+        "landUnits": 1,
+        "navalUnits": 0,
+        "tilesOwned": 0,
+        "tilesImproved": 0,
+        "goldBalance": 5,
+        "faithBalance": 0,
+        "science": 0,
+        "culture": 0,
+        "gold": 0,
+        "faith": 0,
+        "production": 0,
+        "food": 0
+      }
+    },
+    {
+      "civilization": "CIVILIZATION_ROME",
+      "turn": 1,
+      "metrics": {
+        "cities": 0,
+        "population": 0,
+        "techs": 0,
+        "civics": 0,
+        "landUnits": 1,
+        "navalUnits": 0,
+        "tilesOwned": 0,
+        "tilesImproved": 0,
+        "goldBalance": 5,
+        "faithBalance": 0,
+        "science": 0,
+        "culture": 0,
+        "gold": 0,
+        "faith": 0,
+        "production": 0,
+        "food": 0
+      }
+    },
+    {
+      "civilization": "CIVILIZATION_GENEVA",
+      "turn": 1,
+      "metrics": {
+        "cities": 0,
+        "population": 0,
+        "techs": 0,
+        "civics": 0,
+        "landUnits": 2,
+        "navalUnits": 0,
+        "tilesOwned": 0,
+        "tilesImproved": 0,
+        "goldBalance": 5,
+        "faithBalance": 0,
+        "science": 0,
+        "culture": 0,
+        "gold": 0,
+        "faith": 0,
+        "production": 0,
+        "food": 0
+      }
+    },
+    {
+      "civilization": "CIVILIZATION_ENGLAND",
+      "turn": 2,
+      "metrics": {
+        "cities": 1,
+        "population": 1,
+        "techs": 0,
+        "civics": 0,
+        "landUnits": 1,
+        "navalUnits": 0,
+        "tilesOwned": 7,
+        "tilesImproved": 0,
+        "goldBalance": 11,
+        "faithBalance": 0,
+        "science": 2,
+        "culture": 1,
+        "gold": 6,
+        "faith": 0,
+        "production": 6,
+        "food": 5
+      }
+    },
+    {
+      "civilization": "CIVILIZATION_ROME",
+      "turn": 2,
+      "metrics": {
+        "cities": 1,
+        "population": 1,
+        "techs": 0,
+        "civics": 0,
+        "landUnits": 1,
+        "navalUnits": 0,
+        "tilesOwned": 7,
+        "tilesImproved": 0,
+        "goldBalance": 14,
+        "faithBalance": 0,
+        "science": 2,
+        "culture": 1,
+        "gold": 9,
+        "faith": 0,
+        "production": 4,
+        "food": 5
+      }
+    },
+    {
+      "civilization": "CIVILIZATION_GENEVA",
+      "turn": 2,
+      "metrics": {
+        "cities": 1,
+        "population": 1,
+        "techs": 0,
+        "civics": 0,
+        "landUnits": 2,
+        "navalUnits": 0,
+        "tilesOwned": 7,
+        "tilesImproved": 0,
+        "goldBalance": 10,
+        "faithBalance": 0,
+        "science": 2,
+        "culture": 1,
+        "gold": 5,
+        "faith": 0,
+        "production": 2,
+        "food": 4
+      }
+    },
+    {
+      "civilization": "CIVILIZATION_ENGLAND",
+      "turn": 3,
+      "metrics": {
+        "cities": 1,
+        "population": 2,
+        "techs": 1,
+        "civics": 0,
+        "landUnits": 2,
+        "navalUnits": 1,
+        "tilesOwned": 8,
+        "tilesImproved": 1,
+        "goldBalance": 17,
+        "faithBalance": 1,
+        "science": 3,
+        "culture": 2,
+        "gold": 6,
+        "faith": 1,
+        "production": 7,
+        "food": 6
+      }
+    },
+    {
+      "civilization": "CIVILIZATION_ROME",
+      "turn": 3,
+      "metrics": {
+        "cities": 1,
+        "population": 2,
+        "techs": 0,
+        "civics": 1,
+        "landUnits": 1,
+        "navalUnits": 0,
+        "tilesOwned": 8,
+        "tilesImproved": 0,
+        "goldBalance": 23,
+        "faithBalance": 0,
+        "science": 2,
+        "culture": 2,
+        "gold": 9,
+        "faith": 0,
+        "production": 5,
+        "food": 5
+      }
+    },
+    {
+      "civilization": "CIVILIZATION_GENEVA",
+      "turn": 3,
+      "metrics": {
+        "cities": 1,
+        "population": 1,
+        "techs": 0,
+        "civics": 0,
+        "landUnits": 2,
+        "navalUnits": 0,
+        "tilesOwned": 7,
+        "tilesImproved": 0,
+        "goldBalance": 15,
+        "faithBalance": 0,
+        "science": 2,
+        "culture": 1,
+        "gold": 5,
+        "faith": 0,
+        "production": 2,
+        "food": 4
+      }
+    }
+  ]
+}

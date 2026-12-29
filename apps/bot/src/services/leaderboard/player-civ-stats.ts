@@ -1,22 +1,33 @@
+import type { DbBatchItem } from '../db/batch.ts'
 import type { Database } from '@civup/db'
 import type { SQL } from 'drizzle-orm'
-import { matchParticipants, matchPlayerCivStatContributions, matches, playerCivStats, playerRatings, players, seasonRatingStates, seasons, tournamentMatches } from '@civup/db'
-import { redDeathLeaderMap } from '@civup/game'
-import { DEFAULT_MU, DEFAULT_SIGMA, displayRating } from '@civup/rating'
 import { and, eq, inArray, or, sql } from 'drizzle-orm'
-import { runDbBatch, type DbBatchItem } from '../db/batch.ts'
+import {
+  matchParticipants,
+  matchPlayerCivStatContributions,
+  matches,
+  playerCivStats,
+  playerRatings,
+  players,
+  seasonRatingStates,
+  seasons,
+  tournamentMatches,
+} from '@civup/db'
+import { redDeathLeaderMap } from '@civup/game'
+import { DEFAULT_MU, DEFAULT_SIGMA, displayRating, PUBLIC_RATING_START } from '@civup/rating'
+import { runDbBatch } from '../db/batch.ts'
 
 export const PLAYER_CIV_MIN_RANK_GAMES = 5
 export const PLAYER_CIV_SERVER_AVG_MIN_GAMES = 10
 export const PLAYER_CIV_RANK_PRIOR_GAMES = 10
 
 const GLOBAL_RATING_SCOPE = 'global'
-const DEFAULT_GLOBAL_RATING = displayRating(DEFAULT_MU, DEFAULT_SIGMA)
-const PLAYER_CIV_STRICT_RANK_PRIOR_GAMES = PLAYER_CIV_RANK_PRIOR_GAMES * 2
-const PLAYER_CIV_RANK_GLOBAL_RATING_SCALE = 500
-const PLAYER_CIV_RANK_GLOBAL_RATING_CAP = 0.2
-const PLAYER_CIV_RANK_VOLUME_CAP = 0.02
-const PLAYER_CIV_RANK_VOLUME_FULL_GAMES = 25
+export const DEFAULT_GLOBAL_RATING = displayRating(DEFAULT_MU, DEFAULT_SIGMA)
+export const PLAYER_CIV_STRICT_RANK_PRIOR_GAMES = PLAYER_CIV_RANK_PRIOR_GAMES * 2
+export const PLAYER_CIV_RANK_GLOBAL_RATING_SCALE = 500
+export const PLAYER_CIV_RANK_GLOBAL_RATING_CAP = 0.2
+export const PLAYER_CIV_RANK_VOLUME_CAP = 0.02
+export const PLAYER_CIV_RANK_VOLUME_FULL_GAMES = 25
 
 export interface PlayerCivStatsFilter {
   seasonId?: string | null
@@ -70,9 +81,8 @@ interface ParsedDraftData {
 }
 
 const EMPTY_SEASON_ID = ''
-const INSERT_CHUNK_SIZE = 100
 
-export function playerCivStatsFilter(input: PlayerCivStatsFilter): { seasonId: string | null, mode: string | null } {
+export function playerCivStatsFilter(input: PlayerCivStatsFilter): { seasonId: string | null; mode: string | null } {
   return {
     seasonId: normalizeFilterPart(input.seasonId),
     mode: normalizeFilterPart(input.mode),
@@ -121,15 +131,19 @@ export async function loadPlayerCivRankingSummaries(
       civId: playerCivStats.civId,
       picks: sql<number>`sum(${playerCivStats.picks})`,
       wins: sql<number>`sum(${playerCivStats.wins})`,
+      publicRating: sql<number | null>`max(${ratingTable.publicRating})`,
       globalMu: sql<number | null>`max(${ratingTable.mu})`,
       globalSigma: sql<number | null>`max(${ratingTable.sigma})`,
     })
     .from(playerCivStats)
-    .leftJoin(ratingTable, and(
-      eq(ratingTable.playerId, playerCivStats.playerId),
-      eq(ratingTable.mode, GLOBAL_RATING_SCOPE),
-      frozen ? eq(seasonRatingStates.seasonId, filter.seasonId!) : undefined,
-    ))
+    .leftJoin(
+      ratingTable,
+      and(
+        eq(ratingTable.playerId, playerCivStats.playerId),
+        eq(ratingTable.mode, GLOBAL_RATING_SCOPE),
+        frozen ? eq(seasonRatingStates.seasonId, filter.seasonId!) : undefined,
+      ),
+    )
     .where(and(...conditions))
     .groupBy(playerCivStats.playerId, playerCivStats.civId)
 
@@ -142,15 +156,17 @@ export async function loadPlayerCivRankingSummaries(
       civId: row.civId,
       picks: normalizeCount(row.picks),
       wins: normalizeCount(row.wins),
-      globalRating: playerCivGlobalRating(row.globalMu, row.globalSigma),
+      globalRating: playerCivGlobalRating(row.publicRating, row.globalMu, row.globalSigma),
     })
     byCivId.set(row.civId, entries)
   }
 
-  return new Map(uniqueCivIds.map((civId) => {
-    const entries = byCivId.get(civId) ?? []
-    return [civId, summarizeRanking(civId, playerId, entries)]
-  }))
+  return new Map(
+    uniqueCivIds.map(civId => {
+      const entries = byCivId.get(civId) ?? []
+      return [civId, summarizeRanking(civId, playerId, entries)]
+    }),
+  )
 }
 
 export async function listTopPlayerCivRankings(
@@ -170,16 +186,20 @@ export async function listTopPlayerCivRankings(
       displayName: players.displayName,
       picks: sql<number>`sum(${playerCivStats.picks})`,
       wins: sql<number>`sum(${playerCivStats.wins})`,
+      publicRating: sql<number | null>`max(${ratingTable.publicRating})`,
       globalMu: sql<number | null>`max(${ratingTable.mu})`,
       globalSigma: sql<number | null>`max(${ratingTable.sigma})`,
     })
     .from(playerCivStats)
     .leftJoin(players, eq(players.id, playerCivStats.playerId))
-    .leftJoin(ratingTable, and(
-      eq(ratingTable.playerId, playerCivStats.playerId),
-      eq(ratingTable.mode, GLOBAL_RATING_SCOPE),
-      frozen ? eq(seasonRatingStates.seasonId, filter.seasonId!) : undefined,
-    ))
+    .leftJoin(
+      ratingTable,
+      and(
+        eq(ratingTable.playerId, playerCivStats.playerId),
+        eq(ratingTable.mode, GLOBAL_RATING_SCOPE),
+        frozen ? eq(seasonRatingStates.seasonId, filter.seasonId!) : undefined,
+      ),
+    )
     .where(and(...conditions))
     .groupBy(playerCivStats.playerId)
 
@@ -190,7 +210,7 @@ export async function listTopPlayerCivRankings(
     civId,
     picks: normalizeCount(row.picks),
     wins: normalizeCount(row.wins),
-    globalRating: playerCivGlobalRating(row.globalMu, row.globalSigma),
+    globalRating: playerCivGlobalRating(row.publicRating, row.globalMu, row.globalSigma),
   }))
   const serverPicks = entries.reduce((sum, entry) => sum + entry.picks, 0)
   const serverWins = entries.reduce((sum, entry) => sum + entry.wins, 0)
@@ -229,7 +249,10 @@ export async function reconcilePlayerCivStatMatchContribution(
       tournamentSessionId: tournamentMatches.sessionId,
     })
     .from(matches)
-    .leftJoin(tournamentMatches, or(eq(tournamentMatches.matchId, matches.id), eq(tournamentMatches.sessionId, matches.id)))
+    .leftJoin(
+      tournamentMatches,
+      or(eq(tournamentMatches.matchId, matches.id), eq(tournamentMatches.sessionId, matches.id)),
+    )
     .where(eq(matches.id, matchId))
     .limit(1)
 
@@ -252,14 +275,15 @@ export async function reconcilePlayerCivStatMatchContribution(
 
 export async function reconcilePlayerCivStatMatchContributionFromRows(
   db: Database,
-  match: { id: string, status?: string | null, draftData: string | null, gameMode: string, seasonId: string | null },
-  participants: readonly { playerId: string, civId: string | null, placement: number | null }[],
-  options: { updatedAt?: number, previous?: 'load' | 'empty' } = {},
+  match: { id: string; status?: string | null; draftData: string | null; gameMode: string; seasonId: string | null },
+  participants: readonly { playerId: string; civId: string | null; placement: number | null }[],
+  options: { updatedAt?: number; previous?: 'load' | 'empty' } = {},
 ): Promise<void> {
   const updatedAt = options.updatedAt ?? Date.now()
-  const next = match.status != null && match.status !== 'completed'
-    ? { entries: [] }
-    : buildMatchPlayerCivStatContribution(match, participants)
+  const next =
+    match.status != null && match.status !== 'completed'
+      ? { entries: [] }
+      : buildMatchPlayerCivStatContribution(match, participants)
   await replacePlayerCivStatMatchContribution(db, match.id, next, updatedAt, options.previous ?? 'load')
 }
 
@@ -271,87 +295,6 @@ export async function removePlayerCivStatMatchContribution(
   await replacePlayerCivStatMatchContribution(db, matchId, { entries: [] }, updatedAt)
 }
 
-export async function backfillPlayerCivStatsFromHistory(
-  db: Database,
-  updatedAt = Date.now(),
-): Promise<{ scannedCompletedMatchCount: number, scannedParticipantRowCount: number, contributionRowCount: number, aggregateRowCount: number }> {
-  const [matchRows, participantRows] = await Promise.all([
-    db
-      .select({
-        id: matches.id,
-        draftData: matches.draftData,
-        gameMode: matches.gameMode,
-        seasonId: matches.seasonId,
-      })
-      .from(matches)
-      .where(and(eq(matches.status, 'completed'), excludeTournamentMatchesCondition())),
-    db
-      .select({
-        matchId: matchParticipants.matchId,
-        playerId: matchParticipants.playerId,
-        civId: matchParticipants.civId,
-        placement: matchParticipants.placement,
-      })
-      .from(matchParticipants)
-      .innerJoin(matches, eq(matchParticipants.matchId, matches.id))
-      .where(and(eq(matches.status, 'completed'), excludeTournamentMatchesCondition())),
-  ])
-
-  const participantsByMatchId = new Map<string, Array<{ playerId: string, civId: string | null, placement: number | null }>>()
-  for (const row of participantRows) {
-    const rows = participantsByMatchId.get(row.matchId) ?? []
-    rows.push({ playerId: row.playerId, civId: row.civId, placement: row.placement })
-    participantsByMatchId.set(row.matchId, rows)
-  }
-
-  const aggregateByKey = new Map<string, PlayerCivStatContributionEntry>()
-  const contributionRows: Array<typeof matchPlayerCivStatContributions.$inferInsert> = []
-
-  for (const match of matchRows) {
-    const contribution = buildMatchPlayerCivStatContribution(match, participantsByMatchId.get(match.id) ?? [])
-    addPlayerCivContributionToAggregates(aggregateByKey, contribution.entries)
-
-    if (contribution.entries.length > 0) {
-      contributionRows.push({
-        matchId: match.id,
-        contributionsJson: serializeContributionEntries(contribution.entries),
-        updatedAt,
-      })
-    }
-  }
-
-  await db.delete(matchPlayerCivStatContributions)
-  await db.delete(playerCivStats)
-
-  for (let index = 0; index < contributionRows.length; index += INSERT_CHUNK_SIZE) {
-    const chunk = contributionRows.slice(index, index + INSERT_CHUNK_SIZE)
-    if (chunk.length > 0) await db.insert(matchPlayerCivStatContributions).values(chunk)
-  }
-
-  const aggregateRows = [...aggregateByKey.values()].filter(entry => entry.picks > 0 || entry.wins > 0)
-  for (let index = 0; index < aggregateRows.length; index += INSERT_CHUNK_SIZE) {
-    const chunk = aggregateRows.slice(index, index + INSERT_CHUNK_SIZE)
-    if (chunk.length > 0) {
-      await db.insert(playerCivStats).values(chunk.map(entry => ({
-        seasonId: entry.seasonId,
-        gameMode: entry.gameMode,
-        playerId: entry.playerId,
-        civId: entry.civId,
-        picks: entry.picks,
-        wins: entry.wins,
-        updatedAt,
-      })))
-    }
-  }
-
-  return {
-    scannedCompletedMatchCount: matchRows.length,
-    scannedParticipantRowCount: participantRows.length,
-    contributionRowCount: contributionRows.length,
-    aggregateRowCount: aggregateRows.length,
-  }
-}
-
 async function replacePlayerCivStatMatchContribution(
   db: Database,
   matchId: string,
@@ -359,26 +302,34 @@ async function replacePlayerCivStatMatchContribution(
   updatedAt: number,
   previousMode: 'load' | 'empty' = 'load',
 ): Promise<void> {
-  const previous = previousMode === 'empty'
-    ? { entries: [], serialized: null }
-    : await getPlayerCivStatMatchContribution(db, matchId)
+  const previous =
+    previousMode === 'empty' ? { entries: [], serialized: null } : await getPlayerCivStatMatchContribution(db, matchId)
   const serialized = next.entries.length > 0 ? serializeContributionEntries(next.entries) : null
   if (serialized === previous.serialized) return
-  const source = previous.serialized == null
-    ? sql`not exists(select 1 from ${matchPlayerCivStatContributions} where ${matchPlayerCivStatContributions.matchId} = ${matchId})`
-    : sql`exists(select 1 from ${matchPlayerCivStatContributions} where ${matchPlayerCivStatContributions.matchId} = ${matchId} and ${matchPlayerCivStatContributions.contributionsJson} = ${previous.serialized})`
-  const queries: DbBatchItem[] = [db.select({ valid: sql`case when ${source} then 1 else json_extract('Stale player statistics contribution', '$') end` }).from(sql`(select 1) as contribution_guard`)]
+  const source =
+    previous.serialized == null
+      ? sql`not exists(select 1 from ${matchPlayerCivStatContributions} where ${matchPlayerCivStatContributions.matchId} = ${matchId})`
+      : sql`exists(select 1 from ${matchPlayerCivStatContributions} where ${matchPlayerCivStatContributions.matchId} = ${matchId} and ${matchPlayerCivStatContributions.contributionsJson} = ${previous.serialized})`
+  const queries: DbBatchItem[] = [
+    db
+      .select({
+        valid: sql`case when ${source} then 1 else json_extract('Stale player statistics contribution', '$') end`,
+      })
+      .from(sql`(select 1) as contribution_guard`),
+  ]
 
   if (serialized != null) {
-    queries.push(db
-      .insert(matchPlayerCivStatContributions)
-      .values({ matchId, contributionsJson: serialized, updatedAt })
-      .onConflictDoUpdate({
-        target: matchPlayerCivStatContributions.matchId,
-        set: { contributionsJson: serialized, updatedAt },
-      }))
-  }
-  else queries.push(db.delete(matchPlayerCivStatContributions).where(eq(matchPlayerCivStatContributions.matchId, matchId)))
+    queries.push(
+      db
+        .insert(matchPlayerCivStatContributions)
+        .values({ matchId, contributionsJson: serialized, updatedAt })
+        .onConflictDoUpdate({
+          target: matchPlayerCivStatContributions.matchId,
+          set: { contributionsJson: serialized, updatedAt },
+        }),
+    )
+  } else
+    queries.push(db.delete(matchPlayerCivStatContributions).where(eq(matchPlayerCivStatContributions.matchId, matchId)))
   queries.push(...buildPlayerCivStatAggregateDelta(db, previous, next, updatedAt))
   await runDbBatch(db, queries)
 }
@@ -393,7 +344,9 @@ async function getPlayerCivStatMatchContribution(
     .where(eq(matchPlayerCivStatContributions.matchId, matchId))
     .limit(1)
 
-  return row ? { entries: parseContributionEntries(row.contributionsJson), serialized: row.contributionsJson } : { entries: [], serialized: null }
+  return row
+    ? { entries: parseContributionEntries(row.contributionsJson), serialized: row.contributionsJson }
+    : { entries: [], serialized: null }
 }
 
 function buildPlayerCivStatAggregateDelta(
@@ -407,44 +360,52 @@ function buildPlayerCivStatAggregateDelta(
   const queries: DbBatchItem[] = []
 
   for (const chunk of chunkArray(deltas, Math.floor(100 / 7))) {
-    queries.push(db
-      .insert(playerCivStats)
-      .values(chunk.map(delta => ({
-        seasonId: delta.seasonId,
-        gameMode: delta.gameMode,
-        playerId: delta.playerId,
-        civId: delta.civId,
-        picks: delta.picks,
-        wins: delta.wins,
-        updatedAt,
-      })))
-      .onConflictDoUpdate({
-        target: [playerCivStats.seasonId, playerCivStats.gameMode, playerCivStats.playerId, playerCivStats.civId],
-        set: {
-          picks: sql<number>`max(0, ${playerCivStats.picks} + excluded.picks)`,
-          wins: sql<number>`max(0, ${playerCivStats.wins} + excluded.wins)`,
-          updatedAt,
-        },
-      }))
+    queries.push(
+      db
+        .insert(playerCivStats)
+        .values(
+          chunk.map(delta => ({
+            seasonId: delta.seasonId,
+            gameMode: delta.gameMode,
+            playerId: delta.playerId,
+            civId: delta.civId,
+            picks: delta.picks,
+            wins: delta.wins,
+            updatedAt,
+          })),
+        )
+        .onConflictDoUpdate({
+          target: [playerCivStats.seasonId, playerCivStats.gameMode, playerCivStats.playerId, playerCivStats.civId],
+          set: {
+            picks: sql<number>`max(0, ${playerCivStats.picks} + excluded.picks)`,
+            wins: sql<number>`max(0, ${playerCivStats.wins} + excluded.wins)`,
+            updatedAt,
+          },
+        }),
+    )
   }
 
   const affectedSeasonIds = [...new Set(deltas.map(delta => delta.seasonId))]
   const affectedModes = [...new Set(deltas.map(delta => delta.gameMode))]
   const affectedCivIds = [...new Set(deltas.map(delta => delta.civId))]
-  queries.push(db
-    .delete(playerCivStats)
-    .where(and(
-      inArray(playerCivStats.seasonId, affectedSeasonIds),
-      inArray(playerCivStats.gameMode, affectedModes),
-      inArray(playerCivStats.civId, affectedCivIds),
-      sql`${playerCivStats.picks} <= 0 and ${playerCivStats.wins} <= 0`,
-    )))
+  queries.push(
+    db
+      .delete(playerCivStats)
+      .where(
+        and(
+          inArray(playerCivStats.seasonId, affectedSeasonIds),
+          inArray(playerCivStats.gameMode, affectedModes),
+          inArray(playerCivStats.civId, affectedCivIds),
+          sql`${playerCivStats.picks} <= 0 and ${playerCivStats.wins} <= 0`,
+        ),
+      ),
+  )
   return queries
 }
 
 function buildMatchPlayerCivStatContribution(
-  match: { draftData: string | null, gameMode: string, seasonId: string | null },
-  participants: readonly { playerId: string, civId: string | null, placement: number | null }[],
+  match: { draftData: string | null; gameMode: string; seasonId: string | null },
+  participants: readonly { playerId: string; civId: string | null; placement: number | null }[],
 ): MatchPlayerCivStatContribution {
   if (isRedDeathMatch(match.draftData) || isCivBlitzMatch(match.draftData)) return { entries: [] }
 
@@ -474,35 +435,45 @@ function buildMatchPlayerCivStatContribution(
   }
 }
 
-function summarizeRanking(
-  civId: string,
-  playerId: string,
-  entries: PlayerCivRankEntry[],
-): PlayerCivRankingSummary {
+function summarizeRanking(civId: string, playerId: string, entries: PlayerCivRankEntry[]): PlayerCivRankingSummary {
   const serverPicks = entries.reduce((sum, entry) => sum + entry.picks, 0)
   const serverWins = entries.reduce((sum, entry) => sum + entry.wins, 0)
   const playerEntry = entries.find(entry => entry.playerId === playerId) ?? null
   const serverWinRate = serverPicks > 0 ? serverWins / serverPicks : null
-  const adjustedEligibleEntries = serverWinRate == null || serverPicks < PLAYER_CIV_SERVER_AVG_MIN_GAMES
-    ? []
-    : entries.filter(entry => entry.picks >= PLAYER_CIV_MIN_RANK_GAMES)
+  const adjustedEligibleEntries =
+    serverWinRate == null || serverPicks < PLAYER_CIV_SERVER_AVG_MIN_GAMES
+      ? []
+      : entries.filter(entry => entry.picks >= PLAYER_CIV_MIN_RANK_GAMES)
   return {
     civId,
     serverPicks,
     serverWins,
     serverWinRatePct: serverPicks > 0 ? round((serverWins / serverPicks) * 100, 1) : null,
-    playerAdjustedWinRatePct: playerEntry && serverWinRate != null && serverPicks >= PLAYER_CIV_SERVER_AVG_MIN_GAMES && playerEntry.picks >= PLAYER_CIV_MIN_RANK_GAMES
-      ? round(rankAdjustedWinRate(playerEntry, serverWinRate) * 100, 1)
-      : null,
-    playerAdjustedWinRateRank: playerEntry && serverWinRate != null && serverPicks >= PLAYER_CIV_SERVER_AVG_MIN_GAMES && playerEntry.picks >= PLAYER_CIV_MIN_RANK_GAMES
-      ? rankEntry(playerEntry, adjustedEligibleEntries, (left, right) => compareByLeaderRank(left, right, serverWinRate))
-      : null,
-    playerWinRateRank: playerEntry && playerEntry.picks >= PLAYER_CIV_MIN_RANK_GAMES
-      ? rankEntry(playerEntry, entries.filter(entry => entry.picks >= PLAYER_CIV_MIN_RANK_GAMES), compareByWinRate)
-      : null,
-    playerGamesRank: playerEntry
-      ? rankByGamesPlayed(playerEntry, entries)
-      : null,
+    playerAdjustedWinRatePct:
+      playerEntry &&
+      serverWinRate != null &&
+      serverPicks >= PLAYER_CIV_SERVER_AVG_MIN_GAMES &&
+      playerEntry.picks >= PLAYER_CIV_MIN_RANK_GAMES
+        ? round(rankAdjustedWinRate(playerEntry, serverWinRate) * 100, 1)
+        : null,
+    playerAdjustedWinRateRank:
+      playerEntry &&
+      serverWinRate != null &&
+      serverPicks >= PLAYER_CIV_SERVER_AVG_MIN_GAMES &&
+      playerEntry.picks >= PLAYER_CIV_MIN_RANK_GAMES
+        ? rankEntry(playerEntry, adjustedEligibleEntries, (left, right) =>
+            compareByLeaderRank(left, right, serverWinRate),
+          )
+        : null,
+    playerWinRateRank:
+      playerEntry && playerEntry.picks >= PLAYER_CIV_MIN_RANK_GAMES
+        ? rankEntry(
+            playerEntry,
+            entries.filter(entry => entry.picks >= PLAYER_CIV_MIN_RANK_GAMES),
+            compareByWinRate,
+          )
+        : null,
+    playerGamesRank: playerEntry ? rankByGamesPlayed(playerEntry, entries) : null,
   }
 }
 
@@ -521,7 +492,7 @@ function rankEntry<T extends PlayerCivStatSummary>(
 }
 
 function compareByWinRate(left: PlayerCivStatSummary, right: PlayerCivStatSummary): number {
-  const winRateDiff = (right.wins * left.picks) - (left.wins * right.picks)
+  const winRateDiff = right.wins * left.picks - left.wins * right.picks
   if (winRateDiff !== 0) return winRateDiff
   return compareByGames(left, right)
 }
@@ -540,13 +511,18 @@ function compareByLeaderRank(left: PlayerCivRankEntry, right: PlayerCivRankEntry
 }
 
 function leaderRankScore(entry: PlayerCivRankEntry, serverWinRate: number): number {
-  return rankAdjustedWinRate(entry, serverWinRate)
-    + (rankConfidence(entry) * globalRatingBonus(entry.globalRating))
-    + volumeBonus(entry.picks)
+  return (
+    rankAdjustedWinRate(entry, serverWinRate) +
+    rankConfidence(entry) * globalRatingBonus(entry.globalRating) +
+    volumeBonus(entry.picks)
+  )
 }
 
 function rankAdjustedWinRate(entry: PlayerCivStatSummary, serverWinRate: number): number {
-  return (entry.wins + (serverWinRate * PLAYER_CIV_STRICT_RANK_PRIOR_GAMES)) / (entry.picks + PLAYER_CIV_STRICT_RANK_PRIOR_GAMES)
+  return (
+    (entry.wins + serverWinRate * PLAYER_CIV_STRICT_RANK_PRIOR_GAMES) /
+    (entry.picks + PLAYER_CIV_STRICT_RANK_PRIOR_GAMES)
+  )
 }
 
 function rankConfidence(entry: PlayerCivStatSummary): number {
@@ -555,7 +531,7 @@ function rankConfidence(entry: PlayerCivStatSummary): number {
 
 function globalRatingBonus(globalRating: number): number {
   return clamp(
-    ((globalRating - DEFAULT_GLOBAL_RATING) / PLAYER_CIV_RANK_GLOBAL_RATING_SCALE) * PLAYER_CIV_RANK_GLOBAL_RATING_CAP,
+    (globalRating / PLAYER_CIV_RANK_GLOBAL_RATING_SCALE) * PLAYER_CIV_RANK_GLOBAL_RATING_CAP,
     -PLAYER_CIV_RANK_GLOBAL_RATING_CAP,
     PLAYER_CIV_RANK_GLOBAL_RATING_CAP,
   )
@@ -565,8 +541,11 @@ function volumeBonus(picks: number): number {
   return Math.min(Math.log1p(picks) / Math.log1p(PLAYER_CIV_RANK_VOLUME_FULL_GAMES), 1) * PLAYER_CIV_RANK_VOLUME_CAP
 }
 
-function playerCivGlobalRating(mu: number | null, sigma: number | null): number {
-  return displayRating(mu ?? DEFAULT_MU, sigma ?? DEFAULT_SIGMA)
+/** Rating above a new player's: public RP, or the displayed rating for seasons without RP. */
+function playerCivGlobalRating(publicRating: number | null, mu: number | null, sigma: number | null): number {
+  return publicRating != null
+    ? publicRating - PUBLIC_RATING_START
+    : displayRating(mu ?? DEFAULT_MU, sigma ?? DEFAULT_SIGMA) - DEFAULT_GLOBAL_RATING
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -583,14 +562,6 @@ function compareByGames(left: PlayerCivStatSummary, right: PlayerCivStatSummary)
   return left.playerId.localeCompare(right.playerId)
 }
 
-function excludeTournamentMatchesCondition() {
-  return sql`not exists (
-    select 1 from ${tournamentMatches}
-    where ${tournamentMatches.matchId} = ${matches.id}
-       or ${tournamentMatches.sessionId} = ${matches.id}
-  )`
-}
-
 function buildPlayerCivStatConditions(filter: PlayerCivStatsFilter, ...extraConditions: SQL[]): SQL[] {
   const normalized = playerCivStatsFilter(filter)
   return [
@@ -598,19 +569,6 @@ function buildPlayerCivStatConditions(filter: PlayerCivStatsFilter, ...extraCond
     ...(normalized.seasonId ? [eq(playerCivStats.seasonId, normalized.seasonId)] : []),
     ...(normalized.mode ? [eq(playerCivStats.gameMode, normalized.mode)] : []),
   ]
-}
-
-function addPlayerCivContributionToAggregates(
-  aggregateByKey: Map<string, PlayerCivStatContributionEntry>,
-  entries: readonly PlayerCivStatContributionEntry[],
-): void {
-  for (const entry of entries) {
-    const key = contributionKey(entry.seasonId, entry.gameMode, entry.playerId, entry.civId)
-    const aggregate = aggregateByKey.get(key) ?? { ...entry, picks: 0, wins: 0 }
-    aggregate.picks += entry.picks
-    aggregate.wins += entry.wins
-    aggregateByKey.set(key, aggregate)
-  }
 }
 
 function diffContributionEntries(
@@ -644,30 +602,30 @@ function diffContributionEntries(
     deltas.set(key, delta)
   }
 
-  return [...deltas.values()]
-    .filter(entry => entry.picks !== 0 || entry.wins !== 0)
-    .sort(compareContributionEntries)
+  return [...deltas.values()].filter(entry => entry.picks !== 0 || entry.wins !== 0).sort(compareContributionEntries)
 }
 
 function serializeContributionEntries(entries: readonly PlayerCivStatContributionEntry[]): string {
-  return JSON.stringify(entries
-    .filter(entry => entry.picks > 0 || entry.wins > 0)
-    .map(entry => ({
-      seasonId: entry.seasonId,
-      gameMode: entry.gameMode,
-      playerId: entry.playerId,
-      civId: entry.civId,
-      picks: normalizeCount(entry.picks),
-      wins: normalizeCount(entry.wins),
-    }))
-    .sort(compareContributionEntries))
+  return JSON.stringify(
+    entries
+      .filter(entry => entry.picks > 0 || entry.wins > 0)
+      .map(entry => ({
+        seasonId: entry.seasonId,
+        gameMode: entry.gameMode,
+        playerId: entry.playerId,
+        civId: entry.civId,
+        picks: normalizeCount(entry.picks),
+        wins: normalizeCount(entry.wins),
+      }))
+      .sort(compareContributionEntries),
+  )
 }
 
 function parseContributionEntries(raw: string): PlayerCivStatContributionEntry[] {
   try {
     const parsed: unknown = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
-    return parsed.flatMap((entry) => {
+    return parsed.flatMap(entry => {
       if (!entry || typeof entry !== 'object') return []
       const candidate = entry as Partial<PlayerCivStatContributionEntry>
       if (typeof candidate.gameMode !== 'string' || candidate.gameMode.length === 0) return []
@@ -683,8 +641,7 @@ function parseContributionEntries(raw: string): PlayerCivStatContributionEntry[]
       }
       return normalized.picks === 0 && normalized.wins === 0 ? [] : [normalized]
     })
-  }
-  catch {
+  } catch {
     return []
   }
 }
@@ -693,7 +650,10 @@ function contributionKey(seasonId: string, gameMode: string, playerId: string, c
   return `${seasonId}\0${gameMode}\0${playerId}\0${civId}`
 }
 
-function compareContributionEntries(left: PlayerCivStatContributionEntry, right: PlayerCivStatContributionEntry): number {
+function compareContributionEntries(
+  left: PlayerCivStatContributionEntry,
+  right: PlayerCivStatContributionEntry,
+): number {
   const seasonDiff = left.seasonId.localeCompare(right.seasonId)
   if (seasonDiff !== 0) return seasonDiff
 
@@ -724,8 +684,7 @@ function parseDraftData(draftData: string | null): ParsedDraftData | null {
     const parsed: unknown = JSON.parse(draftData)
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
     return parsed as ParsedDraftData
-  }
-  catch {
+  } catch {
     return null
   }
 }

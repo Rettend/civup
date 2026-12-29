@@ -1,0 +1,144 @@
+/* Leaderboards: mode tabs, rank distribution and the ladder table. */
+.cu-ladder-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.cu-ladder-head .cu-tabs {
+  flex-wrap: wrap;
+  min-width: 0;
+  border-bottom: 0;
+}
+.cu-ladder-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 6px;
+}
+.cu-ladder-jump {
+  gap: 6px;
+  white-space: nowrap;
+}
+.cu-ladder-skeleton {
+  padding: 12px 14px;
+}
+
+.cu-ladder-dist {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 26px 14px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.cu-ladder-dist-bar {
+  position: relative;
+  display: flex;
+  gap: 2px;
+  height: 10px;
+}
+.cu-ladder-dist-segment {
+  flex-basis: 0;
+  min-width: 3px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--cu-tier-color) 70%, var(--bg-subtle));
+}
+.cu-ladder-dist-you {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg-subtle);
+}
+.cu-ladder-dist-you > span {
+  position: absolute;
+  bottom: calc(100% + 3px);
+  left: 50%;
+  translate: -50% 0;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.cu-ladder-dist-you[data-edge='start'] > span {
+  left: 0;
+  translate: 0 0;
+}
+.cu-ladder-dist-you[data-edge='end'] > span {
+  left: auto;
+  right: 0;
+  translate: 0 0;
+}
+.cu-ladder-dist-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+.cu-ladder-dist-legend > li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.cu-ladder-dist-legend > li[data-viewer] .cu-rank-label {
+  color: var(--accent);
+}
+
+.cu-ladder-table th:nth-child(1),
+.cu-ladder-table td:nth-child(1) {
+  width: 56px;
+  padding-right: 6px;
+}
+.cu-ladder-table .cu-ladder-player {
+  width: 100%;
+  max-width: 340px;
+}
+.cu-ladder-player .cu-player {
+  max-width: 340px;
+}
+.cu-ladder-position {
+  color: var(--fg-muted);
+}
+.cu-ladder-rating {
+  font-weight: 600;
+}
+.cu-ladder-rating[data-legacy] {
+  color: var(--fg-muted);
+  font-weight: 400;
+}
+.cu-ladder-rate .cu-stat-bar {
+  width: 96px;
+}
+.cu-ladder-leaders {
+  display: inline-flex;
+  gap: 4px;
+  vertical-align: middle;
+}
+.cu-ladder-table tbody tr[data-self] > * {
+  background: var(--accent-subtle);
+}
+.cu-ladder-table tbody tr[data-self] .cu-ladder-position {
+  color: var(--accent);
+  font-weight: 600;
+}
+.cu-ladder-table tbody tr[data-focused] > * {
+  animation: cu-ladder-focus 1.6s ease-out;
+}
+@keyframes cu-ladder-focus {
+  from {
+    background: color-mix(in srgb, var(--accent) 28%, var(--bg-subtle));
+  }
+}
+.cu-ladder-pager {
+  align-items: center;
+}
+.cu-ladder-pager > span:first-child {
+  margin-right: auto;
+}

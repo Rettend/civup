@@ -1,0 +1,74 @@
+.civup-status-screen {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  padding: 48px 16px;
+  color: var(--fg);
+  font-family: 'Inter Variable', sans-serif;
+}
+.civup-status-screen[data-fill='screen'] {
+  justify-content: center;
+  min-height: 100dvh;
+  background: var(--bg);
+}
+body.civup-ui-scaled .civup-status-screen[data-fill='screen'] {
+  min-height: calc(100dvh / var(--civup-ui-scale));
+}
+.civup-status {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(100%, 420px);
+  padding: 32px 28px 28px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background: var(--bg-subtle);
+  text-align: center;
+}
+.civup-status-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin-bottom: 16px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-muted);
+  color: var(--fg-muted);
+  font-size: 22px;
+}
+.civup-status[data-tone='accent'] .civup-status-icon {
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+.civup-status[data-tone='danger'] .civup-status-icon {
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+.civup-status-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.civup-status-detail {
+  margin: 8px 0 0;
+  color: var(--fg-muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.civup-status-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 24px;
+}
+.civup-status-extra {
+  width: min(100%, 720px);
+}

@@ -1,5 +1,9 @@
 import type { ActivityIdentity } from '@civup/utils'
 import { buildDiscordAvatarUrl } from '@civup/utils'
+import { setPlatformLanguage } from '../client/preferences'
+import { configureActivitySessionRenewal } from '../lib/activity-request'
+import { loadChunk } from '../lib/load-chunk'
+import { installStartupDiagnostics, startupStage } from '../lib/startup-diagnostics'
 import { configureClientPlatform } from './runtime'
 
 export async function bootstrapDiscordPlatform(): Promise<{
@@ -7,8 +11,17 @@ export async function bootstrapDiscordPlatform(): Promise<{
   channelId: string | null
 }> {
   configureClientPlatform('discord-embedded', 'token')
-  const { discordSdk, setupDiscordSdk } = await import('../discord')
+  installStartupDiagnostics()
+  const { getDiscordSdk, setupDiscordSdk, refreshDiscordSession } = await startupStage('Discord SDK import', () =>
+    loadChunk(() => import('../discord')),
+  )
+  configureActivitySessionRenewal(refreshDiscordSession)
   const auth = await setupDiscordSdk()
+  const discordSdk = getDiscordSdk()
+  void discordSdk.commands
+    .userSettingsGetLocale()
+    .then(result => setPlatformLanguage(result.locale))
+    .catch(error => console.error('Discord locale unavailable', error))
   return {
     identity: {
       userId: auth.user.id,

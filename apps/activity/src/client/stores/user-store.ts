@@ -6,7 +6,7 @@ import { createSignal } from 'solid-js'
 export const [user, setUser] = createSignal<ActivityIdentity | null>(null)
 
 /** Set the authenticated user (called after Discord SDK auth) */
-export function setAuthenticatedUser(identity: ActivityIdentity) {
+export function setAuthenticatedUser(identity: ActivityIdentity | null) {
   setUser(identity)
 }
 

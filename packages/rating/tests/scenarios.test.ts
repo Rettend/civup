@@ -13,10 +13,20 @@ import {
   Z_MULTIPLIER,
 } from '../src/index.ts'
 
-function playerFromDisplay(playerId: string, targetDisplay: number, sigma: number = 5, gamesPlayed?: number): PlayerRating {
+const RP = { policy: 'rp-v3' } as const
+
+function playerFromDisplay(
+  playerId: string,
+  targetDisplay: number,
+  sigma: number = 5,
+  gamesPlayed?: number,
+): PlayerRating {
   const player = {
     playerId,
-    mu: DEFAULT_MU + ((targetDisplay - DISPLAY_RATING_BASE) / DISPLAY_RATING_SCALE) + (Z_MULTIPLIER * (sigma - DEFAULT_SIGMA)),
+    mu:
+      DEFAULT_MU +
+      (targetDisplay - DISPLAY_RATING_BASE) / DISPLAY_RATING_SCALE +
+      Z_MULTIPLIER * (sigma - DEFAULT_SIGMA),
     sigma,
   }
   return gamesPlayed == null ? player : { ...player, gamesPlayed }
@@ -31,7 +41,7 @@ function playerById(updates: RatingUpdate[], playerId: string): RatingUpdate {
 function createLcg(seed: number): () => number {
   let state = seed >>> 0
   return () => {
-    state = ((state * 1664525) + 1013904223) >>> 0
+    state = (state * 1664525 + 1013904223) >>> 0
     return state / 4294967296
   }
 }
@@ -44,8 +54,8 @@ function simulateDisplayAfterGames(winRate: number, games: number, seed: number)
   for (let game = 1; game <= games; game++) {
     const heroWon = random() < winRate
     const updates = heroWon
-      ? calculateTeamRatings([{ players: [hero] }, { players: [opponent] }])
-      : calculateTeamRatings([{ players: [opponent] }, { players: [hero] }])
+      ? calculateTeamRatings([{ players: [hero] }, { players: [opponent] }], RP)
+      : calculateTeamRatings([{ players: [opponent] }, { players: [hero] }], RP)
 
     const heroUpdate = playerById(updates, 'hero')
     hero = { playerId: 'hero', mu: heroUpdate.after.mu, sigma: heroUpdate.after.sigma }
@@ -74,8 +84,8 @@ function simulateTeamDisplayAfterGames(teamSize: 2 | 3, winRate: number, games: 
     const opponentTeam = Array.from({ length: teamSize }, (_, index) => playerFromDisplay(`opp${index + 1}`, 1000))
     const heroWon = random() < winRate
     const updates = heroWon
-      ? calculateTeamRatings([{ players: heroTeam }, { players: opponentTeam }])
-      : calculateTeamRatings([{ players: opponentTeam }, { players: heroTeam }])
+      ? calculateTeamRatings([{ players: heroTeam }, { players: opponentTeam }], RP)
+      : calculateTeamRatings([{ players: opponentTeam }, { players: heroTeam }], RP)
 
     const heroUpdate = playerById(updates, 'hero')
     hero = { playerId: 'hero', mu: heroUpdate.after.mu, sigma: heroUpdate.after.sigma }
@@ -84,7 +94,12 @@ function simulateTeamDisplayAfterGames(teamSize: 2 | 3, winRate: number, games: 
   return displayRating(hero.mu, hero.sigma)
 }
 
-function averageTeamDisplayAfterGames(teamSize: 2 | 3, winRate: number, games: number, seedCount: number = 100): number {
+function averageTeamDisplayAfterGames(
+  teamSize: 2 | 3,
+  winRate: number,
+  games: number,
+  seedCount: number = 100,
+): number {
   let total = 0
   for (let seed = 1; seed <= seedCount; seed++) {
     total += simulateTeamDisplayAfterGames(teamSize, winRate, games, seed)
@@ -150,7 +165,16 @@ describe('calculateFfaRatings realistic distributions', () => {
       { player: playerFromDisplay('p8', 650), placement: 8 },
     ]
 
-    const shuffled = [ordered[5]!, ordered[2]!, ordered[7]!, ordered[0]!, ordered[6]!, ordered[3]!, ordered[1]!, ordered[4]!]
+    const shuffled = [
+      ordered[5]!,
+      ordered[2]!,
+      ordered[7]!,
+      ordered[0]!,
+      ordered[6]!,
+      ordered[3]!,
+      ordered[1]!,
+      ordered[4]!,
+    ]
     const orderedByPlayer = new Map(calculateFfaRatings(ordered).map(update => [update.playerId, update]))
     const shuffledByPlayer = new Map(calculateFfaRatings(shuffled).map(update => [update.playerId, update]))
 
@@ -167,10 +191,12 @@ describe('calculateFfaRatings realistic distributions', () => {
 
   test('8-player FFA provisional wins stay more volatile than established ones without exploding', () => {
     const provisional = calculateFfaRatings(buildEqualFfaEntries(8))
-    const established = calculateFfaRatings(Array.from({ length: 8 }, (_, index) => ({
-      player: playerFromDisplay(`est${index + 1}`, 1000),
-      placement: index + 1,
-    })))
+    const established = calculateFfaRatings(
+      Array.from({ length: 8 }, (_, index) => ({
+        player: playerFromDisplay(`est${index + 1}`, 1000),
+        placement: index + 1,
+      })),
+    )
 
     const provisionalWinner = playerById(provisional, 'p1')
     const establishedWinner = playerById(established, 'est1')
@@ -213,14 +239,14 @@ describe('calculateFfaRatings realistic distributions', () => {
 
 describe('duel progression simulations', () => {
   test('provisional equal-skill duel wins are much more volatile than established ones', () => {
-    const provisional = calculateTeamRatings([
-      { players: [createRating('new1')] },
-      { players: [createRating('new2')] },
-    ])
-    const established = calculateTeamRatings([
-      { players: [playerFromDisplay('est1', 1000)] },
-      { players: [playerFromDisplay('est2', 1000)] },
-    ])
+    const provisional = calculateTeamRatings([{ players: [createRating('new1')] }, { players: [createRating('new2')] }], RP)
+    const established = calculateTeamRatings(
+      [
+        { players: [playerFromDisplay('est1', 1000)] },
+        { players: [playerFromDisplay('est2', 1000)] },
+      ],
+      RP,
+    )
 
     const provisionalWinner = playerById(provisional, 'new1')
     const establishedWinner = playerById(established, 'est1')
@@ -231,22 +257,28 @@ describe('duel progression simulations', () => {
   })
 
   test.each([
-    [0.5, 1009],
-    [0.52, 1028],
-    [0.55, 1057],
-    [0.6, 1101],
-    [0.7, 1167],
-    [0.8, 1221],
-  ])('display rating after 100 games reflects a %p duel win rate against 1000 opposition', (winRate, expectedDisplay) => {
-    const averageDisplay = averageDisplayAfterGames(winRate, 100)
-    expect(averageDisplay).toBeCloseTo(expectedDisplay, 0)
-  })
+    [0.5, 1010],
+    [0.52, 1032],
+    [0.55, 1064],
+    [0.6, 1118],
+    [0.7, 1235],
+    [0.8, 1376],
+  ])(
+    'display rating after 100 games reflects a %p duel win rate against 1000 opposition',
+    (winRate, expectedDisplay) => {
+      const averageDisplay = averageDisplayAfterGames(winRate, 100)
+      expect(averageDisplay).toBeCloseTo(expectedDisplay, 0)
+    },
+  )
 
   test('equal established duel players exchange roughly symmetric visible Elo', () => {
-    const updates = calculateTeamRatings([
-      { players: [playerFromDisplay('p1', 1000)] },
-      { players: [playerFromDisplay('p2', 1000)] },
-    ])
+    const updates = calculateTeamRatings(
+      [
+        { players: [playerFromDisplay('p1', 1000)] },
+        { players: [playerFromDisplay('p2', 1000)] },
+      ],
+      RP,
+    )
 
     const winner = playerById(updates, 'p1')
     const loser = playerById(updates, 'p2')
@@ -255,61 +287,6 @@ describe('duel progression simulations', () => {
     expect(loser.displayDelta).toBeCloseTo(-54.69, 2)
   })
 
-  test('duel favorites keep normal value until 70% and then taper hard', () => {
-    const modestFavorite = calculateTeamRatings([
-      { players: [playerFromDisplay('fav-1150', 1150)] },
-      { players: [playerFromDisplay('dog-1000', 1000)] },
-    ])
-    const mediumFavorite = calculateTeamRatings([
-      { players: [playerFromDisplay('fav-1200', 1200)] },
-      { players: [playerFromDisplay('dog-1000', 1000)] },
-    ])
-    const heavyFavorite = calculateTeamRatings([
-      { players: [playerFromDisplay('fav-1200', 1200)] },
-      { players: [playerFromDisplay('dog-800', 800)] },
-    ])
-    const fullStomp = calculateTeamRatings([
-      { players: [playerFromDisplay('fav-1400', 1400)] },
-      { players: [playerFromDisplay('dog-800', 800)] },
-    ])
-
-    expect(playerById(modestFavorite, 'fav-1150').displayDelta).toBeCloseTo(41.18, 2)
-    expect(playerById(mediumFavorite, 'fav-1200').displayDelta).toBeCloseTo(28.16, 2)
-    expect(playerById(heavyFavorite, 'fav-1200').displayDelta).toBeCloseTo(3.65, 2)
-    expect(playerById(fullStomp, 'fav-1400').displayDelta).toBeCloseTo(0.64, 2)
-  })
-
-  test('duel provisional underdog upsets reduce only established favorite losses', () => {
-    const baseline = calculateTeamRatings([
-      { players: [playerFromDisplay('new-winner', 1000, DEFAULT_SIGMA)] },
-      { players: [playerFromDisplay('favorite-loser', 1400, 4)] },
-    ])
-    const protectedUpset = calculateTeamRatings([
-      { players: [playerFromDisplay('new-winner', 1000, DEFAULT_SIGMA, 0)] },
-      { players: [playerFromDisplay('favorite-loser', 1400, 4, 10)] },
-    ])
-
-    const baselineWinner = playerById(baseline, 'new-winner')
-    const baselineLoser = playerById(baseline, 'favorite-loser')
-    const protectedWinner = playerById(protectedUpset, 'new-winner')
-    const protectedLoser = playerById(protectedUpset, 'favorite-loser')
-
-    expect(protectedWinner.displayDelta).toBeCloseTo(baselineWinner.displayDelta, 5)
-    expect(protectedLoser.displayDelta).toBeCloseTo(baselineLoser.displayDelta * 0.5, 5)
-  })
-
-  test('duel provisional protection requires a clear visible rating gap', () => {
-    const baseline = calculateTeamRatings([
-      { players: [playerFromDisplay('new-winner', 1000, DEFAULT_SIGMA)] },
-      { players: [playerFromDisplay('nearby-loser', 1075, 4)] },
-    ])
-    const gapGated = calculateTeamRatings([
-      { players: [playerFromDisplay('new-winner', 1000, DEFAULT_SIGMA, 0)] },
-      { players: [playerFromDisplay('nearby-loser', 1075, 4, 10)] },
-    ])
-
-    expect(playerById(gapGated, 'nearby-loser').displayDelta).toBeCloseTo(playerById(baseline, 'nearby-loser').displayDelta, 5)
-  })
 })
 
 describe('teamer rating scenarios', () => {
@@ -319,11 +296,11 @@ describe('teamer rating scenarios', () => {
     const solid1 = playerFromDisplay('solid1', 1200)
     const solid2 = playerFromDisplay('solid2', 1200)
 
-    const probabilities = predictWinProbabilities([[carry, learner], [solid1, solid2]])
-    const updates = calculateTeamRatings([
-      { players: [carry, learner] },
-      { players: [solid1, solid2] },
+    const probabilities = predictWinProbabilities([
+      [carry, learner],
+      [solid1, solid2],
     ])
+    const updates = calculateTeamRatings([{ players: [carry, learner] }, { players: [solid1, solid2] }], RP)
 
     const carryUpdate = playerById(updates, 'carry')
     const learnerUpdate = playerById(updates, 'learner')
@@ -335,79 +312,19 @@ describe('teamer rating scenarios', () => {
   })
 
   test('mixed-team upsets punish weaker favorites more than the carry', () => {
-    const updates = calculateTeamRatings([
-      { players: [playerFromDisplay('solid1', 1200), playerFromDisplay('solid2', 1200)] },
-      { players: [playerFromDisplay('carry', 1400, 4), playerFromDisplay('learner', 1000)] },
-    ])
+    const updates = calculateTeamRatings(
+      [
+        { players: [playerFromDisplay('solid1', 1200), playerFromDisplay('solid2', 1200)] },
+        { players: [playerFromDisplay('carry', 1400, 4), playerFromDisplay('learner', 1000)] },
+      ],
+      RP,
+    )
 
     const carryUpdate = playerById(updates, 'carry')
     const learnerUpdate = playerById(updates, 'learner')
 
     expect(carryUpdate.displayDelta).toBeLessThan(0)
     expect(learnerUpdate.displayDelta).toBeLessThan(carryUpdate.displayDelta)
-  })
-
-  test('stacked favorites in 2v2, 3v3, and 4v4 get sharply discounted expected wins', () => {
-    const duoFavorite = [
-      playerFromDisplay('duo-pro1', 1200),
-      playerFromDisplay('duo-pro2', 1200),
-    ]
-    const duoAverage = [
-      playerFromDisplay('duo-avg1', 1000),
-      playerFromDisplay('duo-avg2', 1000),
-    ]
-    const squadFavorite = [
-      playerFromDisplay('squad-pro1', 1200),
-      playerFromDisplay('squad-pro2', 1200),
-      playerFromDisplay('squad-pro3', 1200),
-    ]
-    const squadAverage = [
-      playerFromDisplay('squad-avg1', 1000),
-      playerFromDisplay('squad-avg2', 1000),
-      playerFromDisplay('squad-avg3', 1000),
-    ]
-    const fourStackFavorite = [
-      playerFromDisplay('stack4-pro1', 1200),
-      playerFromDisplay('stack4-pro2', 1200),
-      playerFromDisplay('stack4-pro3', 1200),
-      playerFromDisplay('stack4-pro4', 1200),
-    ]
-    const fourStackAverage = [
-      playerFromDisplay('stack4-avg1', 1000),
-      playerFromDisplay('stack4-avg2', 1000),
-      playerFromDisplay('stack4-avg3', 1000),
-      playerFromDisplay('stack4-avg4', 1000),
-    ]
-
-    const duoProbabilities = predictWinProbabilities([duoFavorite, duoAverage])
-    const squadProbabilities = predictWinProbabilities([squadFavorite, squadAverage])
-    const fourStackProbabilities = predictWinProbabilities([fourStackFavorite, fourStackAverage])
-    const duoUpdates = calculateTeamRatings([
-      { players: duoFavorite },
-      { players: duoAverage },
-    ])
-    const squadUpdates = calculateTeamRatings([
-      { players: squadFavorite },
-      { players: squadAverage },
-    ])
-    const fourStackUpdates = calculateTeamRatings([
-      { players: fourStackFavorite },
-      { players: fourStackAverage },
-    ])
-
-    expect(duoProbabilities[0]).toBeCloseTo(0.8468, 3)
-    expect(squadProbabilities[0]).toBeCloseTo(0.9008, 3)
-    expect(fourStackProbabilities[0]).toBeCloseTo(0.9338, 3)
-
-    for (const playerId of ['duo-pro1', 'duo-pro2']) {
-      expect(playerById(duoUpdates, playerId).displayDelta).toBeCloseTo(8.02, 2)
-    }
-    for (const playerId of ['squad-pro1', 'squad-pro2', 'squad-pro3']) {
-      expect(playerById(squadUpdates, playerId).displayDelta).toBeCloseTo(2.87, 2)
-    }
-    for (const playerId of ['stack4-pro1', 'stack4-pro2', 'stack4-pro3', 'stack4-pro4']) {
-      expect(playerById(fourStackUpdates, playerId).displayDelta).toBeCloseTo(1.15, 2)
-    }
   })
 
   test('balanced mixed 3v3 and 4v4 teams still get full-value updates', () => {
@@ -436,14 +353,8 @@ describe('teamer rating scenarios', () => {
 
     const threeProbabilities = predictWinProbabilities([mixedThree, balancedThree])
     const fourProbabilities = predictWinProbabilities([mixedFour, balancedFour])
-    const threeUpdates = calculateTeamRatings([
-      { players: mixedThree },
-      { players: balancedThree },
-    ])
-    const fourUpdates = calculateTeamRatings([
-      { players: mixedFour },
-      { players: balancedFour },
-    ])
+    const threeUpdates = calculateTeamRatings([{ players: mixedThree }, { players: balancedThree }], RP)
+    const fourUpdates = calculateTeamRatings([{ players: mixedFour }, { players: balancedFour }], RP)
 
     expect(threeProbabilities[0]).toBeCloseTo(0.5, 2)
     expect(fourProbabilities[0]).toBeCloseTo(0.5, 2)
@@ -464,14 +375,8 @@ describe('teamer rating scenarios', () => {
     ]
 
     const probabilities = predictWinProbabilities([highRatedTeam, averageTeam])
-    const expectedWinUpdates = calculateTeamRatings([
-      { players: highRatedTeam },
-      { players: averageTeam },
-    ])
-    const upsetUpdates = calculateTeamRatings([
-      { players: averageTeam },
-      { players: highRatedTeam },
-    ])
+    const expectedWinUpdates = calculateTeamRatings([{ players: highRatedTeam }, { players: averageTeam }], RP)
+    const upsetUpdates = calculateTeamRatings([{ players: averageTeam }, { players: highRatedTeam }], RP)
 
     expect(probabilities[0]).toBeGreaterThan(0.99)
     expect(probabilities[1]).toBeLessThan(0.01)
@@ -487,24 +392,6 @@ describe('teamer rating scenarios', () => {
     }
   })
 
-  test('two-team provisional upsets reduce only large individual loser hits', () => {
-    const baseline = calculateTeamRatings([
-      { players: [playerFromDisplay('new1', 1000, DEFAULT_SIGMA), playerFromDisplay('new2', 1000, DEFAULT_SIGMA)] },
-      { players: [playerFromDisplay('loser1', 1400, 8), playerFromDisplay('loser2', 1400, 8)] },
-    ])
-    const protectedUpset = calculateTeamRatings([
-      { players: [playerFromDisplay('new1', 1000, DEFAULT_SIGMA, 0), playerFromDisplay('new2', 1000, DEFAULT_SIGMA, 0)] },
-      { players: [playerFromDisplay('loser1', 1400, 8, 5), playerFromDisplay('loser2', 1400, 8, 5)] },
-    ])
-
-    for (const playerId of ['new1', 'new2']) {
-      expect(playerById(protectedUpset, playerId).displayDelta).toBeCloseTo(playerById(baseline, playerId).displayDelta, 5)
-    }
-    for (const playerId of ['loser1', 'loser2']) {
-      expect(playerById(baseline, playerId).displayDelta).toBeLessThan(-60)
-      expect(playerById(protectedUpset, playerId).displayDelta).toBeCloseTo(playerById(baseline, playerId).displayDelta * 0.75, 5)
-    }
-  })
 })
 
 describe('multi-team placements (e.g. Red Death 2v2v2v2)', () => {
@@ -513,12 +400,7 @@ describe('multi-team placements (e.g. Red Death 2v2v2v2)', () => {
       players: [createRating(`${prefix}a`), createRating(`${prefix}b`)],
     })
 
-    const updates = calculateTeamRatings([
-      team('t1'),
-      team('t2'),
-      team('t3'),
-      team('t4'),
-    ])
+    const updates = calculateTeamRatings([team('t1'), team('t2'), team('t3'), team('t4')], RP)
 
     expect(updates).toHaveLength(8)
 
@@ -564,9 +446,9 @@ describe('cross-mode progression sanity', () => {
     const twoVTwo60 = averageTeamDisplayAfterGames(2, 0.6, 100)
     const threeVThree60 = averageTeamDisplayAfterGames(3, 0.6, 100)
 
-    expect(duel60).toBeCloseTo(1101, 0)
-    expect(twoVTwo60).toBeCloseTo(1148, 0)
-    expect(threeVThree60).toBeCloseTo(1183, 0)
+    expect(duel60).toBeCloseTo(1118, 0)
+    expect(twoVTwo60).toBeCloseTo(1169, 0)
+    expect(threeVThree60).toBeCloseTo(1204, 0)
     expect(twoVTwo60).toBeGreaterThan(duel60)
     expect(threeVThree60).toBeGreaterThan(twoVTwo60)
     expect(threeVThree60 - duel60).toBeLessThan(120)

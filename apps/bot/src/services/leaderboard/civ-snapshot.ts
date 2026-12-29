@@ -1,10 +1,26 @@
+import type { DbBatchItem } from '../db/batch.ts'
 import type { Database } from '@civup/db'
-import type { LeaderDataVersion } from '@civup/game'
-import { civStatPoolTotals, civStats, civStatTotals, matchCivStatContributions, matches, matchParticipants, tournamentMatches } from '@civup/db'
-import { getLeader, getLeaderIds, liveLeaderDataVersionLabel, parseGameMode, redDeathLeaderMap, toLeaderboardMode } from '@civup/game'
 import { and, eq, inArray, not, or, sql } from 'drizzle-orm'
+import {
+  civStatPoolTotals,
+  civStats,
+  civStatTotals,
+  matchCivStatContributions,
+  matches,
+  matchParticipants,
+  tournamentMatches,
+} from '@civup/db'
+import {
+  betaLeaderDataVersionLabel,
+  getLeader,
+  getLeaderIds,
+  liveLeaderDataVersionLabel,
+  parseGameMode,
+  redDeathLeaderMap,
+  toLeaderboardMode,
+} from '@civup/game'
+import { runDbBatch } from '../db/batch.ts'
 import { kvMdelete, kvMget, kvMput } from '../kv/batch.ts'
-import { runDbBatch, type DbBatchItem } from '../db/batch.ts'
 import { readCivReleaseSnapshots } from './civ-release.ts'
 
 export type CivLeaderboardSource = 'live' | 'beta'
@@ -98,6 +114,7 @@ interface ParsedDraftData {
   manualReport?: unknown
   completedAt?: unknown
   leaderDataVersion?: unknown
+  bbgBetaVersion?: unknown
   redDeath?: unknown
   civBlitz?: unknown
   state?: {
@@ -124,6 +141,7 @@ interface CivStatContributionEntry {
 }
 
 interface MatchCivStatContribution {
+  bbgBetaVersion?: string
   completedMatchCount: number
   source: CivLeaderboardSource
   modeScope: CivLeaderboardModeScope
@@ -142,19 +160,21 @@ export interface ContributionRow {
   visible: boolean
 }
 
-interface CivPoolTotalRow {
-  modeScope: CivLeaderboardModeScope
-  poolKey: string
-  poolCivIds: string[]
-  completedMatchCount: number
-}
-
 const CIV_LEADERBOARD_SNAPSHOT_KEY = 'leaderboard:civ:snapshot:distinct-bans-v1'
 const CIV_LEADERBOARD_CONFIG_KEY = 'leaderboard:civ:config'
 const CIV_STAT_INITIALIZED_SCOPE = 'history-initialized'
 const INSERT_CHUNK_SIZE = 100
 
-export function civLeaderboardSnapshotKey(modeScope: CivLeaderboardModeScope = 'all'): string {
+// Patches of one beta, such as 7.6.0 and 7.6.1, share a board.
+const betaSeries = betaLeaderDataVersionLabel?.split('.').slice(0, 2).join('.')
+const betaPeriodId = betaSeries ? `beta:${betaSeries}.0` : 'beta:inactive'
+const betaLabel = betaLeaderDataVersionLabel ? `BBG ${betaLeaderDataVersionLabel} Beta` : 'BBG Beta'
+
+export function civLeaderboardSnapshotKey(
+  modeScope: CivLeaderboardModeScope = 'all',
+  source: CivLeaderboardSource = 'live',
+): string {
+  if (source === 'beta') return `${CIV_LEADERBOARD_SNAPSHOT_KEY}:${betaPeriodId}:${modeScope}`
   return modeScope === 'all' ? CIV_LEADERBOARD_SNAPSHOT_KEY : `${CIV_LEADERBOARD_SNAPSHOT_KEY}:${modeScope}`
 }
 
@@ -178,7 +198,10 @@ export async function getStoredCivLeaderboardDisplayConfig(kv: KVNamespace): Pro
   return normalizeCivLeaderboardDisplayConfig(raw)
 }
 
-export async function setCivLeaderboardDisplayConfig(kv: KVNamespace, config: CivLeaderboardDisplayConfig): Promise<void> {
+export async function setCivLeaderboardDisplayConfig(
+  kv: KVNamespace,
+  config: CivLeaderboardDisplayConfig,
+): Promise<void> {
   await kvMput(kv, [{ key: CIV_LEADERBOARD_CONFIG_KEY, value: JSON.stringify(config) }])
 }
 
@@ -186,25 +209,31 @@ export async function ensureCivLeaderboardSnapshot(
   db: Database,
   kv: KVNamespace,
   modeScope: CivLeaderboardModeScope = 'all',
+  source: CivLeaderboardSource = 'live',
 ): Promise<CivLeaderboardSnapshot> {
-  const snapshot = await getStoredCivLeaderboardSnapshot(kv, modeScope)
+  const snapshot = await getStoredCivLeaderboardSnapshot(kv, modeScope, source)
   if (snapshot) return snapshot
-  return rebuildCivLeaderboardSnapshot(db, kv, Date.now(), modeScope)
+  return rebuildCivLeaderboardSnapshot(db, kv, Date.now(), modeScope, source)
 }
 
 export async function getStoredCivLeaderboardSnapshot(
   kv: KVNamespace,
   modeScope: CivLeaderboardModeScope = 'all',
+  source: CivLeaderboardSource = 'live',
 ): Promise<CivLeaderboardSnapshot | null> {
-  const [raw] = await kvMget(kv, [{ key: civLeaderboardSnapshotKey(modeScope), type: 'json' }])
+  const [raw] = await kvMget(kv, [{ key: civLeaderboardSnapshotKey(modeScope, source), type: 'json' }])
   return normalizeCivLeaderboardSnapshot(raw, modeScope)
 }
 
 export async function getStoredCivLeaderboardSnapshots(
   kv: KVNamespace,
   modeScopes: readonly CivLeaderboardModeScope[] = CIV_LEADERBOARD_MODE_SCOPES,
+  source: CivLeaderboardSource = 'live',
 ): Promise<Map<CivLeaderboardModeScope, CivLeaderboardSnapshot>> {
-  const values = await kvMget(kv, modeScopes.map(modeScope => ({ key: civLeaderboardSnapshotKey(modeScope), type: 'json' })))
+  const values = await kvMget(
+    kv,
+    modeScopes.map(modeScope => ({ key: civLeaderboardSnapshotKey(modeScope, source), type: 'json' })),
+  )
   const snapshots = new Map<CivLeaderboardModeScope, CivLeaderboardSnapshot>()
   for (let index = 0; index < modeScopes.length; index++) {
     const modeScope = modeScopes[index]!
@@ -219,9 +248,10 @@ export async function rebuildCivLeaderboardSnapshot(
   kv: KVNamespace,
   updatedAt = Date.now(),
   modeScope: CivLeaderboardModeScope = 'all',
+  source: CivLeaderboardSource = 'live',
 ): Promise<CivLeaderboardSnapshot> {
-  const snapshots = await rebuildCivLeaderboardSnapshots(db, kv, [modeScope], updatedAt)
-  return snapshots.get(modeScope) ?? emptySnapshot(modeScope, defaultCivLeaderboardDisplayConfig().label, updatedAt, await isCivLeaderboardStatsInitialized(db))
+  const snapshots = await rebuildCivLeaderboardSnapshots(db, kv, [modeScope], updatedAt, source)
+  return snapshots.get(modeScope)!
 }
 
 export async function rebuildCivLeaderboardSnapshots(
@@ -229,13 +259,23 @@ export async function rebuildCivLeaderboardSnapshots(
   kv: KVNamespace,
   modeScopes: readonly CivLeaderboardModeScope[] = CIV_LEADERBOARD_MODE_SCOPES,
   updatedAt = Date.now(),
+  source: CivLeaderboardSource = 'live',
 ): Promise<Map<CivLeaderboardModeScope, CivLeaderboardSnapshot>> {
   const [config, historyInitialized] = await Promise.all([
-    getStoredCivLeaderboardDisplayConfig(kv),
+    source === 'beta'
+      ? { ...defaultCivLeaderboardDisplayConfig(), label: betaLabel }
+      : getStoredCivLeaderboardDisplayConfig(kv),
     isCivLeaderboardStatsInitialized(db),
   ])
-  const snapshots = await buildCivLeaderboardSnapshotsFromStats(db, config, modeScopes, updatedAt, historyInitialized)
-  await setCivLeaderboardSnapshots(kv, snapshots)
+  const snapshots = await buildCivLeaderboardSnapshotsFromStats(
+    db,
+    config,
+    modeScopes,
+    updatedAt,
+    historyInitialized,
+    source,
+  )
+  await setCivLeaderboardSnapshots(kv, snapshots, source)
   return snapshots
 }
 
@@ -245,7 +285,13 @@ export async function buildCivLeaderboardSnapshotFromStats(
   modeScope: CivLeaderboardModeScope = 'all',
 ): Promise<CivLeaderboardSnapshot> {
   const config = defaultCivLeaderboardDisplayConfig()
-  const snapshots = await buildCivLeaderboardSnapshotsFromStats(db, config, [modeScope], updatedAt, await isCivLeaderboardStatsInitialized(db))
+  const snapshots = await buildCivLeaderboardSnapshotsFromStats(
+    db,
+    config,
+    [modeScope],
+    updatedAt,
+    await isCivLeaderboardStatsInitialized(db),
+  )
   return snapshots.get(modeScope) ?? emptySnapshot(modeScope, config.label, updatedAt, false)
 }
 
@@ -263,6 +309,7 @@ export async function repairCivLeaderboardStatsFromContributions(
 ): Promise<CivLeaderboardStatsRebuildResult> {
   const contributionRows = await db
     .select({
+      matchId: matchCivStatContributions.matchId,
       completedMatchCount: matchCivStatContributions.completedMatchCount,
       contributionsJson: matchCivStatContributions.contributionsJson,
       source: matchCivStatContributions.source,
@@ -275,16 +322,36 @@ export async function repairCivLeaderboardStatsFromContributions(
 
   const rows = contributionRows.map(row => ({
     ...row,
-    visible: isContributionVisible(row, config),
+    visible: isContributionVisible(row, config, row.matchId),
   }))
 
   await db.delete(civStats)
   await db.delete(civStatTotals)
   await db.delete(civStatPoolTotals)
   await setStoredContributionVisibilityFromConfig(db, config, updatedAt)
+  // A later cancellation must not subtract a beta match already excluded by this repair.
+  if (betaLeaderDataVersionLabel) {
+    const payload = matchCivStatContributions.contributionsJson
+    await db
+      .update(matchCivStatContributions)
+      .set({ contributionsJson: sql`json_remove(${payload}, '$.bbgBetaVersion')`, updatedAt })
+      .where(
+        and(
+          eq(matchCivStatContributions.source, 'beta'),
+          sql`case when json_valid(${payload}) then json_extract(${payload}, '$.bbgBetaVersion') end like ${`${betaSeries}.%`}`,
+          not(eligibleCivContributionCondition()!),
+        ),
+      )
+  }
   await replaceVisibleCivStatsFromContributionRows(db, rows, updatedAt)
   await markCivLeaderboardStatsInitialized(db, updatedAt)
-  const snapshot = snapshotFromContributionRows(rows.filter(row => row.visible), 'all', config.label, updatedAt, true)
+  const snapshot = snapshotFromContributionRows(
+    rows.filter(row => row.visible),
+    'all',
+    config.label,
+    updatedAt,
+    true,
+  )
   return {
     snapshot,
     status: await getCivLeaderboardStatsStatus(db),
@@ -328,7 +395,7 @@ export async function backfillCivLeaderboardStatsFromHistory(
       .where(and(eq(matches.status, 'completed'), excludeTournamentMatchesCondition())),
   ])
 
-  const participantsByMatchId = new Map<string, Array<{ civId: string | null, placement: number | null }>>()
+  const participantsByMatchId = new Map<string, Array<{ civId: string | null; placement: number | null }>>()
   for (const row of participantRows) {
     const rows = participantsByMatchId.get(row.matchId) ?? []
     rows.push({ civId: row.civId, placement: row.placement })
@@ -344,6 +411,7 @@ export async function backfillCivLeaderboardStatsFromHistory(
     completedMatchCount += contribution.completedMatchCount
 
     if (contribution.completedMatchCount > 0) {
+      contribution.visible = isContributionVisible(contribution, config, match.id)
       const row = toContributionInsertRow(match.id, contribution, updatedAt)
       contributionRows.push(row)
       snapshotRows.push({
@@ -352,7 +420,7 @@ export async function backfillCivLeaderboardStatsFromHistory(
         source: contribution.source,
         modeScope: contribution.modeScope,
         completedAt: contribution.completedAt,
-        visible: isContributionVisible(contribution, config),
+        visible: contribution.visible,
       })
     }
   }
@@ -370,7 +438,13 @@ export async function backfillCivLeaderboardStatsFromHistory(
   await replaceVisibleCivStatsFromContributionRows(db, snapshotRows, updatedAt)
   await markCivLeaderboardStatsInitialized(db, updatedAt)
 
-  const snapshot = snapshotFromContributionRows(snapshotRows.filter(row => isContributionVisible(row, config)), 'all', config.label, updatedAt, true)
+  const snapshot = snapshotFromContributionRows(
+    snapshotRows.filter(row => row.visible),
+    'all',
+    config.label,
+    updatedAt,
+    true,
+  )
   return {
     snapshot,
     status: await getCivLeaderboardStatsStatus(db),
@@ -390,10 +464,7 @@ export async function isCivLeaderboardStatsInitialized(db: Database): Promise<bo
   return Boolean(row)
 }
 
-export async function getCivLeaderboardStatsStatus(
-  db: Database,
-  kv?: KVNamespace,
-): Promise<CivLeaderboardStatsStatus> {
+export async function getCivLeaderboardStatsStatus(db: Database, kv?: KVNamespace): Promise<CivLeaderboardStatsStatus> {
   const [initializedRows, totalRows, contributionCounts, civCounts, snapshot] = await Promise.all([
     db
       .select({ updatedAt: civStatTotals.updatedAt })
@@ -402,13 +473,13 @@ export async function getCivLeaderboardStatsStatus(
       .limit(1),
     db
       .select({ completedMatchCount: civStatPoolTotals.completedMatchCount })
-      .from(civStatPoolTotals),
+      .from(civStatPoolTotals)
+      .where(inArray(civStatPoolTotals.modeScope, [...CIV_LEADERBOARD_MODE_SCOPES])),
+    db.select({ count: sql<number>`count(*)` }).from(matchCivStatContributions),
     db
       .select({ count: sql<number>`count(*)` })
-      .from(matchCivStatContributions),
-    db
-      .select({ count: sql<number>`count(*)` })
-      .from(civStats),
+      .from(civStats)
+      .where(inArray(civStats.modeScope, [...CIV_LEADERBOARD_MODE_SCOPES])),
     kv ? getStoredCivLeaderboardSnapshot(kv) : Promise.resolve(null),
   ])
 
@@ -435,7 +506,13 @@ export async function reconcileCivLeaderboardMatchContribution(
   }
 
   const [match] = await db
-    .select({ id: matches.id, status: matches.status, draftData: matches.draftData, gameMode: matches.gameMode, completedAt: matches.completedAt })
+    .select({
+      id: matches.id,
+      status: matches.status,
+      draftData: matches.draftData,
+      gameMode: matches.gameMode,
+      completedAt: matches.completedAt,
+    })
     .from(matches)
     .where(eq(matches.id, matchId))
     .limit(1)
@@ -458,10 +535,7 @@ export async function reconcileCivLeaderboardMatchContribution(
   )
 }
 
-export async function removeCivLeaderboardMatchContribution(
-  db: Database,
-  matchId: string,
-): Promise<void> {
+export async function removeCivLeaderboardMatchContribution(db: Database, matchId: string): Promise<void> {
   await replaceCivLeaderboardMatchContribution(db, matchId, null)
 }
 
@@ -490,7 +564,7 @@ export async function buildCivLeaderboardSnapshotFromD1(
       .where(and(eq(matches.status, 'completed'), excludeTournamentMatchesCondition())),
   ])
 
-  const participantsByMatchId = new Map<string, Array<{ civId: string | null, placement: number | null }>>()
+  const participantsByMatchId = new Map<string, Array<{ civId: string | null; placement: number | null }>>()
   for (const row of participantRows) {
     const rows = participantsByMatchId.get(row.matchId) ?? []
     rows.push({ civId: row.civId, placement: row.placement })
@@ -501,17 +575,25 @@ export async function buildCivLeaderboardSnapshotFromD1(
   const rows = matchRows.flatMap((match): ContributionRow[] => {
     const contribution = buildMatchCivStatContribution(match, participantsByMatchId.get(match.id) ?? [])
     if (contribution.completedMatchCount <= 0) return []
-    return [{
-      completedMatchCount: contribution.completedMatchCount,
-      contributionsJson: serializeContributionPayload(contribution),
-      source: contribution.source,
-      modeScope: contribution.modeScope,
-      completedAt: contribution.completedAt,
-      visible: isContributionVisible(contribution, config),
-    }]
+    return [
+      {
+        completedMatchCount: contribution.completedMatchCount,
+        contributionsJson: serializeContributionPayload(contribution),
+        source: contribution.source,
+        modeScope: contribution.modeScope,
+        completedAt: contribution.completedAt,
+        visible: isContributionVisible(contribution, config, match.id),
+      },
+    ]
   })
 
-  return snapshotFromContributionRows(rows.filter(row => isContributionVisible(row, config)), 'all', config.label, updatedAt, true)
+  return snapshotFromContributionRows(
+    rows.filter(row => row.visible),
+    'all',
+    config.label,
+    updatedAt,
+    true,
+  )
 }
 
 async function buildCivLeaderboardSnapshotsFromStats(
@@ -520,12 +602,16 @@ async function buildCivLeaderboardSnapshotsFromStats(
   modeScopes: readonly CivLeaderboardModeScope[],
   updatedAt: number,
   historyInitialized: boolean,
+  source: CivLeaderboardSource = 'live',
 ): Promise<Map<CivLeaderboardModeScope, CivLeaderboardSnapshot>> {
   const requestedModeScopes = [...new Set(modeScopes)]
   if (config.betaReplacement === 'one-for-one') {
     return readCivReleaseSnapshots(db, config, requestedModeScopes, updatedAt, historyInitialized)
   }
-  const readModeScopes = expandCivStatReadModeScopes(requestedModeScopes)
+  const scopeByKey = new Map<string, CivLeaderboardModeScope>()
+  for (const scope of expandCivStatReadModeScopes(requestedModeScopes))
+    scopeByKey.set(source === 'beta' ? `${betaPeriodId}:${scope}` : scope, scope)
+  const readModeScopes = [...scopeByKey.keys()]
   const [statRows, poolRows] = await Promise.all([
     readModeScopes.length > 0
       ? db
@@ -554,7 +640,7 @@ async function buildCivLeaderboardSnapshotsFromStats(
   const completedMatchCountByScope = new Map<CivLeaderboardModeScope, number>()
   const poolGamesByScope = new Map<CivLeaderboardModeScope, Map<string, number>>()
   for (const row of poolRows) {
-    const modeScope = normalizeModeScope(row.modeScope)
+    const modeScope = scopeByKey.get(row.modeScope)
     if (!modeScope) continue
     const completedMatchCount = normalizeCount(row.completedMatchCount)
     if (completedMatchCount <= 0) continue
@@ -568,7 +654,7 @@ async function buildCivLeaderboardSnapshotsFromStats(
 
   const aggregatesByScope = new Map<CivLeaderboardModeScope, Map<string, CivAggregate>>()
   for (const row of statRows) {
-    const modeScope = normalizeModeScope(row.modeScope)
+    const modeScope = scopeByKey.get(row.modeScope)
     if (!modeScope) continue
     const aggregate = getCivAggregate(getAggregatesMap(aggregatesByScope, modeScope), row.civId)
     aggregate.picks += normalizeCount(row.picks)
@@ -579,22 +665,38 @@ async function buildCivLeaderboardSnapshotsFromStats(
   const snapshots = new Map<CivLeaderboardModeScope, CivLeaderboardSnapshot>()
   for (const modeScope of requestedModeScopes) {
     const sourceModeScopes = modeScope === 'all' ? CIV_LEADERBOARD_MODE_SCOPES : [modeScope]
-    const aggregates = combineAggregateScopes(aggregatesByScope, sourceModeScopes)
+    const aggregates = combineAggregateScopes(aggregatesByScope, sourceModeScopes, source)
     const poolGames = combinePoolGamesScopes(poolGamesByScope, sourceModeScopes)
-    const completedMatchCount = sourceModeScopes.reduce((total, sourceModeScope) => total + (completedMatchCountByScope.get(sourceModeScope) ?? 0), 0)
+    const completedMatchCount = sourceModeScopes.reduce(
+      (total, sourceModeScope) => total + (completedMatchCountByScope.get(sourceModeScope) ?? 0),
+      0,
+    )
     for (const aggregate of aggregates.values()) {
       aggregate.poolGames = poolGames.get(aggregate.civId) ?? (completedMatchCount > 0 ? completedMatchCount : 0)
     }
-    snapshots.set(modeScope, snapshotFromAggregates(aggregates, modeScope, config.label, completedMatchCount, updatedAt, historyInitialized))
+    const snapshot = snapshotFromAggregates(
+      aggregates,
+      modeScope,
+      config.label,
+      completedMatchCount,
+      updatedAt,
+      historyInitialized,
+    )
+    if (source === 'beta') snapshot.periodId = betaPeriodId
+    snapshots.set(modeScope, snapshot)
   }
   return snapshots
 }
 
 /** New live games replace the oldest games from the latest 1,000-game beta sample. */
-export function selectReleaseContributions<T extends { matchId: string, source: string, modeScope: string, completedAt: number }>(rows: readonly T[]): T[] {
+export function selectReleaseContributions<
+  T extends { matchId: string; source: string; modeScope: string; completedAt: number },
+>(rows: readonly T[]): T[] {
   const selected = rows.filter(row => row.source === 'live')
-  const beta = rows.filter(row => row.source === 'beta')
-    .sort((left, right) => right.completedAt - left.completedAt || left.matchId.localeCompare(right.matchId)).slice(0, 1000)
+  const beta = rows
+    .filter(row => row.source === 'beta')
+    .sort((left, right) => right.completedAt - left.completedAt || left.matchId.localeCompare(right.matchId))
+    .slice(0, 1000)
   selected.push(...beta.slice(0, Math.max(0, beta.length - selected.length)))
   return selected
 }
@@ -620,16 +722,17 @@ export function contributionVisibleCondition(config: CivLeaderboardDisplayConfig
     eq(matchCivStatContributions.source, 'live'),
     sql`${matchCivStatContributions.completedAt} >= ${config.liveFrom}`,
   )
-  const betaCondition = config.betaFrom == null
-    ? undefined
-    : and(
-        eq(matchCivStatContributions.source, 'beta'),
-        sql`${matchCivStatContributions.completedAt} >= ${config.betaFrom}`,
-        config.betaUntil == null
-          ? sql`1 = 1`
-          : sql`${matchCivStatContributions.completedAt} < ${config.betaUntil}`,
-        config.betaSeedMatchIds ? sql`${matchCivStatContributions.matchId} IN (SELECT value FROM json_each(${JSON.stringify(config.betaSeedMatchIds)}))` : undefined,
-      )
+  const betaCondition =
+    config.betaFrom == null
+      ? undefined
+      : and(
+          eq(matchCivStatContributions.source, 'beta'),
+          sql`${matchCivStatContributions.completedAt} >= ${config.betaFrom}`,
+          config.betaUntil == null ? sql`1 = 1` : sql`${matchCivStatContributions.completedAt} < ${config.betaUntil}`,
+          config.betaSeedMatchIds
+            ? sql`${matchCivStatContributions.matchId} IN (SELECT value FROM json_each(${JSON.stringify(config.betaSeedMatchIds)}))`
+            : undefined,
+        )
   return betaCondition ? or(liveCondition, betaCondition) : liveCondition
 }
 
@@ -641,7 +744,11 @@ async function replaceCivLeaderboardMatchContribution(
 ): Promise<void> {
   const saved = await getCivLeaderboardMatchContribution(db, matchId)
   const previous = saved?.contribution ?? null
-  if (JSON.stringify(previous && toContributionInsertRow(matchId, previous, 0)) === JSON.stringify(next && toContributionInsertRow(matchId, next, 0))) return
+  if (
+    JSON.stringify(previous && toContributionInsertRow(matchId, previous, 0)) ===
+    JSON.stringify(next && toContributionInsertRow(matchId, next, 0))
+  )
+    return
   const source = saved
     ? sql`exists(select 1 from ${matchCivStatContributions} where ${matchCivStatContributions.matchId} = ${matchId}
         and ${matchCivStatContributions.contributionsJson} = ${saved.row.contributionsJson}
@@ -649,35 +756,37 @@ async function replaceCivLeaderboardMatchContribution(
         and ${matchCivStatContributions.source} is ${saved.row.source} and ${matchCivStatContributions.modeScope} is ${saved.row.modeScope}
         and ${matchCivStatContributions.completedAt} is ${saved.row.completedAt} and ${matchCivStatContributions.visible} = ${Number(saved.row.visible)})`
     : sql`not exists(select 1 from ${matchCivStatContributions} where ${matchCivStatContributions.matchId} = ${matchId})`
-  const queries: DbBatchItem[] = [db.select({ valid: sql`case when ${source} then 1 else json_extract('Stale leaderboard contribution', '$') end` }).from(sql`(select 1) as contribution_guard`)]
+  const queries: DbBatchItem[] = [
+    db
+      .select({ valid: sql`case when ${source} then 1 else json_extract('Stale leaderboard contribution', '$') end` })
+      .from(sql`(select 1) as contribution_guard`),
+  ]
 
   if (next && next.completedMatchCount > 0) {
     const values = toContributionInsertRow(matchId, next, updatedAt)
-    queries.push(db
-      .insert(matchCivStatContributions)
-      .values(values)
-      .onConflictDoUpdate({
-        target: matchCivStatContributions.matchId,
-        set: {
-          completedMatchCount: values.completedMatchCount,
-          contributionsJson: values.contributionsJson,
-          source: values.source,
-          modeScope: values.modeScope,
-          completedAt: values.completedAt,
-          visible: values.visible,
-          updatedAt,
-        },
-      }))
-  }
-  else queries.push(db.delete(matchCivStatContributions).where(eq(matchCivStatContributions.matchId, matchId)))
+    queries.push(
+      db
+        .insert(matchCivStatContributions)
+        .values(values)
+        .onConflictDoUpdate({
+          target: matchCivStatContributions.matchId,
+          set: {
+            completedMatchCount: values.completedMatchCount,
+            contributionsJson: values.contributionsJson,
+            source: values.source,
+            modeScope: values.modeScope,
+            completedAt: values.completedAt,
+            visible: values.visible,
+            updatedAt,
+          },
+        }),
+    )
+  } else queries.push(db.delete(matchCivStatContributions).where(eq(matchCivStatContributions.matchId, matchId)))
   queries.push(...buildCivLeaderboardAggregateDelta(db, previous, next, updatedAt))
   await runDbBatch(db, queries)
 }
 
-async function getCivLeaderboardMatchContribution(
-  db: Database,
-  matchId: string,
-) {
+async function getCivLeaderboardMatchContribution(db: Database, matchId: string) {
   const [row] = await db
     .select({
       completedMatchCount: matchCivStatContributions.completedMatchCount,
@@ -700,8 +809,7 @@ async function getCivLeaderboardMatchContribution(
     modeScope: normalizeModeScope(row.modeScope) ?? 'all',
     completedAt: normalizeCompletedAt(row.completedAt),
     visible: row.visible === true,
-    poolCivIds: payload.poolCivIds,
-    entries: payload.entries,
+    ...payload,
   }
   return { row, contribution }
 }
@@ -712,8 +820,11 @@ function buildCivLeaderboardAggregateDelta(
   next: MatchCivStatContribution | null,
   updatedAt: number,
 ): DbBatchItem[] {
-  const statDeltas = new Map<string, { modeScope: CivLeaderboardModeScope, civId: string, picks: number, wins: number, bans: number }>()
-  const poolDeltas = new Map<string, { modeScope: CivLeaderboardModeScope, poolKey: string, poolCivIds: string[], completedMatchCount: number }>()
+  const statDeltas = new Map<string, { modeScope: string; civId: string; picks: number; wins: number; bans: number }>()
+  const poolDeltas = new Map<
+    string,
+    { modeScope: string; poolKey: string; poolCivIds: string[]; completedMatchCount: number }
+  >()
 
   addAggregateContributionDelta(statDeltas, poolDeltas, previous, -1)
   addAggregateContributionDelta(statDeltas, poolDeltas, next, 1)
@@ -721,80 +832,97 @@ function buildCivLeaderboardAggregateDelta(
 
   for (const delta of statDeltas.values()) {
     if (delta.picks === 0 && delta.wins === 0 && delta.bans === 0) continue
-    queries.push(db
-      .insert(civStats)
-      .values({
-        modeScope: delta.modeScope,
-        civId: delta.civId,
-        picks: Math.max(0, delta.picks),
-        wins: Math.max(0, delta.wins),
-        bans: Math.max(0, delta.bans),
-        updatedAt,
-      })
-      .onConflictDoUpdate({
-        target: [civStats.modeScope, civStats.civId],
-        set: {
-          picks: sql<number>`max(0, ${civStats.picks} + ${delta.picks})`,
-          wins: sql<number>`max(0, ${civStats.wins} + ${delta.wins})`,
-          bans: sql<number>`max(0, ${civStats.bans} + ${delta.bans})`,
+    queries.push(
+      db
+        .insert(civStats)
+        .values({
+          modeScope: delta.modeScope,
+          civId: delta.civId,
+          picks: Math.max(0, delta.picks),
+          wins: Math.max(0, delta.wins),
+          bans: Math.max(0, delta.bans),
           updatedAt,
-        },
-      }))
+        })
+        .onConflictDoUpdate({
+          target: [civStats.modeScope, civStats.civId],
+          set: {
+            picks: sql<number>`max(0, ${civStats.picks} + ${delta.picks})`,
+            wins: sql<number>`max(0, ${civStats.wins} + ${delta.wins})`,
+            bans: sql<number>`max(0, ${civStats.bans} + ${delta.bans})`,
+            updatedAt,
+          },
+        }),
+    )
 
     if (delta.picks < 0 || delta.wins < 0 || delta.bans < 0) {
-      queries.push(db
-        .delete(civStats)
-        .where(and(
-          eq(civStats.modeScope, delta.modeScope),
-          eq(civStats.civId, delta.civId),
-          sql`${civStats.picks} <= 0 and ${civStats.wins} <= 0 and ${civStats.bans} <= 0`,
-        )))
+      queries.push(
+        db
+          .delete(civStats)
+          .where(
+            and(
+              eq(civStats.modeScope, delta.modeScope),
+              eq(civStats.civId, delta.civId),
+              sql`${civStats.picks} <= 0 and ${civStats.wins} <= 0 and ${civStats.bans} <= 0`,
+            ),
+          ),
+      )
     }
   }
 
   for (const delta of poolDeltas.values()) {
     if (delta.completedMatchCount === 0) continue
-    queries.push(db
-      .insert(civStatPoolTotals)
-      .values({
-        modeScope: delta.modeScope,
-        poolKey: delta.poolKey,
-        poolCivIdsJson: JSON.stringify(delta.poolCivIds),
-        completedMatchCount: Math.max(0, delta.completedMatchCount),
-        updatedAt,
-      })
-      .onConflictDoUpdate({
-        target: [civStatPoolTotals.modeScope, civStatPoolTotals.poolKey],
-        set: {
+    queries.push(
+      db
+        .insert(civStatPoolTotals)
+        .values({
+          modeScope: delta.modeScope,
+          poolKey: delta.poolKey,
           poolCivIdsJson: JSON.stringify(delta.poolCivIds),
-          completedMatchCount: sql<number>`max(0, ${civStatPoolTotals.completedMatchCount} + ${delta.completedMatchCount})`,
+          completedMatchCount: Math.max(0, delta.completedMatchCount),
           updatedAt,
-        },
-      }))
+        })
+        .onConflictDoUpdate({
+          target: [civStatPoolTotals.modeScope, civStatPoolTotals.poolKey],
+          set: {
+            poolCivIdsJson: JSON.stringify(delta.poolCivIds),
+            completedMatchCount: sql<number>`max(0, ${civStatPoolTotals.completedMatchCount} + ${delta.completedMatchCount})`,
+            updatedAt,
+          },
+        }),
+    )
 
     if (delta.completedMatchCount < 0) {
-      queries.push(db
-        .delete(civStatPoolTotals)
-        .where(and(
-          eq(civStatPoolTotals.modeScope, delta.modeScope),
-          eq(civStatPoolTotals.poolKey, delta.poolKey),
-          sql`${civStatPoolTotals.completedMatchCount} <= 0`,
-        )))
+      queries.push(
+        db
+          .delete(civStatPoolTotals)
+          .where(
+            and(
+              eq(civStatPoolTotals.modeScope, delta.modeScope),
+              eq(civStatPoolTotals.poolKey, delta.poolKey),
+              sql`${civStatPoolTotals.completedMatchCount} <= 0`,
+            ),
+          ),
+      )
     }
   }
   return queries
 }
 
 function addAggregateContributionDelta(
-  statDeltas: Map<string, { modeScope: CivLeaderboardModeScope, civId: string, picks: number, wins: number, bans: number }>,
-  poolDeltas: Map<string, { modeScope: CivLeaderboardModeScope, poolKey: string, poolCivIds: string[], completedMatchCount: number }>,
+  statDeltas: Map<string, { modeScope: string; civId: string; picks: number; wins: number; bans: number }>,
+  poolDeltas: Map<string, { modeScope: string; poolKey: string; poolCivIds: string[]; completedMatchCount: number }>,
   contribution: MatchCivStatContribution | null,
   direction: 1 | -1,
 ): void {
-  if (!contribution?.visible || contribution.completedMatchCount <= 0) return
-  const modeScopes = aggregateModeScopes(contribution.modeScope)
+  if (!contribution || contribution.completedMatchCount <= 0) return
+  const modeScopes: string[] = contribution.visible ? [contribution.modeScope] : []
+  if (contribution.source === 'beta' && betaSeries && contribution.bbgBetaVersion?.startsWith(`${betaSeries}.`))
+    modeScopes.push(`${betaPeriodId}:${contribution.modeScope}`)
+  if (!modeScopes.length) return
   const completedMatchCountDelta = direction * normalizeCount(contribution.completedMatchCount)
-  const poolCivIds = uniqueStrings(contribution.poolCivIds).filter(civId => civId.length > 0 && !isRedDeathFaction(civId)).sort((left, right) => left.localeCompare(right))
+  const poolCivIds = uniqueStrings(contribution.poolCivIds)
+    .filter(civId => civId.length > 0 && !isRedDeathFaction(civId))
+    .sort((left, right) => left.localeCompare(right))
   const poolKey = poolCivIds.join('|')
 
   for (const modeScope of modeScopes) {
@@ -822,48 +950,63 @@ async function replaceVisibleCivStatsFromContributionRows(
   rows: readonly ContributionRow[],
   updatedAt: number,
 ): Promise<void> {
-  const statDeltas = new Map<string, { modeScope: CivLeaderboardModeScope, civId: string, picks: number, wins: number, bans: number }>()
-  const poolDeltas = new Map<string, { modeScope: CivLeaderboardModeScope, poolKey: string, poolCivIds: string[], completedMatchCount: number }>()
+  const statDeltas = new Map<string, { modeScope: string; civId: string; picks: number; wins: number; bans: number }>()
+  const poolDeltas = new Map<
+    string,
+    { modeScope: string; poolKey: string; poolCivIds: string[]; completedMatchCount: number }
+  >()
 
   for (const row of rows) {
-    if (!row.visible) continue
+    if (!row.visible && row.source !== 'beta') continue
     const source = normalizeContributionSource(row.source)
     const payload = parseContributionPayload(row.contributionsJson, source)
-    addAggregateContributionDelta(statDeltas, poolDeltas, {
-      completedMatchCount: normalizeCount(row.completedMatchCount),
-      source,
-      modeScope: normalizeModeScope(row.modeScope) ?? 'all',
-      completedAt: normalizeCompletedAt(row.completedAt),
-      visible: true,
-      poolCivIds: payload.poolCivIds,
-      entries: payload.entries,
-    }, 1)
+    addAggregateContributionDelta(
+      statDeltas,
+      poolDeltas,
+      {
+        completedMatchCount: normalizeCount(row.completedMatchCount),
+        source,
+        modeScope: normalizeModeScope(row.modeScope) ?? 'all',
+        completedAt: normalizeCompletedAt(row.completedAt),
+        visible: row.visible,
+        ...payload,
+      },
+      1,
+    )
   }
 
-  const statRows = [...statDeltas.values()].flatMap(delta => delta.picks > 0 || delta.wins > 0 || delta.bans > 0
-    ? [{
-        modeScope: delta.modeScope,
-        civId: delta.civId,
-        picks: Math.max(0, delta.picks),
-        wins: Math.max(0, delta.wins),
-        bans: Math.max(0, delta.bans),
-        updatedAt,
-      }]
-    : [])
+  const statRows = [...statDeltas.values()].flatMap(delta =>
+    delta.picks > 0 || delta.wins > 0 || delta.bans > 0
+      ? [
+          {
+            modeScope: delta.modeScope,
+            civId: delta.civId,
+            picks: Math.max(0, delta.picks),
+            wins: Math.max(0, delta.wins),
+            bans: Math.max(0, delta.bans),
+            updatedAt,
+          },
+        ]
+      : [],
+  )
   for (let index = 0; index < statRows.length; index += INSERT_CHUNK_SIZE) {
     const chunk = statRows.slice(index, index + INSERT_CHUNK_SIZE)
     if (chunk.length > 0) await db.insert(civStats).values(chunk)
   }
 
-  const poolRows = [...poolDeltas.values()].flatMap(delta => delta.completedMatchCount > 0
-    ? [{
-        modeScope: delta.modeScope,
-        poolKey: delta.poolKey,
-        poolCivIdsJson: JSON.stringify(delta.poolCivIds),
-        completedMatchCount: delta.completedMatchCount,
-        updatedAt,
-      }]
-    : [])
+  const poolRows = [...poolDeltas.values()].flatMap(delta =>
+    delta.completedMatchCount > 0
+      ? [
+          {
+            modeScope: delta.modeScope,
+            poolKey: delta.poolKey,
+            poolCivIdsJson: JSON.stringify(delta.poolCivIds),
+            completedMatchCount: delta.completedMatchCount,
+            updatedAt,
+          },
+        ]
+      : [],
+  )
   for (let index = 0; index < poolRows.length; index += INSERT_CHUNK_SIZE) {
     const chunk = poolRows.slice(index, index + INSERT_CHUNK_SIZE)
     if (chunk.length > 0) await db.insert(civStatPoolTotals).values(chunk)
@@ -943,7 +1086,9 @@ export function snapshotFromContributionRows(
       .filter(row => includePoolOnly || row.picks > 0 || row.wins > 0 || row.bans > 0)
       .filter(row => !isRedDeathFaction(row.civId))
       .map(toSnapshotRow)
-      .sort((left, right) => right.picks - left.picks || right.bans - left.bans || left.civId.localeCompare(right.civId)),
+      .sort(
+        (left, right) => right.picks - left.picks || right.bans - left.bans || left.civId.localeCompare(right.civId),
+      ),
   }
 }
 
@@ -965,17 +1110,20 @@ export function snapshotFromAggregates(
       .filter(row => row.picks > 0 || row.wins > 0 || row.bans > 0)
       .filter(row => !isRedDeathFaction(row.civId))
       .map(toSnapshotRow)
-      .sort((left, right) => right.picks - left.picks || right.bans - left.bans || left.civId.localeCompare(right.civId)),
+      .sort(
+        (left, right) => right.picks - left.picks || right.bans - left.bans || left.civId.localeCompare(right.civId),
+      ),
   }
 }
 
 function buildMatchCivStatContribution(
-  match: { draftData: string | null, gameMode: string, completedAt: number | null },
-  participants: readonly { civId: string | null, placement: number | null }[],
+  match: { draftData: string | null; gameMode: string; completedAt: number | null },
+  participants: readonly { civId: string | null; placement: number | null }[],
 ): MatchCivStatContribution {
   if (isRedDeathMatch(match.draftData)) return emptyMatchContribution(match)
 
   const source = getContributionSourceFromDraftData(match.draftData)
+  const bbgBetaVersion = source === 'beta' ? parseDraftData(match.draftData)?.bbgBetaVersion : undefined
   const modeScope = getContributionModeScope(match.gameMode, match.draftData)
   if (!modeScope) return emptyMatchContribution(match)
 
@@ -1004,6 +1152,7 @@ function buildMatchCivStatContribution(
 
   return {
     completedMatchCount: 1,
+    bbgBetaVersion: typeof bbgBetaVersion === 'string' ? bbgBetaVersion : undefined,
     source,
     modeScope,
     completedAt: normalizeCompletedAt(match.completedAt ?? getCompletedAtFromDraftData(match.draftData)),
@@ -1014,7 +1163,10 @@ function buildMatchCivStatContribution(
   }
 }
 
-function emptyMatchContribution(match: { draftData: string | null, completedAt: number | null }): MatchCivStatContribution {
+function emptyMatchContribution(match: {
+  draftData: string | null
+  completedAt: number | null
+}): MatchCivStatContribution {
   return {
     completedMatchCount: 0,
     source: getContributionSourceFromDraftData(match.draftData),
@@ -1080,12 +1232,18 @@ function addContributionToAggregates(
 function serializeContributionPayload(contribution: MatchCivStatContribution): string {
   return JSON.stringify({
     version: 2,
-    poolCivIds: uniqueStrings(contribution.poolCivIds).filter(civId => !isRedDeathFaction(civId)).sort((left, right) => left.localeCompare(right)),
+    bbgBetaVersion: contribution.bbgBetaVersion,
+    poolCivIds: uniqueStrings(contribution.poolCivIds)
+      .filter(civId => !isRedDeathFaction(civId))
+      .sort((left, right) => left.localeCompare(right)),
     entries: normalizeContributionEntries(contribution.entries),
   })
 }
 
-function parseContributionPayload(raw: string, source: CivLeaderboardSource): { poolCivIds: string[], entries: CivStatContributionEntry[] } {
+function parseContributionPayload(
+  raw: string,
+  source: CivLeaderboardSource,
+): Pick<MatchCivStatContribution, 'bbgBetaVersion' | 'poolCivIds' | 'entries'> {
   try {
     const parsed: unknown = JSON.parse(raw)
     if (Array.isArray(parsed)) {
@@ -1094,32 +1252,42 @@ function parseContributionPayload(raw: string, source: CivLeaderboardSource): { 
     }
 
     if (!parsed || typeof parsed !== 'object') return { entries: [], poolCivIds: fallbackPoolCivIds(source, []) }
-    const record = parsed as { poolCivIds?: unknown, entries?: unknown }
+    const record = parsed as { bbgBetaVersion?: unknown; poolCivIds?: unknown; entries?: unknown }
     const entries = parseContributionEntries(record.entries)
     const poolCivIds = Array.isArray(record.poolCivIds)
-      ? uniqueStrings(record.poolCivIds.flatMap(value => typeof value === 'string' && value.length > 0 ? [value] : []))
+      ? uniqueStrings(
+          record.poolCivIds.flatMap(value => (typeof value === 'string' && value.length > 0 ? [value] : [])),
+        )
       : fallbackPoolCivIds(source, entries)
-    return { entries, poolCivIds: ensurePoolIncludesEntries(poolCivIds.length > 0 ? poolCivIds : fallbackPoolCivIds(source, entries), entries) }
-  }
-  catch {
+    return {
+      entries,
+      bbgBetaVersion: typeof record.bbgBetaVersion === 'string' ? record.bbgBetaVersion : undefined,
+      poolCivIds: ensurePoolIncludesEntries(
+        poolCivIds.length > 0 ? poolCivIds : fallbackPoolCivIds(source, entries),
+        entries,
+      ),
+    }
+  } catch {
     return { entries: [], poolCivIds: fallbackPoolCivIds(source, []) }
   }
 }
 
 function parseContributionEntries(value: unknown): CivStatContributionEntry[] {
   if (!Array.isArray(value)) return []
-  return normalizeContributionEntries(value.flatMap((entry) => {
-    if (!entry || typeof entry !== 'object') return []
-    const candidate = entry as Partial<CivStatContributionEntry>
-    if (typeof candidate.civId !== 'string' || candidate.civId.length === 0) return []
-    const normalized = {
-      civId: candidate.civId,
-      picks: normalizeCount(candidate.picks),
-      wins: normalizeCount(candidate.wins),
-      bans: normalizeCount(candidate.bans),
-    }
-    return normalized.picks === 0 && normalized.wins === 0 && normalized.bans === 0 ? [] : [normalized]
-  }))
+  return normalizeContributionEntries(
+    value.flatMap(entry => {
+      if (!entry || typeof entry !== 'object') return []
+      const candidate = entry as Partial<CivStatContributionEntry>
+      if (typeof candidate.civId !== 'string' || candidate.civId.length === 0) return []
+      const normalized = {
+        civId: candidate.civId,
+        picks: normalizeCount(candidate.picks),
+        wins: normalizeCount(candidate.wins),
+        bans: normalizeCount(candidate.bans),
+      }
+      return normalized.picks === 0 && normalized.wins === 0 && normalized.bans === 0 ? [] : [normalized]
+    }),
+  )
 }
 
 function normalizeContributionEntries(entries: readonly CivStatContributionEntry[]): CivStatContributionEntry[] {
@@ -1136,16 +1304,23 @@ function normalizeContributionEntries(entries: readonly CivStatContributionEntry
 }
 
 export async function clearCivLeaderboardSnapshot(kv: KVNamespace): Promise<void> {
-  await kvMdelete(kv, CIV_LEADERBOARD_MODE_SCOPES.map(civLeaderboardSnapshotKey))
+  await kvMdelete(
+    kv,
+    CIV_LEADERBOARD_MODE_SCOPES.map(scope => civLeaderboardSnapshotKey(scope)),
+  )
 }
 
-function getCivAggregate(aggregates: Map<string, CivAggregate>, civId: string): CivAggregate {
+function getCivAggregate(
+  aggregates: Map<string, CivAggregate>,
+  civId: string,
+  source: CivLeaderboardSource = 'live',
+): CivAggregate {
   const existing = aggregates.get(civId)
   if (existing) return existing
 
   const created: CivAggregate = {
     civId,
-    leaderName: resolveLeaderName(civId),
+    leaderName: resolveLeaderName(civId, source),
     picks: 0,
     bans: 0,
     wins: 0,
@@ -1155,15 +1330,13 @@ function getCivAggregate(aggregates: Map<string, CivAggregate>, civId: string): 
   return created
 }
 
-function resolveLeaderName(civId: string): string {
+function resolveLeaderName(civId: string, source: CivLeaderboardSource): string {
   try {
-    return getLeader(civId).name
-  }
-  catch {
+    return getLeader(civId, source).name
+  } catch {
     try {
-      return getLeader(civId, 'beta').name
-    }
-    catch {
+      return getLeader(civId, source === 'live' ? 'beta' : 'live').name
+    } catch {
       return ''
     }
   }
@@ -1186,22 +1359,29 @@ function toSnapshotRow(row: CivAggregate): CivLeaderboardSnapshotRow {
 async function setCivLeaderboardSnapshots(
   kv: KVNamespace,
   snapshots: ReadonlyMap<CivLeaderboardModeScope, CivLeaderboardSnapshot>,
+  source: CivLeaderboardSource,
 ): Promise<void> {
-  await kvMput(kv, [...snapshots.entries()].map(([modeScope, snapshot]) => ({
-    key: civLeaderboardSnapshotKey(modeScope),
-    value: JSON.stringify({
-      updatedAt: snapshot.updatedAt,
-      ...(snapshot.periodId ? { periodId: snapshot.periodId } : {}),
-      historyInitialized: snapshot.historyInitialized,
-      label: snapshot.label,
-      modeScope: snapshot.modeScope,
-      completedMatchCount: snapshot.completedMatchCount,
-      rows: snapshot.rows,
-    } satisfies StoredCivLeaderboardSnapshot),
-  })))
+  await kvMput(
+    kv,
+    [...snapshots.entries()].map(([modeScope, snapshot]) => ({
+      key: civLeaderboardSnapshotKey(modeScope, source),
+      value: JSON.stringify({
+        updatedAt: snapshot.updatedAt,
+        ...(snapshot.periodId ? { periodId: snapshot.periodId } : {}),
+        historyInitialized: snapshot.historyInitialized,
+        label: snapshot.label,
+        modeScope: snapshot.modeScope,
+        completedMatchCount: snapshot.completedMatchCount,
+        rows: snapshot.rows,
+      } satisfies StoredCivLeaderboardSnapshot),
+    })),
+  )
 }
 
-export function normalizeCivLeaderboardSnapshot(value: unknown, fallbackModeScope: CivLeaderboardModeScope = 'all'): CivLeaderboardSnapshot | null {
+export function normalizeCivLeaderboardSnapshot(
+  value: unknown,
+  fallbackModeScope: CivLeaderboardModeScope = 'all',
+): CivLeaderboardSnapshot | null {
   if (!value || typeof value !== 'object') return null
 
   const raw = value as StoredCivLeaderboardSnapshot
@@ -1213,7 +1393,10 @@ export function normalizeCivLeaderboardSnapshot(value: unknown, fallbackModeScop
     updatedAt: normalizeNonNegativeInteger(raw.updatedAt) ?? 0,
     ...(typeof raw.periodId === 'string' ? { periodId: raw.periodId } : {}),
     historyInitialized: raw.historyInitialized === true,
-    label: typeof raw.label === 'string' && raw.label.trim().length > 0 ? raw.label.trim() : defaultCivLeaderboardDisplayConfig().label,
+    label:
+      typeof raw.label === 'string' && raw.label.trim().length > 0
+        ? raw.label.trim()
+        : defaultCivLeaderboardDisplayConfig().label,
     modeScope,
     completedMatchCount: normalizeNonNegativeInteger(raw.completedMatchCount) ?? 0,
     rows: raw.rows
@@ -1241,19 +1424,28 @@ export function normalizeCivLeaderboardDisplayConfig(value: unknown): CivLeaderb
     version: 1,
     label,
     ...(raw.betaReplacement === 'one-for-one' ? { betaReplacement: 'one-for-one' as const } : {}),
-    ...(Array.isArray(raw.betaSeedMatchIds) && raw.betaSeedMatchIds.length <= 1000 && raw.betaSeedMatchIds.every(id => typeof id === 'string') ? { betaSeedMatchIds: raw.betaSeedMatchIds as string[] } : {}),
+    ...(Array.isArray(raw.betaSeedMatchIds) &&
+    raw.betaSeedMatchIds.length <= 1000 &&
+    raw.betaSeedMatchIds.every(id => typeof id === 'string')
+      ? { betaSeedMatchIds: raw.betaSeedMatchIds as string[] }
+      : {}),
     liveFrom,
     betaFrom,
     betaUntil,
-    pendingBetaFrom: normalizeNonNegativeInteger(raw.pendingBetaFrom) ?? betaUntil ?? betaFrom ?? fallback.pendingBetaFrom,
+    pendingBetaFrom:
+      normalizeNonNegativeInteger(raw.pendingBetaFrom) ?? betaUntil ?? betaFrom ?? fallback.pendingBetaFrom,
   }
 }
 
-function isContributionVisible(row: { source: unknown, completedAt: unknown }, config: CivLeaderboardDisplayConfig): boolean {
+function isContributionVisible(
+  row: { source: unknown; completedAt: unknown },
+  config: CivLeaderboardDisplayConfig,
+  matchId: string,
+): boolean {
   const source = normalizeContributionSource(row.source)
   const completedAt = normalizeCompletedAt(row.completedAt)
   if (source === 'live') return completedAt >= config.liveFrom
-  if (config.betaFrom == null) return false
+  if (config.betaFrom == null || (config.betaSeedMatchIds && !config.betaSeedMatchIds.includes(matchId))) return false
   return completedAt >= config.betaFrom && (config.betaUntil == null || completedAt < config.betaUntil)
 }
 
@@ -1286,7 +1478,10 @@ function getContributionModeScope(gameMode: string, draftData: string | null): C
   if (parsed?.redDeath === true || parsed?.civBlitz === true) return null
   const mode = parseGameMode(gameMode)
   if (!mode) return null
-  const leaderboardMode = toLeaderboardMode(mode, { redDeath: parsed?.redDeath === true, civBlitz: parsed?.civBlitz === true })
+  const leaderboardMode = toLeaderboardMode(mode, {
+    redDeath: parsed?.redDeath === true,
+    civBlitz: parsed?.civBlitz === true,
+  })
   if (leaderboardMode === 'duel' || leaderboardMode === 'duo' || leaderboardMode === 'squad') return leaderboardMode
   if (leaderboardMode === 'ffa') return 'all'
   return null
@@ -1307,17 +1502,26 @@ function normalizeModeScope(value: unknown): CivLeaderboardModeScope | null {
 }
 
 function fallbackPoolCivIds(source: CivLeaderboardSource, entries: readonly CivStatContributionEntry[]): string[] {
-  return ensurePoolIncludesEntries(getLeaderIds(source).filter(civId => !isRedDeathFaction(civId)), entries)
+  return ensurePoolIncludesEntries(
+    getLeaderIds(source).filter(civId => !isRedDeathFaction(civId)),
+    entries,
+  )
 }
 
-function ensurePoolIncludesEntries(poolCivIds: readonly string[], entries: readonly CivStatContributionEntry[]): string[] {
-  return uniqueStrings([
-    ...poolCivIds,
-    ...entries.map(entry => entry.civId),
-  ]).filter(civId => civId.length > 0 && !isRedDeathFaction(civId))
+function ensurePoolIncludesEntries(
+  poolCivIds: readonly string[],
+  entries: readonly CivStatContributionEntry[],
+): string[] {
+  return uniqueStrings([...poolCivIds, ...entries.map(entry => entry.civId)]).filter(
+    civId => civId.length > 0 && !isRedDeathFaction(civId),
+  )
 }
 
-function resolveDraftPoolCivIds(draftData: string | null, source: CivLeaderboardSource, entries: readonly CivStatContributionEntry[]): string[] {
+function resolveDraftPoolCivIds(
+  draftData: string | null,
+  source: CivLeaderboardSource,
+  entries: readonly CivStatContributionEntry[],
+): string[] {
   const parsed = parseDraftData(draftData)
   if (parsed?.manualReport === true) return fallbackPoolCivIds(source, entries)
 
@@ -1358,15 +1562,14 @@ function parseDraftData(draftData: string | null): ParsedDraftData | null {
     const parsed: unknown = JSON.parse(draftData)
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
     return parsed as ParsedDraftData
-  }
-  catch {
+  } catch {
     return null
   }
 }
 
 function normalizeDraftSelectionCivIds(value: unknown): string[] {
   if (!Array.isArray(value)) return []
-  return value.flatMap((selection) => {
+  return value.flatMap(selection => {
     if (!selection || typeof selection !== 'object') return []
     const civId = (selection as { civId?: unknown }).civId
     return typeof civId === 'string' && civId.length > 0 ? [civId] : []
@@ -1380,27 +1583,26 @@ function normalizeSubmissionsCivIds(value: unknown): string[] {
 
 function normalizeStringArray(value: unknown): string[] {
   if (!Array.isArray(value)) return []
-  return value.flatMap(candidate => typeof candidate === 'string' && candidate.length > 0 ? [candidate] : [])
-}
-
-function aggregateModeScopes(modeScope: CivLeaderboardModeScope): CivLeaderboardModeScope[] {
-  return [modeScope]
+  return value.flatMap(candidate => (typeof candidate === 'string' && candidate.length > 0 ? [candidate] : []))
 }
 
 function expandCivStatReadModeScopes(modeScopes: readonly CivLeaderboardModeScope[]): CivLeaderboardModeScope[] {
-  return [...new Set(modeScopes.flatMap(modeScope => modeScope === 'all' ? CIV_LEADERBOARD_MODE_SCOPES : [modeScope]))]
+  return [
+    ...new Set(modeScopes.flatMap(modeScope => (modeScope === 'all' ? CIV_LEADERBOARD_MODE_SCOPES : [modeScope]))),
+  ]
 }
 
 function combineAggregateScopes(
   aggregatesByScope: Map<CivLeaderboardModeScope, Map<string, CivAggregate>>,
   modeScopes: readonly CivLeaderboardModeScope[],
+  source: CivLeaderboardSource,
 ): Map<string, CivAggregate> {
   const combined = new Map<string, CivAggregate>()
   for (const modeScope of modeScopes) {
     const aggregates = aggregatesByScope.get(modeScope)
     if (!aggregates) continue
     for (const row of aggregates.values()) {
-      const aggregate = getCivAggregate(combined, row.civId)
+      const aggregate = getCivAggregate(combined, row.civId, source)
       aggregate.picks += row.picks
       aggregate.wins += row.wins
       aggregate.bans += row.bans
@@ -1427,8 +1629,7 @@ function combinePoolGamesScopes(
 function parsePoolCivIds(raw: string): string[] {
   try {
     return normalizeStringArray(JSON.parse(raw)).filter(civId => !isRedDeathFaction(civId))
-  }
-  catch {
+  } catch {
     return []
   }
 }
@@ -1455,13 +1656,13 @@ function getAggregatesMap(
   return created
 }
 
-function emptySnapshot(modeScope: CivLeaderboardModeScope, label: string, updatedAt: number, historyInitialized: boolean): CivLeaderboardSnapshot {
+function emptySnapshot(
+  modeScope: CivLeaderboardModeScope,
+  label: string,
+  updatedAt: number,
+  historyInitialized: boolean,
+): CivLeaderboardSnapshot {
   return { updatedAt, historyInitialized, label, modeScope, completedMatchCount: 0, rows: [] }
-}
-
-async function countContributionRows(db: Database): Promise<number> {
-  const [row] = await db.select({ count: sql<number>`count(*)` }).from(matchCivStatContributions)
-  return normalizeCount(row?.count)
 }
 
 function normalizeCompletedAt(value: unknown): number {

@@ -1,8 +1,8 @@
 import type { CompetitiveTier } from '@civup/game'
-import { competitiveTierMeetsMaximum, competitiveTierMeetsMinimum, competitiveTierNumber, competitiveTierRank, isCompetitiveTier } from '@civup/game'
+import type { OverallRankPolicyVersion } from '@civup/rating'
+import { competitiveTierNumber, competitiveTierRank, isCompetitiveTier } from '@civup/game'
+import { isOverallRankPolicyVersion, PUBLIC_RATING_BANDS, rankDivisionSuffix } from '@civup/rating'
 import { DiscordApiError } from '../discord/index.ts'
-import { PUBLIC_RATING_BANDS, rankDivisionSuffix } from '@civup/rating'
-import { isOverallRankPolicyVersion, type OverallRankPolicyVersion } from '@civup/rating'
 
 export interface RankedRoleTierConfig {
   roleId: string | null
@@ -11,14 +11,17 @@ export interface RankedRoleTierConfig {
 }
 
 export interface RankedRoleConfig {
-  divisionPolicy?: { version: OverallRankPolicyVersion, roleIdsByMinimum: Record<string, string> }
+  divisionPolicy?: { version: OverallRankPolicyVersion; roleIdsByMinimum: Record<string, string> }
   unrankedRoleId?: string | null
+  /** How many of the top Elite players on a ladder are shown as Champion. Display only; no role is assigned. */
+  championCount?: number
   tiers: RankedRoleTierConfig[]
 }
 
 interface StoredRankedRoleConfig {
   divisionPolicy?: RankedRoleConfig['divisionPolicy']
   unrankedRoleId?: unknown
+  championCount?: unknown
   tiers?: Array<{
     roleId?: unknown
     label?: unknown
@@ -37,13 +40,12 @@ interface RankedRoleDisplaySource {
   color: string | null
 }
 
-interface StoredRankedRoleDisplayRefreshState {
-  version?: unknown
-  lastSuccessAt?: unknown
-  roles?: Record<string, {
-    name?: unknown
-    color?: unknown
-  }>
+export interface RankedRoleDivisionVisual {
+  division: number
+  minimum: number
+  roleId: string
+  label: string
+  color: string | null
 }
 
 export interface RankedRoleVisual {
@@ -52,21 +54,40 @@ export interface RankedRoleVisual {
   roleId: string | null
   label: string
   color: string | null
+  divisions?: RankedRoleDivisionVisual[]
 }
 
-export function getAssignedRankRoleId(config: RankedRoleConfig, assignment: { tier: CompetitiveTier, unranked?: boolean, divisionMinimum?: number | null }): string | null {
+export function getAssignedRankRoleId(
+  config: RankedRoleConfig,
+  assignment: { tier: CompetitiveTier; unranked?: boolean; divisionMinimum?: number | null },
+): string | null {
   if (assignment.unranked) return config.unrankedRoleId ?? null
-  if (config.divisionPolicy) return assignment.divisionMinimum == null ? null : config.divisionPolicy.roleIdsByMinimum[assignment.divisionMinimum] ?? null
+  if (config.divisionPolicy)
+    return assignment.divisionMinimum == null
+      ? null
+      : (config.divisionPolicy.roleIdsByMinimum[assignment.divisionMinimum] ?? null)
   return getConfiguredRankedRoleId(config, assignment.tier)
 }
 
 export const RANKED_ROLE_CONFIG_KEY_PREFIX = 'ranked-roles:config:'
-export const RANKED_ROLE_DISPLAY_REFRESH_INTERVAL_MS = 30 * 24 * 60 * 60 * 1000
-const RANKED_ROLE_DISPLAY_REFRESH_KEY_PREFIX = 'ranked-roles:display-refresh:'
-const RANKED_ROLE_DISPLAY_REFRESH_VERSION = 1
 export const DEFAULT_RANKED_ROLE_TIER_COUNT = 5
 export const MIN_RANKED_ROLE_TIER_COUNT = 3
 export const MAX_RANKED_ROLE_TIER_COUNT = 10
+export const DEFAULT_CHAMPION_COUNT = 5
+export const MAX_CHAMPION_COUNT = 50
+
+export function getChampionCount(config: RankedRoleConfig | null | undefined): number {
+  return config?.championCount ?? DEFAULT_CHAMPION_COUNT
+}
+
+/** Sets how many top Elite players show as Champion, from 0 (none) to `MAX_CHAMPION_COUNT`. */
+export async function setChampionCount(kv: KVNamespace, guildId: string, count: number): Promise<RankedRoleConfig> {
+  if (!Number.isInteger(count) || count < 0 || count > MAX_CHAMPION_COUNT)
+    throw new Error(`Choose a Champion count from 0 to ${MAX_CHAMPION_COUNT}.`)
+  const next = { ...(await getRankedRoleConfig(kv, guildId)), championCount: count }
+  await kv.put(configKey(guildId), JSON.stringify(next))
+  return next
+}
 
 export function createRankedRoleTierId(rank: number): CompetitiveTier {
   return `tier${Math.max(1, Math.round(rank))}`
@@ -76,61 +97,24 @@ export function getRankedRoleTierCount(config: RankedRoleConfig): number {
   return config.tiers.length
 }
 
-export function getHighestRankedRoleTier(config: RankedRoleConfig): CompetitiveTier | null {
-  return config.tiers.length > 0 ? createRankedRoleTierId(1) : null
-}
-
 export function getLowestRankedRoleTier(config: RankedRoleConfig): CompetitiveTier | null {
   return config.tiers.length > 0 ? createRankedRoleTierId(config.tiers.length) : null
-}
-
-export function hasConfiguredRankedRoleTier(config: RankedRoleConfig, tier: CompetitiveTier): boolean {
-  const rank = rankedRoleNumber(tier)
-  return rank >= 1 && rank <= config.tiers.length
-}
-
-export function parseConfiguredRankedRoleTier(config: RankedRoleConfig, value: unknown): CompetitiveTier | null {
-  const tier = normalizeRankedRoleTierId(value)
-  if (!tier) return null
-  return hasConfiguredRankedRoleTier(config, tier) ? tier : null
 }
 
 export function normalizeRankedRoleTierId(value: unknown): CompetitiveTier | null {
   return normalizeTierKey(value)
 }
 
-export async function getRankedRoleConfig(kv: KVNamespace, guildId: string): Promise<RankedRoleConfig> {
-  const stored = await kv.get(configKey(guildId), 'json') as StoredRankedRoleConfig | null
-  return normalizeRankedRoleConfig(stored)
-}
-
-export async function getRankedRoleDisplayConfig(kv: KVNamespace, guildId: string): Promise<RankedRoleConfig> {
-  const [config, displayState] = await Promise.all([
-    getRankedRoleConfig(kv, guildId),
-    getRankedRoleDisplayRefreshState(kv, guildId, Date.now()),
-  ])
-  if (!displayState) return config
-
+/** Five rank tiers without Discord roles, for lobbies whose ranks have no server setup. */
+export function emptyRankedRoleConfig(): RankedRoleConfig {
   return {
-    ...config,
-    tiers: config.tiers.map((slot) => {
-      const display = slot.roleId ? displayState.displayByRoleId.get(slot.roleId) : null
-      return display ? { ...slot, label: display.name, color: display.color } : slot
-    }),
-    ...(config.unrankedRoleId ? { unrankedRoleId: config.unrankedRoleId } : {}),
+    tiers: Array.from({ length: 5 }, () => ({ roleId: null, label: null, color: null })),
   }
 }
 
-export async function setRankedRoleTierCount(
-  kv: KVNamespace,
-  guildId: string,
-  tierCount: number,
-): Promise<RankedRoleConfig> {
-  const current = await getRankedRoleConfig(kv, guildId)
-  if (current.divisionPolicy) throw new Error('Active division mappings require a reviewed policy transition.')
-  const next = resizeRankedRoleConfig(current, tierCount)
-  await kv.put(configKey(guildId), JSON.stringify(next))
-  return next
+export async function getRankedRoleConfig(kv: KVNamespace, guildId: string): Promise<RankedRoleConfig> {
+  const stored = (await kv.get(configKey(guildId), 'json')) as StoredRankedRoleConfig | null
+  return normalizeRankedRoleConfig(stored)
 }
 
 export async function updateRankedRoleConfig(
@@ -145,7 +129,10 @@ export async function updateRankedRoleConfig(
 ): Promise<RankedRoleConfig> {
   const current = await getRankedRoleConfig(kv, guildId)
   const next = resizeRankedRoleConfig(current, resolveNextTierCount(current, input))
-  if (current.divisionPolicy) throw new Error('Division role mappings are active. Change them through the reviewed division maintenance workflow.')
+  if (current.divisionPolicy)
+    throw new Error(
+      'Division role mappings are active. Change them through the reviewed division maintenance workflow.',
+    )
   if (input.unrankedRoleId !== undefined) {
     const roleId = normalizeRoleId(input.unrankedRoleId)
     if (input.unrankedRoleId !== null && !roleId) throw new Error('Provide a valid Unranked role.')
@@ -209,12 +196,6 @@ export function getConfiguredRankedRoleId(config: RankedRoleConfig, tier: Compet
   return slot?.roleId ?? null
 }
 
-export function getMissingRankedRoleConfigTiers(config: RankedRoleConfig): CompetitiveTier[] {
-  return config.tiers
-    .map((_tier, index) => createRankedRoleTierId(index + 1))
-    .filter(tier => !getConfiguredRankedRoleId(config, tier))
-}
-
 export function resolveCurrentCompetitiveTierFromRoleIds(
   roleIds: string[],
   config: RankedRoleConfig,
@@ -231,22 +212,17 @@ export function resolveCurrentCompetitiveTierFromRoleIds(
   return best
 }
 
-export async function resolveMemberCurrentCompetitiveTier(
-  token: string,
-  guildId: string,
-  userId: string,
+export function getRankedRoleGateError(
   config: RankedRoleConfig,
-): Promise<CompetitiveTier | null> {
-  const roleIds = await fetchGuildMemberRoleIds(token, guildId, userId)
-  return resolveCurrentCompetitiveTierFromRoleIds(roleIds, config)
-}
-
-export function getRankedRoleGateError(config: RankedRoleConfig, tier: CompetitiveTier, bound: 'min' | 'max' = 'min'): string | null {
+  tier: CompetitiveTier,
+  bound: 'min' | 'max' = 'min',
+): string | null {
   return getConfiguredRankedRoleId(config, tier)
     ? null
     : `This ${bound} rank is not configured yet. Ask an admin to run /admin ranked roles.`
 }
 
+/** Rank options for players. Colors come only from live Discord roles; setup-time colors are often stale. */
 export function buildRankedRoleVisuals(
   config: RankedRoleConfig,
   displayByRoleId?: Map<string, RankedRoleDisplaySource>,
@@ -255,14 +231,34 @@ export function buildRankedRoleVisuals(
     if (!slot.roleId) return []
     const tier = createRankedRoleTierId(index + 1)
     const display = displayByRoleId?.get(slot.roleId)
+    const label = display?.name ?? slot.label ?? formatRankedRoleSlotLabel(index + 1)
+    const divisions = config.divisionPolicy
+      ? PUBLIC_RATING_BANDS.filter(band => band.tier === tier).flatMap(band => {
+          const roleId = config.divisionPolicy?.roleIdsByMinimum[String(band.minimum)]
+          if (!roleId) return []
+          const divisionDisplay = displayByRoleId?.get(roleId)
+          return [
+            {
+              division: band.division,
+              minimum: band.minimum,
+              roleId,
+              label: divisionDisplay?.name ?? `${label}${rankDivisionSuffix(band.division)}`,
+              color: divisionDisplay?.color ?? null,
+            },
+          ]
+        })
+      : null
 
-    return [{
-      tier,
-      rank: index + 1,
-      roleId: slot.roleId,
-      label: display?.name ?? slot.label ?? slot.roleId,
-      color: display?.color ?? slot.color ?? null,
-    }]
+    return [
+      {
+        tier,
+        rank: index + 1,
+        roleId: slot.roleId,
+        label,
+        color: display?.color ?? null,
+        ...(divisions ? { divisions } : {}),
+      },
+    ]
   })
 }
 
@@ -284,52 +280,9 @@ export async function resolveRankedRoleVisuals(
   return buildRankedRoleVisuals(config, displayByRoleId)
 }
 
-export async function refreshRankedRoleDisplayMetadata(
-  kv: KVNamespace,
-  guildId: string,
-  token: string,
-  options: { force?: boolean, now?: number } = {},
-): Promise<{ refreshed: boolean, updated: boolean, missingRoleIds: string[] }> {
-  const now = typeof options.now === 'number' && Number.isFinite(options.now) ? options.now : Date.now()
-  const currentState = await getRankedRoleDisplayRefreshState(kv, guildId, now)
-  if (!options.force) {
-    if (currentState && now - currentState.lastSuccessAt < RANKED_ROLE_DISPLAY_REFRESH_INTERVAL_MS) {
-      return { refreshed: false, updated: false, missingRoleIds: [] }
-    }
-  }
-
-  const initialConfig = await getRankedRoleConfig(kv, guildId)
-  if (!initialConfig.tiers.some(slot => slot.roleId)) {
-    const updated = (currentState?.displayByRoleId.size ?? 0) > 0
-    await setRankedRoleDisplayRefreshState(kv, guildId, now, new Map())
-    return { refreshed: true, updated, missingRoleIds: [] }
-  }
-
-  const roles = await fetchGuildRoles(token, guildId)
-  const roleById = new Map(roles.map(role => [role.id, role]))
-  const currentConfig = await getRankedRoleConfig(kv, guildId)
-  const displayByRoleId = new Map<string, RankedRoleDisplaySource>()
-  const missingRoleIds: string[] = []
-
-  for (const slot of currentConfig.tiers) {
-    if (!slot.roleId) continue
-    const role = roleById.get(slot.roleId)
-    if (!role) {
-      missingRoleIds.push(slot.roleId)
-      const previous = currentState?.displayByRoleId.get(slot.roleId)
-      if (previous) displayByRoleId.set(slot.roleId, previous)
-      continue
-    }
-    displayByRoleId.set(slot.roleId, { name: role.name, color: role.color })
-  }
-
-  const updated = !areRankedRoleDisplaysEqual(currentState?.displayByRoleId, displayByRoleId)
-  await setRankedRoleDisplayRefreshState(kv, guildId, now, displayByRoleId)
-  return { refreshed: true, updated, missingRoleIds }
-}
-
 export function formatRankedRoleSlotLabel(tierOrRank: CompetitiveTier | number): string {
-  const rank = typeof tierOrRank === 'number' ? Math.max(1, Math.round(tierOrRank)) : Math.max(1, rankedRoleNumber(tierOrRank))
+  const rank =
+    typeof tierOrRank === 'number' ? Math.max(1, Math.round(tierOrRank)) : Math.max(1, rankedRoleNumber(tierOrRank))
   return `Role ${rank}`
 }
 
@@ -347,17 +300,6 @@ export function getConfiguredDivisionLabel(config: RankedRoleConfig, minimum: nu
 export function rankedRoleNumber(tier: CompetitiveTier): number {
   const normalized = normalizeTierKey(tier)
   return competitiveTierNumber(normalized ?? '') ?? 0
-}
-
-export function memberMeetsRankedRoleGate(
-  roleIds: string[],
-  minRole: CompetitiveTier | null,
-  config: RankedRoleConfig,
-  maxRole: CompetitiveTier | null = null,
-): boolean {
-  const currentTier = resolveCurrentCompetitiveTierFromRoleIds(roleIds, config)
-  return competitiveTierMeetsMinimum(currentTier, minRole)
-    && competitiveTierMeetsMaximum(currentTier, maxRole)
 }
 
 export async function fetchGuildMemberRoleIds(token: string, guildId: string, userId: string): Promise<string[]> {
@@ -379,7 +321,10 @@ export async function fetchGuildMemberRoleIds(token: string, guildId: string, us
   return payload.roles.filter((roleId): roleId is string => typeof roleId === 'string' && roleId.length > 0)
 }
 
-export async function fetchGuildRoles(token: string, guildId: string): Promise<Array<{ id: string, name: string, color: string | null }>> {
+export async function fetchGuildRoles(
+  token: string,
+  guildId: string,
+): Promise<Array<{ id: string; name: string; color: string | null }>> {
   const response = await fetch(`https://discord.com/api/v10/guilds/${guildId}/roles`, {
     headers: {
       Authorization: `Bot ${token}`,
@@ -394,7 +339,7 @@ export async function fetchGuildRoles(token: string, guildId: string): Promise<A
   const payload = await response.json<unknown>()
   if (!Array.isArray(payload)) return []
 
-  const roles: Array<{ id: string, name: string, color: string | null }> = []
+  const roles: Array<{ id: string; name: string; color: string | null }> = []
   for (const rawRole of payload) {
     const normalized = normalizeDiscordGuildRole(rawRole as DiscordGuildRole)
     if (!normalized) continue
@@ -406,57 +351,6 @@ export async function fetchGuildRoles(token: string, guildId: string): Promise<A
 
 function configKey(guildId: string): string {
   return `${RANKED_ROLE_CONFIG_KEY_PREFIX}${guildId}`
-}
-
-async function getRankedRoleDisplayRefreshState(
-  kv: KVNamespace,
-  guildId: string,
-  now: number,
-): Promise<{ lastSuccessAt: number, displayByRoleId: Map<string, RankedRoleDisplaySource> } | null> {
-  const stored = await kv.get(`${RANKED_ROLE_DISPLAY_REFRESH_KEY_PREFIX}${guildId}`, 'json') as StoredRankedRoleDisplayRefreshState | null
-  if (stored?.version !== RANKED_ROLE_DISPLAY_REFRESH_VERSION) return null
-  if (typeof stored.lastSuccessAt !== 'number' || !Number.isFinite(stored.lastSuccessAt)) return null
-  if (stored.lastSuccessAt < 0 || stored.lastSuccessAt > now) return null
-
-  const displayByRoleId = new Map<string, RankedRoleDisplaySource>()
-  if (stored.roles && typeof stored.roles === 'object') {
-    for (const [rawRoleId, rawDisplay] of Object.entries(stored.roles)) {
-      const roleId = normalizeRoleId(rawRoleId)
-      const name = normalizeOptionalLabel(rawDisplay?.name)
-      if (!roleId || !name) continue
-      displayByRoleId.set(roleId, {
-        name,
-        color: normalizeOptionalLabel(rawDisplay?.color),
-      })
-    }
-  }
-
-  return { lastSuccessAt: stored.lastSuccessAt, displayByRoleId }
-}
-
-async function setRankedRoleDisplayRefreshState(
-  kv: KVNamespace,
-  guildId: string,
-  lastSuccessAt: number,
-  displayByRoleId: Map<string, RankedRoleDisplaySource>,
-): Promise<void> {
-  await kv.put(`${RANKED_ROLE_DISPLAY_REFRESH_KEY_PREFIX}${guildId}`, JSON.stringify({
-    version: RANKED_ROLE_DISPLAY_REFRESH_VERSION,
-    lastSuccessAt,
-    roles: Object.fromEntries(displayByRoleId),
-  }))
-}
-
-function areRankedRoleDisplaysEqual(
-  previous: Map<string, RankedRoleDisplaySource> | undefined,
-  current: Map<string, RankedRoleDisplaySource>,
-): boolean {
-  if ((previous?.size ?? 0) !== current.size) return false
-  for (const [roleId, display] of current) {
-    const previousDisplay = previous?.get(roleId)
-    if (previousDisplay?.name !== display.name || previousDisplay.color !== display.color) return false
-  }
-  return true
 }
 
 function getRankedRoleTierConfig(config: RankedRoleConfig, tier: CompetitiveTier): RankedRoleTierConfig | null {
@@ -473,10 +367,18 @@ function resizeRankedRoleConfig(config: RankedRoleConfig, requestedTierCount: nu
   return { ...config, tiers }
 }
 
+function normalizeChampionCount(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_CHAMPION_COUNT
+    ? value
+    : undefined
+}
+
 function normalizeRankedRoleConfig(raw: StoredRankedRoleConfig | null | undefined): RankedRoleConfig {
   if (!Array.isArray(raw?.tiers) || raw.tiers.length === 0) return createDefaultRankedRoleConfig()
+  const championCount = normalizeChampionCount(raw.championCount)
   return compactRankedRoleConfig({
     ...(isOverallRankPolicyVersion(raw.divisionPolicy?.version) ? { divisionPolicy: raw.divisionPolicy } : {}),
+    ...(championCount !== undefined ? { championCount } : {}),
     ...(normalizeRoleId(raw.unrankedRoleId) ? { unrankedRoleId: normalizeRoleId(raw.unrankedRoleId) } : {}),
     tiers: raw.tiers.map(tier => ({
       roleId: normalizeRoleId(tier?.roleId),
@@ -495,7 +397,7 @@ function resolveNextTierCount(
 ): number {
   if (typeof input.tierCount === 'number') return input.tierCount
 
-  const highestConfiguredRank = current.tiers.reduce((best, tier, index) => tier.roleId ? index + 1 : best, 0)
+  const highestConfiguredRank = current.tiers.reduce((best, tier, index) => (tier.roleId ? index + 1 : best), 0)
   const highestProvidedRank = (input.tierRoleIdsByRank ?? []).reduce((best, roleId, index) => {
     return normalizeRoleId(roleId) ? index + 1 : best
   }, 0)
@@ -512,8 +414,9 @@ function createDefaultRankedRoleConfig(): RankedRoleConfig {
 }
 
 function compactRankedRoleConfig(config: RankedRoleConfig): RankedRoleConfig {
-  if (config.unrankedRoleId && config.tiers.some(tier => tier.roleId === config.unrankedRoleId)) throw new Error('Unranked must be separate from ranked roles.')
-  const highestConfiguredRank = config.tiers.reduce((best, tier, index) => tier.roleId ? index + 1 : best, 0)
+  if (config.unrankedRoleId && config.tiers.some(tier => tier.roleId === config.unrankedRoleId))
+    throw new Error('Unranked must be separate from ranked roles.')
+  const highestConfiguredRank = config.tiers.reduce((best, tier, index) => (tier.roleId ? index + 1 : best), 0)
   const tierCount = highestConfiguredRank > 0 ? highestConfiguredRank : DEFAULT_RANKED_ROLE_TIER_COUNT
   return resizeRankedRoleConfig(config, tierCount)
 }
@@ -549,13 +452,11 @@ function normalizeOptionalLabel(value: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null
 }
 
-function normalizeDiscordGuildRole(raw: DiscordGuildRole): { id: string, name: string, color: string | null } | null {
+function normalizeDiscordGuildRole(raw: DiscordGuildRole): { id: string; name: string; color: string | null } | null {
   const id = normalizeRoleId(raw.id)
   if (!id) return null
 
-  const name = typeof raw.name === 'string' && raw.name.trim().length > 0
-    ? raw.name
-    : id
+  const name = typeof raw.name === 'string' && raw.name.trim().length > 0 ? raw.name : id
 
   const color = normalizeDiscordRoleColor(raw.color)
   return { id, name, color }

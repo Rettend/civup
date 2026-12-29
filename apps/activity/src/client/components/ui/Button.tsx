@@ -1,45 +1,26 @@
-import type { JSX } from 'solid-js'
-import { splitProps } from 'solid-js'
-import { cn } from '~/client/lib/css'
+import type { JSX } from '@solidjs/web'
+import { omit } from 'solid-js'
+import './controls.css'
 
-const variants = {
-  gold: 'bg-accent text-bg hover:brightness-110 font-semibold',
-  red: 'bg-danger text-white hover:brightness-110 font-semibold',
-  ghost: 'bg-transparent text-fg-muted border border-border hover:bg-bg-muted hover:text-fg',
-  redOutline: 'border border-danger/50 bg-danger/10 text-danger/90 hover:bg-danger/15 hover:border-danger/80 hover:text-danger font-medium',
-  outline: 'border border-border text-fg-muted hover:bg-bg-muted hover:text-fg hover:border-border-hover',
-} as const
+export type ButtonVariant = 'primary' | 'secondary' | 'quiet' | 'danger'
+export type ButtonSize = 'sm' | 'md' | 'lg'
 
-const sizes = {
-  sm: 'px-3 py-1.5 text-xs',
-  md: 'px-4 py-2 text-sm',
-  lg: 'px-6 py-3 text-base',
-} as const
-
-export type ButtonVariant = keyof typeof variants
-export type ButtonSize = keyof typeof sizes
-
-interface ButtonProps extends JSX.ButtonHTMLAttributes<HTMLButtonElement> {
+export interface ButtonProps extends JSX.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant
   size?: ButtonSize
 }
 
-export function Button(props: ButtonProps) {
-  const [local, rest] = splitProps(props, ['variant', 'size', 'class', 'children'])
+export function Button(local: ButtonProps) {
+  const rest = omit(local, 'variant', 'size', 'class', 'children')
 
   return (
-    <button
-      class={cn(
-        'inline-flex items-center justify-center rounded-md transition-all duration-200 cursor-pointer',
-        'disabled:opacity-50 disabled:pointer-events-none',
-        'active:scale-95',
-        variants[local.variant ?? 'gold'],
-        sizes[local.size ?? 'md'],
-        local.class,
-      )}
-      {...rest}
-    >
+    <button type="button" class={[buttonClass(local.variant, local.size), local.class]} {...rest}>
       {local.children}
     </button>
   )
+}
+
+/** The button look for links and other elements that act as buttons. */
+export function buttonClass(variant: ButtonVariant = 'secondary', size: ButtonSize = 'md') {
+  return `civup-button civup-button-${variant} civup-button-${size}`
 }

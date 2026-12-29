@@ -1,8 +1,23 @@
-import type { DraftDoublePickMetrics, DraftState, GameMode, LeaderboardMode, LeaderDataVersion, ResolvedMapVoteResult } from '@civup/game'
 import type { MatchReporterIdentity } from './types.ts'
-import { formatModeLabel, parseGameMode, toLeaderboardMode } from '@civup/game'
+import type {
+  DraftDoublePickMetrics,
+  DraftState,
+  GameMode,
+  GameSettingsAgreement,
+  LeaderboardMode,
+  LeaderDataVersion,
+  ResolvedMapVoteResult,
+} from '@civup/game'
+import {
+  betaLeaderDataVersionLabel,
+  formatModeLabel,
+  parseGameMode,
+  parseGameSettingsAgreement,
+  toLeaderboardMode,
+} from '@civup/game'
 
 interface ParsedDraftData {
+  gameSettings?: unknown
   manualReport?: unknown
   completedAt?: unknown
   hostId?: unknown
@@ -13,18 +28,21 @@ interface ParsedDraftData {
   permanentAlly?: unknown
   hiddenDraft?: unknown
   leaderDataVersion?: unknown
+  bbgBetaVersion?: unknown
   doublePickMetrics?: unknown
   state?: {
-    seats?: Array<{ playerId?: unknown, displayName?: unknown, avatarUrl?: unknown, team?: unknown }>
+    seats?: Array<{ playerId?: unknown; displayName?: unknown; avatarUrl?: unknown; team?: unknown }>
   }
 }
 
 export interface StoredGameModeContext {
+  gameSettings?: GameSettingsAgreement
   mode: GameMode
   redDeath: boolean
   civBlitz: boolean
   permanentAlly: boolean
   leaderDataVersion: LeaderDataVersion
+  bbgBetaVersion?: string | null
   leaderboardMode: LeaderboardMode | null
   ranked: boolean
   label: string
@@ -34,8 +52,7 @@ function parseDraftData(draftData: string | null): ParsedDraftData | null {
   if (!draftData) return null
   try {
     return JSON.parse(draftData) as ParsedDraftData
-  }
-  catch {
+  } catch {
     return null
   }
 }
@@ -62,18 +79,17 @@ export function getCompletedAtFromDraftData(draftData: string | null): number | 
 
 export function getReporterIdentityFromDraftData(draftData: string | null): MatchReporterIdentity | null {
   const parsed = parseDraftData(draftData)
-  const userId = typeof parsed?.reportedById === 'string' && parsed.reportedById.trim().length > 0
-    ? parsed.reportedById.trim()
-    : null
+  const userId =
+    typeof parsed?.reportedById === 'string' && parsed.reportedById.trim().length > 0
+      ? parsed.reportedById.trim()
+      : null
   if (!userId) return null
 
   const seat = parsed?.state?.seats?.find(candidate => candidate?.playerId === userId)
-  const displayName = typeof seat?.displayName === 'string' && seat.displayName.trim().length > 0
-    ? seat.displayName.trim()
-    : null
-  const avatarUrl = typeof seat?.avatarUrl === 'string' && seat.avatarUrl.trim().length > 0
-    ? seat.avatarUrl.trim()
-    : null
+  const displayName =
+    typeof seat?.displayName === 'string' && seat.displayName.trim().length > 0 ? seat.displayName.trim() : null
+  const avatarUrl =
+    typeof seat?.avatarUrl === 'string' && seat.avatarUrl.trim().length > 0 ? seat.avatarUrl.trim() : null
 
   return {
     userId,
@@ -87,6 +103,10 @@ export function getRedDeathFromDraftData(draftData: string | null): boolean {
   return parsed?.redDeath === true
 }
 
+export function getGameSettingsFromDraftData(draftData: string | null): unknown {
+  return parseDraftData(draftData)?.gameSettings
+}
+
 export function getCivBlitzFromDraftData(draftData: string | null): boolean {
   const parsed = parseDraftData(draftData)
   return parsed?.civBlitz === true
@@ -97,15 +117,23 @@ export function getHiddenDraftFromDraftData(draftData: string | null): boolean {
   return parsed?.hiddenDraft === true
 }
 
-export function getLeaderDataVersionFromDraftData(draftData: string | null, fallback: LeaderDataVersion = 'live'): LeaderDataVersion {
+export function getLeaderDataVersionFromDraftData(
+  draftData: string | null,
+  fallback: LeaderDataVersion = 'live',
+): LeaderDataVersion {
   const parsed = parseDraftData(draftData)
   return normalizeStoredLeaderDataVersion(parsed?.leaderDataVersion, fallback)
 }
 
-export function getPermanentAllyFromDraftData(gameMode: string, draftData: string | null): boolean {
-  const mode = parseGameMode(gameMode)
-  const parsed = parseDraftData(draftData)
-  return getPermanentAllyFromParsedDraftData(mode, parsed)
+function storedBetaVersion(data: ParsedDraftData | null): string | null {
+  return typeof data?.bbgBetaVersion === 'string' && data.bbgBetaVersion ? data.bbgBetaVersion : null
+}
+
+export function draftLeaderData(version: LeaderDataVersion = 'live', draftData: string | null = null) {
+  const stored = parseDraftData(draftData)
+  const leaderDataVersion = normalizeStoredLeaderDataVersion(stored?.leaderDataVersion, version)
+  const betaVersion = stored?.leaderDataVersion === 'beta' ? storedBetaVersion(stored) : betaLeaderDataVersionLabel
+  return { leaderDataVersion, bbgBetaVersion: leaderDataVersion === 'beta' ? (betaVersion ?? undefined) : undefined }
 }
 
 function getPermanentAllyFromParsedDraftData(mode: GameMode | null, parsed: ParsedDraftData | null): boolean {
@@ -123,9 +151,7 @@ export function isManualReportDraftData(draftData: string | null): boolean {
 
 export function getDraftStateFromDraftData(draftData: string | null): DraftState | null {
   const parsed = parseDraftData(draftData)
-  return parsed?.state && typeof parsed.state === 'object'
-    ? parsed.state as DraftState
-    : null
+  return parsed?.state && typeof parsed.state === 'object' ? (parsed.state as DraftState) : null
 }
 
 export function getDoublePickMetricsFromDraftData(draftData: string | null): DraftDoublePickMetrics | undefined {
@@ -167,13 +193,18 @@ export function getStoredGameModeContext(gameMode: string, draftData: string | n
   const permanentAlly = getPermanentAllyFromParsedDraftData(mode, parsed)
   const leaderDataVersion = normalizeStoredLeaderDataVersion(parsed?.leaderDataVersion)
   const seatCount = Array.isArray(parsed?.state?.seats) ? parsed.state.seats.length : undefined
-  const leaderboardMode = civBlitz ? null : toLeaderboardMode(mode, { redDeath })
+  const settings = parsed?.gameSettings == null ? null : parseGameSettingsAgreement(parsed.gameSettings)
+  const gameSettings = settings?.ok ? settings.value : undefined
+  const normal = (parsed?.gameSettings as { playType?: unknown } | null | undefined)?.playType === 'normal'
+  const leaderboardMode = civBlitz || normal ? null : toLeaderboardMode(mode, { redDeath })
   return {
+    ...(gameSettings ? { gameSettings } : {}),
     mode,
     redDeath,
     civBlitz,
     permanentAlly: civBlitz ? false : permanentAlly,
     leaderDataVersion,
+    ...(leaderDataVersion === 'beta' ? { bbgBetaVersion: storedBetaVersion(parsed) } : {}),
     leaderboardMode,
     ranked: leaderboardMode != null,
     label: formatModeLabel(mode, mode, { redDeath, civBlitz, targetSize: seatCount }),

@@ -191,7 +191,7 @@ export const leaders: Leader[] = [
     uniqueUnits: [
       {
         name: 'Digger',
-        description: 'Australian unique Modern era unit that replaces Infantry. +10 :strength: Combat Strength when fighting on Coastal tiles. +5 :strength: Combat Strength when fighting on Neutral or Foreign Territory.',
+        description: 'Australian unique Modern era unit that replaces Infantry. +5 :strength: Combat Strength when fighting on Coastal tiles. +3 :strength: Combat Strength when fighting on Neutral or Foreign Territory.',
         replaces: 'Infantry',
         iconUrl: '/assets/bbg/items/Digger.webp',
       },
@@ -730,14 +730,7 @@ export const leaders: Leader[] = [
       name: 'Court of Love',
       description: '+100% :production: Production to Theater Square Buildings. Great Works receive additional yields based on the districts built in this city (+1 for :greatworkwriting: Writings and :greatworkrelic: Relics, +2 for :greatworklandscape: Art and :greatworkartifact: Artifacts, +4 for :greatworkmusic: Music): :science: Science for Campus. :culture: Culture for Theater Square. :gold: Gold for Harbor or Commercial Hub. :faith: Faith for Holy Site. :production: Production for Industrial Zone. :food: Food for Neighborhood. (Can\'t receive bonus yields on great works from Anshan) Great Works in Eleanor\'s cities each cause -1 Loyalty per turn in foreign cities within 9 tiles. A city that leaves another civilization due to a loss of Loyalty and is currently receiving the most Loyalty per turn from Eleanor\'s civilization skips the Free City step to join this civilization. When Eleanor leads France receive +20% :production: Production toward ancient and classical wonders.',
     },
-    uniqueUnits: [
-      {
-        name: 'Sea Dog',
-        description: 'English unique Renaissance era naval unit that replaces the Privateer. Has a chance to capture defeated enemy ships. Can only be seen by other Naval Raiders unless adjacent to it. Reveals Naval Raiders within sight range.',
-        replaces: 'Privateer',
-        iconUrl: '/assets/bbg/items/Sea%20Dog.webp',
-      },
-    ],
+    uniqueUnits: [],
     uniqueBuildings: [
       {
         name: 'Royal Navy Dockyard',
@@ -760,7 +753,7 @@ export const leaders: Leader[] = [
     },
     ability: {
       name: 'Drake\'s Legacy',
-      description: '+1 :traderoute: Trade Route capacity with Shipbuilding technology, Exploration civic and Mercantilism civic. :traderoute: Trade Routes to City-states provide +3 :gold: Gold for every :district: specialty district in the origin city. All Naval Raider units gain +1 :movement: Movement and +1 Sight. Naval Raiders can attack and promote in the same turn. +100% :gold: Gold from Plundering :traderoute: Trade Routes with Naval Units.',
+      description: '+1 :traderoute: Trade Route capacity with Shipbuilding technology, Exploration civic and Mercantilism civic. :traderoute: Trade Routes to City-states provide +3 :gold: Gold for every :district: specialty district in the origin city. All Naval Raider units gain +1 :movement: Movement and +1 Sight. Naval Raiders can attack and promote in the same turn. +100% :gold: Gold from Plundering :traderoute: Trade Routes with Naval Units. Receive the unique unit the Sea Dog which replaces the privateer.',
     },
     uniqueUnits: [
       {
@@ -826,14 +819,7 @@ export const leaders: Leader[] = [
       name: 'Age of Steam',
       description: '+5% :production: Production in Cities for each Factory and Power Plant in that city.Industrial Zones receive standard adjacency from Royal Navy Dockyards. +20% :production: Production towards Industrial Zone buildings. +1 :production: Production to all improved Strategic Resources. Lighthouse grants +1 :greatengineer: Great Engineer point per turn.',
     },
-    uniqueUnits: [
-      {
-        name: 'Sea Dog',
-        description: 'English unique Renaissance era naval unit that replaces the Privateer. Has a chance to capture defeated enemy ships. Can only be seen by other Naval Raiders unless adjacent to it. Reveals Naval Raiders within sight range.',
-        replaces: 'Privateer',
-        iconUrl: '/assets/bbg/items/Sea%20Dog.webp',
-      },
-    ],
+    uniqueUnits: [],
     uniqueBuildings: [
       {
         name: 'Royal Navy Dockyard',
@@ -1814,7 +1800,7 @@ export const leaders: Leader[] = [
     uniqueImprovements: [
       {
         name: 'Pā',
-        description: 'Maori unique improvement built by the Toa. Occupying units receive +1 Sight and +4 :strength: Defense Strength, and automatically gains 1 turn of fortification. A Māori unit occupying a Pā heals even if they just moved or attacked. Must be built on a Hill tile.',
+        description: 'Maori unique improvement built by the Toa. Occupying units receive +1 Sight and +4 :strength: Defense Strength, and automatically gains fortification. A Māori unit occupying a Pā heals even if they just moved or attacked. Must be built on a Hill tile. +1 :production: Production and +1 :gold: Gold.',
         iconUrl: '/assets/bbg/items/P%C4%81.webp',
       },
     ],
@@ -2048,7 +2034,7 @@ export const leaders: Leader[] = [
     },
     ability: {
       name: 'Thunderbolt of the North',
-      description: '+3 :strength: Combat Strength and +25% :production: Production to Naval Melee Units. Naval Melee units can perform coastal raids. Receive additional yields from pillaging or performing coastal raids: :science: Science from Mines, :culture: Culture from Quarries, Pastures, Plantations, and Camps. Units excepts quadrirems gain the ability to enter Ocean tiles after researching the Shipbuilding technology. Longship and Berserker units only use 1 :movement: Movement to enter Ocean tiles.',
+      description: '+3 :strength: Combat Strength and +25% :production: Production to Naval Melee Units. Naval Melee units can perform coastal raids. Receive additional yields from pillaging or performing coastal raids: :science: Science from Mines, :culture: Culture from Quarries, Pastures, Plantations, and Camps. Units excepts quadriremes gain the ability to enter Ocean tiles after researching the Shipbuilding technology. The Longship and Berserker only use 1 :movement: Movement to enter Ocean tiles.',
     },
     uniqueUnits: [
       {
@@ -2436,7 +2422,7 @@ export const leaders: Leader[] = [
     uniqueBuildings: [
       {
         name: 'Bath',
-        description: 'A district unique to Rome for city growth. Replaces the Aqueduct district and cheaper to build. It provides this city with a source of fresh water from an adjacent River, Lake, Oasis, or Mountain. Cities that do not yet have existing fresh water receive up to 6 :housing: Housing. Cities that already have existing fresh water will instead get +2 :housing: Housing. Must be built adjacent to the City Center. In either case, the Bath provides an additional bonus of +2 :housing: Housing. +1 :culture: Culture from every adjacent districts. Must be built adjacent to the City Center.',
+        description: 'A district unique to Rome for city growth. Replaces the Aqueduct district and cheaper to build. It provides this city with a source of fresh water from an adjacent River, Lake, Oasis, or Mountain. Cities that do not yet have existing fresh water receive up to 6 :housing: Housing. Cities that already have existing fresh water will instead get +2 :housing: Housing. Must be built adjacent to the City Center. In either case, the Bath provides an additional bonus of +2 :housing: Housing. +1 :culture: Culture from each adjacent district. Must be built adjacent to the City Center.',
         replaces: 'Aqueduct district',
         iconUrl: '/assets/bbg/items/Bath.webp',
       },
@@ -2468,7 +2454,7 @@ export const leaders: Leader[] = [
     uniqueBuildings: [
       {
         name: 'Bath',
-        description: 'A district unique to Rome for city growth. Replaces the Aqueduct district and cheaper to build. It provides this city with a source of fresh water from an adjacent River, Lake, Oasis, or Mountain. Cities that do not yet have existing fresh water receive up to 6 :housing: Housing. Cities that already have existing fresh water will instead get +2 :housing: Housing. Must be built adjacent to the City Center. In either case, the Bath provides an additional bonus of +2 :housing: Housing. +1 :culture: Culture from every adjacent districts. Must be built adjacent to the City Center.',
+        description: 'A district unique to Rome for city growth. Replaces the Aqueduct district and cheaper to build. It provides this city with a source of fresh water from an adjacent River, Lake, Oasis, or Mountain. Cities that do not yet have existing fresh water receive up to 6 :housing: Housing. Cities that already have existing fresh water will instead get +2 :housing: Housing. Must be built adjacent to the City Center. In either case, the Bath provides an additional bonus of +2 :housing: Housing. +1 :culture: Culture from each adjacent district. Must be built adjacent to the City Center.',
         replaces: 'Aqueduct district',
         iconUrl: '/assets/bbg/items/Bath.webp',
       },
@@ -2714,7 +2700,7 @@ export const leaders: Leader[] = [
     uniqueUnits: [
       {
         name: 'Macana',
-        description: 'A recon unit unique to Taíno. Replaces the warrior and retains its earned Recon :promotion: Promotions on upgrade. :strength: Base Combat Strength -5. :strength: Combat Strength +5 against stronger units. Upon eliminating an enemy unit, earns :faith: Faith equal to half the :strength: Combat Strength of the defeated unit. :movement: Movement and Sight Range +1.',
+        description: 'A recon unit unique to Taíno. Replaces the warrior and retains its earned Recon :promotion: Promotions on upgrade. :strength: Base Combat Strength -5. +5 :strength: Combat Strength against stronger units. Upon eliminating an enemy unit, earns :faith: Faith equal to half the :strength: Combat Strength of the defeated unit. +1 :movement: Movement.',
         replaces: 'warrior',
         iconUrl: '/assets/bbg/items/Macana.webp',
       },
@@ -2722,7 +2708,7 @@ export const leaders: Leader[] = [
     uniqueBuildings: [
       {
         name: 'Batéy',
-        description: 'A unique district for the Taíno, replacing the Entertainment Complex. In addition to the usual bonuses of the Entertainment Complex, it provides +2 :production: Production and +3 :gold: Gold for each adjacent Commercial Hub, and +4 :production: Production and +6 :gold: Gold for each adjacent Harbor. The Arena in this district provides 2 slots for :greatworkwriting: Great Works of Writing. Allows the city to launch a unique project that converts 30% of its :production: Production into :faith: Faith each turn, and grants :greatwriter: Great Writer, :greatartist: Great Artist, and :greatmusician: Great Musician points upon completion. 20% more :greatwriter: Great Writer Points than a Theatre Square project.',
+        description: 'A unique district for the Taíno, replacing the Entertainment Complex. In addition to the usual bonuses of the Entertainment Complex, it provides +2 :production: Production and +3 :gold: Gold for each adjacent Commercial Hub or Harbor. The Arena in this district provides 2 slots for :greatworkwriting: Great Works of Writing. Allows the city to launch a unique project that converts 30% of its :production: Production into :faith: Faith each turn, and grants :greatwriter: Great Writer, :greatartist: Great Artist, and :greatmusician: Great Musician points upon completion. 20% more :greatwriter: Great Writer Points than a Theatre Square project.',
         replaces: 'Entertainment Complex',
         iconUrl: '/assets/bbg/items/Bat%C3%A9y.webp',
       },
@@ -2730,7 +2716,7 @@ export const leaders: Leader[] = [
     uniqueImprovements: [
       {
         name: 'Conuco',
-        description: 'A unique improvement for the Taíno. Provides +1 :culture: Culture. +1 :culture: Culture at Medieval Faires. +1 :culture: Culture at Natural History. If adjacent to a Bonus or Luxury resource: - Plains: +1 :food: Food and +1 :production: Production. - Grassland: +2 :food: Food. - Tundra: +1 :food: Food. - +2 :gold: per adjacent Bonus and Luxe resource at the civic Mercantism. Must be built on Plains, Grassland, or Tundra tiles adjacent to a Bonus or Luxury resource. Cannot be constructed adjacent to another Conuco.',
+        description: 'A unique improvement for the Taíno. Provides +1 :culture: Culture. +1 :culture: Culture at Medieval Faires. +1 :culture: Culture at Natural History. If adjacent to a Bonus or Luxury resource: - Plains: +1 :food: Food and +1 :production: Production. - Grassland: +2 :food: Food. - Tundra: +1 :food: Food. Must be built on Plains, Grassland, or Tundra tiles adjacent to a Bonus or Luxury resource. Cannot be constructed adjacent to another Conuco.',
         iconUrl: '/assets/bbg/items/Conuco.webp',
       },
     ],

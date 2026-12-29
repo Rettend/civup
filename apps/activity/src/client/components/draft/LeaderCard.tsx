@@ -1,13 +1,15 @@
 import type { Leader } from '@civup/game'
-import type { JSX } from 'solid-js'
-import { Show } from 'solid-js'
+import type { JSX } from '@solidjs/web'
+import { createMemo, Show, untrack } from 'solid-js'
 import { resolveAssetUrl } from '~/client/lib/asset-url'
 import { cn } from '~/client/lib/css'
 import {
   banSelections,
+  canSendPickPreview,
   currentPickTargetSeatIndex,
   currentStep,
   draftStore,
+  hasSubmitted,
   isLeaderFavorited,
   isMyTurn,
   isRandomSelected,
@@ -19,9 +21,11 @@ import {
   toggleDetail,
   togglePickSelection,
 } from '~/client/stores'
-import { isDraftCardUnavailable } from './draftAvailability'
+import { unavailableDraftCivIds } from './draftAvailability'
 
 interface LeaderCardProps {
+  /** Reuse the card for an explicit assignment without reading or changing a live draft. */
+  selectionOnly?: boolean
   leader: Leader
   singleClickShowsDetail?: boolean
   selected?: boolean
@@ -31,6 +35,34 @@ interface LeaderCardProps {
   onHoverMove?: (leader: Leader, x: number, y: number) => void
   /** Called when hover/focus leaves this card */
   onHoverLeave?: () => void
+  /** Shared by the cards of one grid. */
+  availability?: LeaderAvailability
+}
+
+type LeaderAvailability = ReturnType<typeof createLeaderAvailability>
+
+/** The parts of a card's state that don't depend on its leader, so a grid can work them out once per update. */
+export function createLeaderAvailability() {
+  const banned = createMemo(() => {
+    const state = draftStore.state
+    return new Set(state ? [...state.bans, ...(state.blindPickBans ?? [])].map(ban => ban.civId) : [])
+  })
+  const unavailable = createMemo(() => unavailableDraftCivIds(draftStore.state))
+  const canBan = createMemo(
+    () => draftStore.state?.status === 'active' && currentStep()?.action === 'ban' && isMyTurn() && !hasSubmitted(),
+  )
+  const canPick = createMemo(() => {
+    const state = draftStore.state
+    const step = currentStep()
+    if (state?.status !== 'active') return false
+    if (step?.action === 'ban') return canSendPickPreview()
+    if (step?.action !== 'pick' || step.reveal || step.civBlitz) return false
+    const seat = currentPickTargetSeatIndex()
+    if (seat == null) return canSendPickPreview()
+    if (hasSubmitted() || state.picks.some(pick => pick.seatIndex === seat)) return false
+    return !isRedDeathDraft() || isMyTurn()
+  })
+  return { banned, unavailable, canBan, canPick }
 }
 
 export interface LeaderListNeighborState {
@@ -52,10 +84,7 @@ const TRANSPARENT_SELECTION_SHADOW = [
   '0 0 8px transparent',
 ].join(', ')
 
-export function computeListItemBorderRadius(
-  hasSelection: boolean,
-  ns: LeaderListNeighborState | undefined,
-): string {
+export function computeListItemBorderRadius(hasSelection: boolean, ns: LeaderListNeighborState | undefined): string {
   if (!hasSelection || !ns) return '0.375rem'
 
   const corner = (adjV: boolean, adjH: boolean, hovV: boolean, hovH: boolean) => {
@@ -92,41 +121,21 @@ export function computeListItemBoxShadow(
 }
 
 function useLeaderCardState(props: LeaderCardProps) {
+  const availability = untrack(() => (props.selectionOnly ? null : (props.availability ?? createLeaderAvailability())))
   const state = () => draftStore.state
   const step = currentStep
 
-  const isBanned = (): boolean => {
-    const current = state()
-    if (!current) return false
-    return current.bans.some(ban => ban.civId === props.leader.id) || (current.blindPickBans?.some(ban => ban.civId === props.leader.id) ?? false)
-  }
-  const isPicked = (): boolean => state()?.picks.some(p => p.civId === props.leader.id) ?? false
-  const isUnavailable = (): boolean => props.unavailable === true || isDraftCardUnavailable(state(), props.leader.id)
-  const isSelected = (): boolean => props.selected === true || selectedLeader() === props.leader.id
-  const isBanSelected = (): boolean => banSelections().includes(props.leader.id)
+  const isBanned = (): boolean => availability?.banned().has(props.leader.id) ?? false
+  const isUnavailable = (): boolean =>
+    props.unavailable === true || (availability?.unavailable().has(props.leader.id) ?? false)
+  const isSelected = (): boolean =>
+    props.selected === true || (!props.selectionOnly && selectedLeader() === props.leader.id)
+  const isBanSelected = (): boolean => !props.selectionOnly && banSelections().includes(props.leader.id)
   const hasSelectionVisual = (): boolean => isSelected() || isBanSelected()
   const isFavorited = (): boolean => isLeaderFavorited(props.leader.id)
 
-  const canToggleBanSelection = (): boolean => {
-    if (isUnavailable()) return false
-    if (!isMyTurn()) return false
-    return state()?.status === 'active' && step()?.action === 'ban'
-  }
-
-  const seatHasLockedPickForCard = (): boolean => {
-    const seat = currentPickTargetSeatIndex() ?? draftStore.seatIndex
-    if (seat == null) return false
-    return state()?.picks.some(pick => pick.seatIndex === seat) ?? false
-  }
-
-  const canTogglePickSelection = (): boolean => {
-    if (isUnavailable()) return false
-    if (state()?.status !== 'active') return false
-    if (step()?.action !== 'pick') return false
-    if (seatHasLockedPickForCard()) return false
-    if (isRedDeathDraft()) return isMyTurn()
-    return true
-  }
+  const canToggleBanSelection = (): boolean => !isUnavailable() && (availability?.canBan() ?? false)
+  const canTogglePickSelection = (): boolean => !isUnavailable() && (availability?.canPick() ?? false)
 
   const isInteractive = (): boolean => {
     return (props.onSelect != null && !isUnavailable()) || canToggleBanSelection() || canTogglePickSelection()
@@ -139,8 +148,12 @@ function useLeaderCardState(props: LeaderCardProps) {
   }
 
   const handleSingleClick = () => {
+    if (props.selectionOnly) {
+      if (props.onSelect && !isUnavailable()) props.onSelect(props.leader)
+      return
+    }
     const s = step()
-    const willDeselect = s?.action === 'pick' ? hasSelectionVisual() : isBanSelected()
+    const willDeselect = hasSelectionVisual()
 
     if (props.singleClickShowsDetail && !willDeselect) {
       setDetailLeaderId(props.leader.id)
@@ -157,10 +170,9 @@ function useLeaderCardState(props: LeaderCardProps) {
 
     if (!s) return
 
-    if (s.action === 'ban') {
+    if (canToggleBanSelection()) {
       toggleBanSelection(props.leader.id, s.count)
-    }
-    else {
+    } else {
       handlePickSelection()
     }
   }
@@ -171,6 +183,7 @@ function useLeaderCardState(props: LeaderCardProps) {
 
   const handleContextMenu = (event: MouseEvent) => {
     event.preventDefault()
+    if (props.selectionOnly) return
     props.onHoverLeave?.()
     toggleDetail(props.leader.id)
   }
@@ -185,10 +198,7 @@ function useLeaderCardState(props: LeaderCardProps) {
   }
 
   return {
-    state,
-    step,
     isBanned,
-    isPicked,
     isUnavailable,
     isSelected,
     isBanSelected,
@@ -202,9 +212,11 @@ function useLeaderCardState(props: LeaderCardProps) {
   }
 }
 
-function LeaderCornerBadge(props: { class?: string, children: JSX.Element }) {
+function LeaderCornerBadge(props: { class?: string; children: JSX.Element }) {
   return (
-    <span class={cn('absolute z-10 flex items-center justify-center rounded-full text-center leading-none', props.class)}>
+    <span
+      class={cn('absolute z-10 flex items-center justify-center rounded-full text-center leading-none', props.class)}
+    >
       {props.children}
     </span>
   )
@@ -228,6 +240,9 @@ export function LeaderCard(props: LeaderCardProps) {
 
   return (
     <button
+      type="button"
+      aria-label={props.selectionOnly ? props.leader.name : undefined}
+      aria-pressed={props.selectionOnly ? (isSelected() ? 'true' : 'false') : undefined}
       class={cn(
         'relative aspect-square p-0.5 group',
         'focus:outline-none',
@@ -240,7 +255,7 @@ export function LeaderCard(props: LeaderCardProps) {
       onMouseEnter={handleHoverMove}
       onMouseMove={handleHoverMove}
       onMouseLeave={handleHoverLeave}
-      disabled={isBanned()}
+      disabled={isBanned() || (props.selectionOnly && isUnavailable())}
     >
       <Show when={isFavorited()}>
         <LeaderCornerBadge class="px-1 py-0.5 bg-bg-subtle min-w-4 shadow shadow-black/30 right-1 top-1">
@@ -262,37 +277,34 @@ export function LeaderCard(props: LeaderCardProps) {
 
           // Selected pick
           isSelected() && 'ring-accent shadow-[0_0_10px_var(--accent-muted)]',
-          isSelected() && 'group-hover:ring-accent group-hover:brightness-115 group-hover:shadow-[0_0_14px_var(--accent-muted)]',
+          isSelected() &&
+            'group-hover:ring-accent group-hover:brightness-115 group-hover:shadow-[0_0_14px_var(--accent-muted)]',
 
           // Selected ban
           isBanSelected() && 'ring-danger shadow-[0_0_10px_var(--danger-muted)]',
-          isBanSelected() && 'group-hover:ring-danger group-hover:brightness-115 group-hover:shadow-[0_0_14px_var(--danger-muted)]',
+          isBanSelected() &&
+            'group-hover:ring-danger group-hover:brightness-115 group-hover:shadow-[0_0_14px_var(--danger-muted)]',
         )}
       >
         {/* Portrait */}
         <Show
           when={props.leader.portraitUrl}
-          fallback={(
-            <div class={cn(
-              'bg-bg-subtle flex h-full w-full items-center justify-center rounded-full',
-              isUnavailable() && 'opacity-25',
-            )}
+          fallback={
+            <div
+              class={cn(
+                'bg-bg-subtle flex h-full w-full items-center justify-center rounded-full',
+                isUnavailable() && 'opacity-25',
+              )}
             >
-              <span class="text-lg text-accent/40 font-bold">
-                {props.leader.name.slice(0, 1)}
-              </span>
+              <span class="text-lg text-accent/40 font-bold">{props.leader.name.slice(0, 1)}</span>
             </div>
-          )}
+          }
         >
           {url => (
             <img
               src={resolveAssetUrl(url()) ?? url()}
               alt={props.leader.name}
-              class={cn(
-                'h-full w-full object-cover',
-                isBanned() && 'grayscale',
-                isUnavailable() && 'opacity-25',
-              )}
+              class={cn('h-full w-full object-cover', isBanned() && 'grayscale', isUnavailable() && 'opacity-25')}
             />
           )}
         </Show>
@@ -326,6 +338,9 @@ export function LeaderListItem(props: LeaderCardProps & { neighborState?: Leader
 
   return (
     <button
+      type="button"
+      aria-label={props.selectionOnly ? props.leader.name : undefined}
+      aria-pressed={props.selectionOnly ? (isSelected() ? 'true' : 'false') : undefined}
       class={cn(
         'relative flex w-full items-center gap-2 px-1.5 py-1 text-left group min-w-0 transition-all duration-150',
         'focus:outline-none',
@@ -340,7 +355,11 @@ export function LeaderListItem(props: LeaderCardProps & { neighborState?: Leader
       )}
       style={{
         'border-radius': computeListItemBorderRadius(hasSelectionVisual(), props.neighborState),
-        'box-shadow': computeListItemBoxShadow(hasSelectionVisual(), isSelected() ? 'accent' : 'danger', props.neighborState),
+        'box-shadow': computeListItemBoxShadow(
+          hasSelectionVisual(),
+          isSelected() ? 'accent' : 'danger',
+          props.neighborState,
+        ),
       }}
       onClick={handleClick}
       onContextMenu={handleContextMenu}
@@ -359,27 +378,22 @@ export function LeaderListItem(props: LeaderCardProps & { neighborState?: Leader
         <div class="rounded-full h-full w-full relative overflow-hidden">
           <Show
             when={props.leader.portraitUrl}
-            fallback={(
-              <div class={cn(
-                'bg-bg-subtle flex h-full w-full items-center justify-center rounded-full',
-                isUnavailable() && 'opacity-25',
-              )}
+            fallback={
+              <div
+                class={cn(
+                  'bg-bg-subtle flex h-full w-full items-center justify-center rounded-full',
+                  isUnavailable() && 'opacity-25',
+                )}
               >
-                <span class="text-xs text-accent/40 font-bold">
-                  {props.leader.name.slice(0, 1)}
-                </span>
+                <span class="text-xs text-accent/40 font-bold">{props.leader.name.slice(0, 1)}</span>
               </div>
-            )}
+            }
           >
             {url => (
               <img
                 src={resolveAssetUrl(url()) ?? url()}
                 alt={props.leader.name}
-                class={cn(
-                  'h-full w-full object-cover',
-                  isBanned() && 'grayscale',
-                  isUnavailable() && 'opacity-25',
-                )}
+                class={cn('h-full w-full object-cover', isBanned() && 'grayscale', isUnavailable() && 'opacity-25')}
               />
             )}
           </Show>
@@ -392,13 +406,18 @@ export function LeaderListItem(props: LeaderCardProps & { neighborState?: Leader
         </div>
       </div>
 
-      <span class={cn(
-        'text-xs truncate min-w-0 flex-1 transition-colors',
-        isUnavailable() && 'text-fg-subtle/40',
-        isBanSelected() && !isUnavailable() && 'text-danger group-hover:text-danger group-hover:drop-shadow-[0_0_4px_var(--danger)]',
-        isSelected() && !isUnavailable() && 'text-accent group-hover:text-accent group-hover:drop-shadow-[0_0_4px_var(--accent)]',
-        !hasSelectionVisual() && !isUnavailable() && 'text-fg-muted group-hover:text-fg',
-      )}
+      <span
+        class={cn(
+          'text-xs truncate min-w-0 flex-1 transition-colors',
+          isUnavailable() && 'text-fg-subtle/40',
+          isBanSelected() &&
+            !isUnavailable() &&
+            'text-danger group-hover:text-danger group-hover:drop-shadow-[0_0_4px_var(--danger)]',
+          isSelected() &&
+            !isUnavailable() &&
+            'text-accent group-hover:text-accent group-hover:drop-shadow-[0_0_4px_var(--accent)]',
+          !hasSelectionVisual() && !isUnavailable() && 'text-fg-muted group-hover:text-fg',
+        )}
       >
         {props.leader.name}
       </span>

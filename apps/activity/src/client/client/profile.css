@@ -1,0 +1,332 @@
+.cu-profile-banner {
+  min-height: 176px;
+}
+.cu-profile-banner .cu-banner-content {
+  align-items: stretch;
+}
+.cu-profile-identity {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 18px;
+  min-width: 0;
+  padding: 20px 24px;
+}
+.cu-profile-name {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+.cu-profile-name h1 {
+  max-width: 100%;
+  margin: 0;
+  overflow: hidden;
+  font-size: 30px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cu-profile-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.cu-trophy[data-place='1'] .cu-badge-icon {
+  color: var(--accent);
+}
+.cu-trophy[data-place='2'] .cu-badge-icon {
+  color: #c9ced6;
+}
+.cu-trophy[data-place='3'] .cu-badge-icon {
+  color: #c08a5b;
+}
+/* Rows share one grid so places and dates line up. */
+.cu-trophy-list {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+}
+.cu-trophy-list[data-moderator] {
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+}
+.cu-trophy-list > li {
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+.cu-trophy-event {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--fg);
+  font-weight: 500;
+  text-decoration: none;
+}
+.cu-trophy-event > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+a.cu-trophy-event:hover > span:first-child {
+  text-decoration: underline;
+}
+.cu-trophy-link-icon {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--fg-subtle);
+}
+.cu-trophy-list .civup-icon-button.cu-trophy-remove {
+  color: var(--fg-subtle);
+}
+.cu-trophy-list .civup-icon-button.cu-trophy-remove:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--danger-subtle);
+  color: var(--danger);
+}
+.cu-trophy-place,
+.cu-trophy-date {
+  text-align: right;
+}
+.cu-trophy-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.cu-trophy-form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.cu-trophy-form-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+.cu-trophy-form-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 12px;
+}
+.cu-trophy-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.cu-trophy-summary strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cu-profile-actions {
+  display: flex;
+  gap: 8px;
+}
+.cu-profile-actions:empty {
+  display: none;
+}
+/* Ranks fill the right half of the banner at full height. */
+.cu-profile-ranks {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: stretch;
+  justify-content: flex-end;
+  min-width: 0;
+  background: linear-gradient(to right, transparent, #09090bcc 18%);
+}
+.cu-profile-rank {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px;
+}
+.cu-profile-enemy {
+  border-left: 1px solid var(--border);
+}
+.cu-profile-rank-text {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.cu-profile-rank-text strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+.cu-profile-rank-rp {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 18px;
+  font-weight: 600;
+}
+.cu-profile-rank-rp small {
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+.cu-profile-rank-rp .cu-muted {
+  font-size: 13px;
+  font-weight: 500;
+}
+.cu-rating-panel .cu-panel-header {
+  flex-wrap: wrap;
+  padding-block: 6px;
+}
+.cu-rating-panel .cu-panel-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.cu-profile-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  align-items: start;
+  gap: 16px;
+}
+.cu-profile-columns[data-single] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.cu-profile-summary,
+.cu-profile-main {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.cu-leader-list {
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+}
+.cu-leader-list a {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  column-gap: 10px;
+  align-items: center;
+  padding: 6px 14px;
+  color: var(--fg);
+  text-decoration: none;
+}
+.cu-leader-list a:hover {
+  background: var(--bg-muted);
+}
+.cu-leader-list a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.cu-leader-list .cu-portrait {
+  grid-row: span 2;
+}
+.cu-leader-list-name {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cu-leader-list-games {
+  color: var(--fg-muted);
+  font-size: 12px;
+  text-align: right;
+}
+.cu-leader-list .cu-record {
+  grid-column: 2 / span 2;
+}
+.cu-recent {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 24px;
+}
+.cu-recent-record {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.cu-recent-record > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cu-recent-record strong {
+  font-size: 16px;
+}
+.cu-recent-rp {
+  font-size: 14px;
+  font-weight: 600;
+}
+.cu-recent-rp[data-tone='win'] {
+  color: var(--win);
+}
+.cu-recent-rp[data-tone='loss'] {
+  color: var(--loss);
+}
+.cu-recent-leaders {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cu-recent-leaders li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.cu-recent-leaders li > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.cu-match-summary-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+  list-style: none;
+}
+.cu-match-summary-modes li {
+  display: flex;
+  gap: 6px;
+}
+.cu-recent-leader-name {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@container (max-width: 1100px) {
+  .cu-profile-banner .cu-banner-content {
+    flex-direction: column;
+  }
+  .cu-profile-ranks {
+    justify-content: flex-start;
+    border-top: 1px solid var(--border-subtle);
+    background: #09090bb3;
+  }
+}
+@container (max-width: 1000px) {
+  .cu-profile-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* Stacked above the matches, the summary panels sit side by side. */
+  .cu-profile-summary {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    align-items: start;
+  }
+  .cu-recent {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

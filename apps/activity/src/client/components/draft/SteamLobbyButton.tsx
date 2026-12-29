@@ -1,9 +1,10 @@
-import type { JSX } from 'solid-js'
-import { createSignal, onCleanup, Show } from 'solid-js'
+import type { JSX } from '@solidjs/web'
+import { createSignal, onSettled, Show } from 'solid-js'
 import { copyTextToClipboard } from '~/client/lib/clipboard'
 import { cn } from '~/client/lib/css'
 import { openExternalLink } from '~/client/platform/external-links'
 import { isMobileLayout } from '~/client/stores'
+import { Tooltip } from '../ui/Tooltip'
 
 const COPY_ICON_TIMEOUT_MS = 1200
 const BLUR_CLOSE_DELAY_MS = 150
@@ -65,7 +66,12 @@ export function SteamLobbyButton(props: SteamLobbyButtonProps) {
   }
 
   const shouldCopyOnPrimaryAction = () => {
-    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) return true
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches
+    )
+      return true
     return isMobileLayout()
   }
 
@@ -79,7 +85,7 @@ export function SteamLobbyButton(props: SteamLobbyButtonProps) {
     const link = props.steamLobbyLink
     if (!link) return
 
-    if (!await openExternalLink(link)) await copyLink()
+    if (!(await openExternalLink(link))) await copyLink()
   }
 
   // ── Dropdown logic ────────────────────
@@ -136,7 +142,7 @@ export function SteamLobbyButton(props: SteamLobbyButtonProps) {
     else openDropdown()
   }
 
-  const handleContextMenu: JSX.EventHandler<HTMLButtonElement, MouseEvent> = (event) => {
+  const handleContextMenu: JSX.EventHandler<HTMLButtonElement, MouseEvent> = event => {
     if (canEdit()) return
     event.preventDefault()
     if (!props.steamLobbyLink) {
@@ -154,7 +160,7 @@ export function SteamLobbyButton(props: SteamLobbyButtonProps) {
     }, BLUR_CLOSE_DELAY_MS)
   }
 
-  const handleInputKeyDown: JSX.EventHandler<HTMLInputElement, KeyboardEvent> = (event) => {
+  const handleInputKeyDown: JSX.EventHandler<HTMLInputElement, KeyboardEvent> = event => {
     if (event.key === 'Enter') {
       event.preventDefault()
       saveAndClose()
@@ -177,7 +183,7 @@ export function SteamLobbyButton(props: SteamLobbyButtonProps) {
     return shouldCopyOnPrimaryAction() ? 'Copy Steam link' : 'Open Steam link'
   }
 
-  onCleanup(() => {
+  onSettled(() => () => {
     clearCopiedTimeout()
     clearBlurTimeout()
     clearMissingLinkHintTimeout()
@@ -185,36 +191,40 @@ export function SteamLobbyButton(props: SteamLobbyButtonProps) {
 
   return (
     <div class={cn('relative', props.class)}>
-      <button
-        type="button"
-        class={cn(
-          'h-full w-full rounded-md flex shrink-0 cursor-pointer items-center justify-center transition-[filter,background-color,color,opacity] duration-200',
-          isGhost()
-            ? 'bg-transparent text-fg-muted border border-border hover:bg-bg-muted hover:text-fg'
-            : 'bg-accent text-bg hover:brightness-110',
-          props.savePending && 'opacity-60 cursor-default',
+      <Tooltip content={buttonTitle()} class="h-full w-full">
+        {trigger => (
+          <button
+            {...trigger}
+            type="button"
+            class={cn(
+              'h-full w-full rounded-md flex shrink-0 cursor-pointer items-center justify-center transition-[filter,background-color,color,opacity] duration-200',
+              isGhost()
+                ? 'bg-transparent text-fg-muted border border-border hover:bg-bg-muted hover:text-fg'
+                : 'bg-accent text-bg hover:brightness-110',
+              props.savePending && 'opacity-60 cursor-default',
+            )}
+            aria-label={buttonAriaLabel()}
+            disabled={props.savePending}
+            onClick={handleButtonClick}
+            onContextMenu={handleContextMenu}
+          >
+            <div class="h-[18px] w-[18px] relative">
+              <span
+                class={cn(
+                  'i-ph:steam-logo-fill text-[18px] inset-0 absolute flex items-center justify-center transform-gpu transition-[transform,opacity] duration-150',
+                  copied() ? 'scale-0 opacity-0' : 'scale-100 opacity-100',
+                )}
+              />
+              <span
+                class={cn(
+                  'i-ph-check-bold text-[18px] inset-0 absolute flex items-center justify-center transform-gpu transition-[transform,opacity] duration-150',
+                  copied() ? 'scale-100 opacity-100' : 'scale-0 opacity-0',
+                )}
+              />
+            </div>
+          </button>
         )}
-        title={buttonTitle()}
-        aria-label={buttonAriaLabel()}
-        disabled={props.savePending}
-        onClick={handleButtonClick}
-        onContextMenu={handleContextMenu}
-      >
-        <div class="h-[18px] w-[18px] relative">
-          <span
-            class={cn(
-              'i-ph:steam-logo-fill text-[18px] inset-0 absolute flex items-center justify-center transform-gpu transition-[transform,opacity] duration-150',
-              copied() ? 'scale-0 opacity-0' : 'scale-100 opacity-100',
-            )}
-          />
-          <span
-            class={cn(
-              'i-ph-check-bold text-[18px] inset-0 absolute flex items-center justify-center transform-gpu transition-[transform,opacity] duration-150',
-              copied() ? 'scale-100 opacity-100' : 'scale-0 opacity-0',
-            )}
-          />
-        </div>
-      </button>
+      </Tooltip>
 
       <Show when={missingLinkHintVisible()}>
         <div class="text-xs text-fg-muted mt-2 px-3 py-1 border border-border rounded-full bg-bg-subtle/80 pointer-events-none whitespace-nowrap shadow-lg left-0 top-full absolute z-[100] backdrop-blur-sm">
@@ -231,7 +241,7 @@ export function SteamLobbyButton(props: SteamLobbyButtonProps) {
               type="text"
               value={inputValue()}
               placeholder="steam://joinlobby/289070/..."
-              readOnly={!canSave()}
+              readonly={!canSave()}
               disabled={props.savePending}
               class={cn(
                 'w-64 text-sm text-fg px-3 py-2 rounded-md',

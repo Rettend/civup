@@ -11,10 +11,19 @@ import {
   createActivitySession,
   createCivBlitzDownloadTicket,
   isDev,
+  publicReadRoute,
   verifyActivitySession,
   verifyCivBlitzDownloadTicket,
 } from '@civup/utils'
-import { BROWSER_SESSION_COOKIE, clearBrowserSessionCookie, handleBrowserOAuthRequest, hasExactBrowserOrigin, readCookie, resolveBrowserAccessConfiguration } from './browser-auth.ts'
+import { isClientApiRequest, proxyAccountTransport } from './account-proxy.ts'
+import {
+  BROWSER_SESSION_COOKIE,
+  clearBrowserSessionCookie,
+  handleBrowserOAuthRequest,
+  hasExactBrowserOrigin,
+  readCookie,
+  resolveBrowserAccessConfiguration,
+} from './browser-auth.ts'
 import { exchangeDiscordAuthorizationCode, loadDiscordIdentity } from './discord-auth.ts'
 
 interface Env {
@@ -50,50 +59,169 @@ export default {
     const url = new URL(request.url)
 
     try {
+      if (url.pathname.startsWith('/api/public/')) return await handlePublicReadProxy(request, url, env)
+      // Older Embedded clients probe this path after a failed WebSocket upgrade.
+      const legacyProbe = url.pathname === '/api/auth/me' && request.headers.has(CIVUP_ACTIVITY_SESSION_HEADER)
+      if (request.method === 'GET' && (url.pathname === '/api/activity/identity' || legacyProbe))
+        return await handleActivityIdentity(request, env)
       const browserOAuthResponse = await handleBrowserOAuthRequest(request, env)
       if (browserOAuthResponse) return browserOAuthResponse
-      if (url.pathname === '/api/auth/me' && request.method === 'GET') return await handleAuthMe(request, env)
-      if (url.pathname === '/api/auth/logout' && request.method === 'POST') return await handleAuthLogout(request, env)
+      if (url.pathname === '/api/auth/logout' && request.method === 'POST') return handleAuthLogout(request, env)
+      const accountResponse = await proxyAccountTransport(request, env)
+      if (accountResponse) return accountResponse
+      if (url.pathname.startsWith('/api/browser/')) return await handleBrowserBootstrap(request, url, env)
       // POST /api/token — Discord OAuth code → access_token exchange
       if (url.pathname === '/api/token' && request.method === 'POST') {
         return await handleTokenExchange(request, env)
       }
       if (url.pathname === '/api/dev-log' && request.method === 'POST') {
+        if (getImportMetaDev() !== true) return new Response(null, { status: 204 })
         return await handleDevLog(request)
       }
       if (url.pathname.startsWith('/api/parties/')) {
         return await handlePartyProxy(request, url, env)
       }
-      if (url.pathname.startsWith('/api/browser/')) {
-        return await handleBrowserBootstrap(request, url, env)
-      }
       if (request.method === 'POST' && getCivBlitzDownloadTicketMatchId(url.pathname)) {
         return await handleCivBlitzDownloadTicket(request, url, env)
       }
       if (
-        url.pathname.startsWith('/api/activity/')
-        || url.pathname.startsWith('/api/match/')
-        || url.pathname.startsWith('/api/lobby/')
-        || url.pathname.startsWith('/api/lobby-ranks/')
-        || url.pathname.startsWith('/api/uploads/')
+        isClientApiRequest(request.method, url.pathname) ||
+        url.pathname.startsWith('/api/activity/') ||
+        url.pathname.startsWith('/api/match/') ||
+        url.pathname.startsWith('/api/lobby/') ||
+        url.pathname.startsWith('/api/lobby-ranks/') ||
+        url.pathname.startsWith('/api/uploads/')
       ) {
         return await handleMatchProxy(request, url, env)
       }
-      return serveSpaNavigation(request, url, env)
-    }
-    catch (error) {
+      return await serveSpaNavigation(request, url, env)
+    } catch (error) {
       console.error('[activity:req:error]', request.method, url.pathname, error)
       throw error
     }
   },
 } satisfies ExportedHandler<Env>
 
-function serveSpaNavigation(request: Request, url: URL, env: Env): Response | Promise<Response> {
-  if ((request.method !== 'GET' && request.method !== 'HEAD') || !url.pathname.startsWith('/web/') || !env.ASSETS) {
+async function handlePublicReadProxy(request: Request, url: URL, env: Env): Promise<Response> {
+  const failure = (error: string, status: number) =>
+    new Response(JSON.stringify({ error }), {
+      status,
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' },
+    })
+  const path = url.pathname
+  const route = publicReadRoute(path)
+  if (!route)
+    return new Response(null, {
+      status: 404,
+      headers: { 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' },
+    })
+  if (request.method !== 'GET' && request.method !== 'HEAD') return failure('This page is read-only.', 405)
+  const queries =
+    route === 'files'
+      ? ['after']
+      : route !== 'statistics'
+        ? []
+        : path.includes('/benchmarks/')
+          ? ['mode', 'rankBand', 'speed']
+          : path.endsWith('/matches')
+            ? ['season', 'mode', 'playType', 'playerId', 'leaderId', 'from', 'to', 'with', 'against', 'limit', 'cursor']
+            : path.endsWith('/matches/summary')
+              ? ['season', 'mode', 'playType', 'playerId', 'leaderId', 'from', 'to', 'with', 'against']
+              : path.endsWith('/leaders')
+                ? ['scope', 'sort', 'offset', 'limit', 'version']
+                : path.endsWith('/rating-history')
+                  ? ['season', 'mode', 'games']
+                  : path.endsWith('/search/players')
+                    ? ['q']
+                    : path.includes('/leaderboards/')
+                      ? ['season', 'offset', 'limit', 'player']
+                      : path.endsWith('/players')
+                        ? ['ids', 'season', 'mode']
+                        : path.includes('/players/')
+                          ? ['season', 'mode', 'playType']
+                          : path.includes('/leaders/')
+                            ? ['season', 'scope']
+                            : []
+  if ([...url.searchParams.keys()].some(key => !queries.includes(key) || url.searchParams.getAll(key).length !== 1))
+    return failure('Choose supported filters once each.', 400)
+  const unavailable = {
+    'statistics': 'Could not load these statistics.',
+    'activity-features': 'Could not load these settings.',
+    'analysis': 'Could not load this game analysis.',
+    'files': 'Could not load these recordings.',
+    'download': 'Could not download this recording.',
+  }[route]
+  if (!env.BOT) return failure(unavailable, 503)
+  // Public reads never forward browser cookies, access tokens, internal secrets, or identity headers.
+  let upstream: Response
+  try {
+    upstream = await env.BOT.fetch(
+      new Request(new URL(`${path}${url.search}`, 'https://bot.internal'), {
+        method: request.method,
+        headers: { Accept: route === 'download' ? 'application/zip' : 'application/json' },
+        redirect: 'manual',
+      }),
+    )
+  } catch (error) {
+    console.error('[public-read:proxy]', path, error)
+    return failure(unavailable, 503)
+  }
+  if (upstream.status >= 300 && upstream.status < 400) return failure(unavailable, 503)
+  const headers = new Headers({
+    'Content-Type': route === 'download' && upstream.ok ? 'application/zip' : 'application/json',
+    'Cache-Control': route === 'statistics' ? (upstream.headers.get('Cache-Control') ?? 'no-store') : 'no-store',
+    'Access-Control-Allow-Origin': '*',
+    'X-Content-Type-Options': 'nosniff',
+  })
+  if (route !== 'statistics') headers.set('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, ETag')
+  if (route === 'download' && upstream.ok) {
+    for (const name of ['Content-Disposition', 'Content-Length', 'ETag']) {
+      const value = upstream.headers.get(name)
+      if (value) headers.set(name, value)
+    }
+  }
+  if (request.method === 'HEAD') await upstream.body?.cancel()
+  return new Response(request.method === 'HEAD' ? null : upstream.body, { status: upstream.status, headers })
+}
+
+async function serveSpaNavigation(request: Request, url: URL, env: Env): Promise<Response> {
+  const { pathname } = url
+  if (
+    (request.method !== 'GET' && request.method !== 'HEAD') ||
+    pathname === '/api' ||
+    pathname.startsWith('/api/') ||
+    !env.ASSETS
+  ) {
     return new Response(null, { status: 404 })
   }
 
-  return env.ASSETS.fetch(new Request(new URL('/', url), request))
+  const asset = await env.ASSETS.fetch(request)
+  // The /assets/* cache rule also covers misses, which would keep a file missing during a deploy for a year.
+  if (asset.status === 404 && pathname.startsWith('/assets/')) {
+    const missing = new Response(asset.body, asset)
+    missing.headers.set('Cache-Control', 'no-store')
+    return missing
+  }
+  if (asset.status !== 404 || pathname === '/assets' || /\.[^/]+\/?$/.test(pathname)) return asset
+
+  const acceptsHtml = request.headers
+    .get('Accept')
+    ?.toLowerCase()
+    .split(',')
+    .some(range => {
+      const [type, ...parameters] = range.split(';')
+      return (
+        type?.trim() === 'text/html' && !parameters.some(parameter => /^q\s*=\s*0(?:\.0*)?$/.test(parameter.trim()))
+      )
+    })
+  // Keep old /web/ links working for clients that omit Accept.
+  if (!acceptsHtml && !pathname.startsWith('/web/')) return asset
+
+  await asset.body?.cancel()
+  const shell = await env.ASSETS.fetch(new Request(new URL('/', url), request))
+  const response = new Response(shell.body, shell)
+  response.headers.append('Vary', 'Accept')
+  return response
 }
 
 async function handleDevLog(request: Request): Promise<Response> {
@@ -118,14 +246,13 @@ async function handleDevLog(request: Request): Promise<Response> {
       status: 204,
       headers: { 'Cache-Control': 'no-store' },
     })
-  }
-  catch (err) {
+  } catch (err) {
     console.warn('[activity-dev-log] Invalid payload', err)
     return json({ error: 'Invalid dev log payload' }, 400)
   }
 }
 
-async function handleAuthMe(request: Request, env: Env): Promise<Response> {
+async function handleActivityIdentity(request: Request, env: Env): Promise<Response> {
   const session = await requireActivitySession(request, env)
   if (session instanceof Response) return session
   const response = json({ userId: session.userId, displayName: session.displayName, avatarUrl: session.avatarUrl })
@@ -133,10 +260,10 @@ async function handleAuthMe(request: Request, env: Env): Promise<Response> {
   return response
 }
 
-async function handleAuthLogout(request: Request, env: Env): Promise<Response> {
+function handleAuthLogout(request: Request, env: Env): Response {
   const config = resolveBrowserAccessConfiguration(env)
-  if (!config) return json({ error: 'Browser access is not configured' }, 503)
-  if (!hasExactBrowserOrigin(request, config)) return json({ error: 'Invalid request origin' }, 403)
+  if (!config) return json({ error: 'Signing in from a web browser is not available right now.' }, 503)
+  if (!hasExactBrowserOrigin(request, config)) return json({ error: 'This request is not allowed.' }, 403)
   return new Response(null, {
     status: 204,
     headers: { 'Set-Cookie': clearBrowserSessionCookie(), 'Cache-Control': 'no-store' },
@@ -144,17 +271,23 @@ async function handleAuthLogout(request: Request, env: Env): Promise<Response> {
 }
 
 async function handleBrowserBootstrap(request: Request, url: URL, env: Env): Promise<Response> {
-  if (request.method !== 'GET') return json({ error: 'Method not allowed' }, 405)
-  if (!resolveBrowserAccessConfiguration(env)) return json({ error: 'Browser access is not configured' }, 503)
+  if (request.method !== 'GET' || !/^\/api\/browser\/(session|channel)\/[^/]+$/.test(url.pathname))
+    return json({ error: 'This action is not available.' }, 404)
   const session = await requireActivitySession(request, env)
   if (session instanceof Response) return session
+  if (!resolveBrowserAccessConfiguration(env))
+    return json({ error: 'Playing in a web browser is not set up on this server.' }, 503)
 
   const targetPath = buildTargetPath(url, url.pathname.replace(/^\/api\/browser/, '/api/activity'))
   const proxy = await fetchBotUpstream(request, targetPath, env, session)
   if ('error' in proxy) return proxy.error
   const upstream = proxy.response
   const payload = await upstream.json<unknown>().catch(() => null)
-  if (!upstream.ok) return json(payload ?? { error: 'Browser context failed' }, upstream.status)
+  if (!upstream.ok) {
+    const response = json(payload ?? { error: 'Could not open this lobby. Try again.' }, upstream.status)
+    response.headers.set('Cache-Control', 'no-store')
+    return response
+  }
   const response = json({
     identity: { userId: session.userId, displayName: session.displayName, avatarUrl: session.avatarUrl },
     context: payload,
@@ -181,16 +314,15 @@ async function handleMatchProxy(request: Request, url: URL, env: Env): Promise<R
       return streamProxyResponse(response)
     }
 
-    const nullBody = isNullBodyStatus(response.status)
-    const body = nullBody ? null : await response.text()
-    if (!response.ok) {
-      if (shouldWarnForMatchProxy(request.method, url.pathname, response.status)) {
-        console.warn('[activity] Match proxy upstream non-OK', {
-          targetUrl,
-          status: response.status,
-          bodyPreview: body?.slice(0, 200) ?? '',
-        })
-      }
+    let body: BodyInit | null = isNullBodyStatus(response.status) ? null : response.body
+    if (!response.ok && shouldWarnForMatchProxy(request.method, url.pathname, response.status)) {
+      // Only a logged error is read here. Everything else is passed through as it arrives.
+      body = body && (await response.text())
+      console.warn('[activity] Match proxy upstream non-OK', {
+        targetUrl,
+        status: response.status,
+        bodyPreview: body?.slice(0, 200) ?? '',
+      })
     }
 
     return new Response(body, {
@@ -200,8 +332,7 @@ async function handleMatchProxy(request: Request, url: URL, env: Env): Promise<R
         'Cache-Control': 'no-store',
       },
     })
-  }
-  catch (err) {
+  } catch (err) {
     console.error('Match lookup proxy error:', { targetUrl, err })
     return json({ error: 'Match lookup proxy failed' }, 502)
   }
@@ -225,7 +356,11 @@ async function handleCivBlitzDownloadTicket(request: Request, url: URL, env: Env
   return response
 }
 
-async function resolveMatchProxySession(request: Request, url: URL, env: Env): Promise<ActivityProxySession | Response> {
+async function resolveMatchProxySession(
+  request: Request,
+  url: URL,
+  env: Env,
+): Promise<ActivityProxySession | Response> {
   const matchId = request.method === 'GET' ? getCivBlitzDownloadMatchId(url.pathname) : null
   const ticket = matchId ? url.searchParams.get(CIVUP_CIVBLITZ_DOWNLOAD_TICKET_QUERY_PARAM) : null
   if (!matchId) return requireActivitySession(request, env)
@@ -258,13 +393,13 @@ function isNullBodyStatus(status: number): boolean {
 }
 
 function shouldStreamProxyResponse(request: Request, url: URL, response: Response): boolean {
-  return request.method.toUpperCase() === 'GET'
-    && response.ok
-    && (
-      (url.pathname.startsWith('/api/uploads/') && url.pathname.endsWith('/download'))
-      || url.pathname === '/api/activity/admin/player-data-export'
-      || /^\/api\/match\/[^/]+\/civblitz\/download$/.test(url.pathname)
-    )
+  return (
+    request.method.toUpperCase() === 'GET' &&
+    response.ok &&
+    ((url.pathname.startsWith('/api/uploads/') && url.pathname.endsWith('/download')) ||
+      url.pathname === '/api/activity/admin/player-data-export' ||
+      /^\/api\/match\/[^/]+\/civblitz\/download$/.test(url.pathname))
+  )
 }
 
 function streamProxyResponse(response: Response): Response {
@@ -285,6 +420,11 @@ function getImportMetaDev(): boolean | undefined {
 }
 
 async function handlePartyProxy(request: Request, url: URL, env: Env): Promise<Response> {
+  if (
+    request.method !== 'GET' ||
+    !/^\/api\/parties\/(main|session|activity)\/[A-Za-z0-9_-]{1,160}\/?$/.test(url.pathname)
+  )
+    return json({ error: 'This request is not allowed.' }, 403)
   let targetUrl = ''
   try {
     const session = await requireActivitySession(request, env)
@@ -298,8 +438,7 @@ async function handlePartyProxy(request: Request, url: URL, env: Env): Promise<R
     if ('error' in proxy) return proxy.error
     targetUrl = proxy.targetUrl
     return proxy.response
-  }
-  catch (err) {
+  } catch (err) {
     console.error('Party proxy error:', { targetUrl, err })
     return json({ error: 'Party proxy failed' }, 502)
   }
@@ -310,7 +449,7 @@ async function fetchBotUpstream(
   targetPath: string,
   env: Env,
   session: ActivityProxySession,
-): Promise<{ response: Response, targetUrl: string } | { error: Response }> {
+): Promise<{ response: Response; targetUrl: string } | { error: Response }> {
   if (isDev({ viteDev: getImportMetaDev(), host: request.url })) {
     const targetUrl = `http://127.0.0.1:8787${targetPath}`
     return { response: await fetch(buildProxyRequest(targetUrl, request, env, session)), targetUrl }
@@ -333,9 +472,7 @@ function buildPartyProxyTargetPath(url: URL): string {
   const room = slashIndex === -1 ? roomAndRest : roomAndRest.slice(0, slashIndex)
   if (!room) return targetPath
 
-  const namespace = url.searchParams.has('accessToken') || !isLikelyDiscordSnowflake(room)
-    ? 'session'
-    : 'activity'
+  const namespace = url.searchParams.has('accessToken') || !isLikelyDiscordSnowflake(room) ? 'session' : 'activity'
   return `/parties/${namespace}/${roomAndRest}`
 }
 
@@ -348,13 +485,7 @@ function buildProxyRequest(targetUrl: string, request: Request, env: Env, sessio
   const internalSecret = env.CIVUP_SECRET?.trim() ?? ''
 
   const headers = new Headers()
-  for (const name of [
-    'accept',
-    'accept-language',
-    'content-length',
-    'content-type',
-    'user-agent',
-  ]) {
+  for (const name of ['accept', 'accept-language', 'content-length', 'content-type', 'user-agent']) {
     const value = request.headers.get(name)
     if (value) headers.set(name, value)
   }
@@ -372,7 +503,12 @@ function buildProxyRequest(targetUrl: string, request: Request, env: Env, sessio
     const connection = request.headers.get('connection')
     if (connection) headers.set('connection', connection)
 
-    for (const name of ['sec-websocket-key', 'sec-websocket-version', 'sec-websocket-protocol', 'sec-websocket-extensions']) {
+    for (const name of [
+      'sec-websocket-key',
+      'sec-websocket-version',
+      'sec-websocket-protocol',
+      'sec-websocket-extensions',
+    ]) {
       const value = request.headers.get(name)
       if (value) headers.set(name, value)
     }
@@ -395,17 +531,17 @@ function shouldWarnForMatchProxy(method: string, pathname: string, status: numbe
   if (status !== 404 || method.toUpperCase() !== 'GET') return true
 
   return !(
-    pathname.startsWith('/api/activity/')
-    || pathname.startsWith('/api/match/')
-    || pathname.startsWith('/api/lobby/')
-    || pathname.startsWith('/api/lobby-ranks/')
-    || pathname.startsWith('/api/uploads/')
+    pathname.startsWith('/api/activity/') ||
+    pathname.startsWith('/api/match/') ||
+    pathname.startsWith('/api/lobby/') ||
+    pathname.startsWith('/api/lobby-ranks/') ||
+    pathname.startsWith('/api/uploads/')
   )
 }
 
 async function handleTokenExchange(request: Request, env: Env): Promise<Response> {
   try {
-    const body = await request.json<{ code: string, redirectUri?: string }>()
+    const body = await request.json<{ code: string; redirectUri?: string }>()
 
     if (!body.code || typeof body.code !== 'string') {
       return json({ error: 'Missing or invalid "code" in request body' }, 400)
@@ -461,8 +597,7 @@ async function handleTokenExchange(request: Request, env: Env): Promise<Response
     })
     response.headers.set('Cache-Control', 'no-store')
     return response
-  }
-  catch (err) {
+  } catch (err) {
     console.error('Token exchange error:', err)
     return json({ error: 'Internal server error' }, 500)
   }
@@ -473,12 +608,16 @@ async function requireActivitySession(request: Request, env: Env): Promise<Activ
   const headerToken = request.headers.get(CIVUP_ACTIVITY_SESSION_HEADER)
   const queryToken = requestUrl.searchParams.get(CIVUP_ACTIVITY_SESSION_QUERY_PARAM)
   const explicitToken = headerToken ?? queryToken
-  const config = resolveBrowserAccessConfiguration(env)
-  const cookieToken = explicitToken ? null : config ? readCookie(request, BROWSER_SESSION_COOKIE) : null
+  const cookieToken =
+    explicitToken || !resolveBrowserAccessConfiguration(env) ? null : readCookie(request, BROWSER_SESSION_COOKIE)
   const token = explicitToken ?? cookieToken
   const session = await verifyActivitySession(env.CIVUP_SECRET, token)
   if (!session) {
-    const response = json({ error: 'Unauthorized activity session' }, 401)
+    const response = json(
+      { error: explicitToken ? 'Reopen the activity to sign in again.' : 'Reload the page to sign in again.' },
+      401,
+    )
+    response.headers.set('X-CivUp-Activity-Session-Rejected', '1')
     response.headers.set('Cache-Control', 'no-store')
     return response
   }
@@ -493,7 +632,12 @@ async function requireActivitySession(request: Request, env: Env): Promise<Activ
   }
 }
 
-function validateCookieAuthenticatedRequest(request: Request, session: ActivityProxySession, env: Env): Response | null {
+/** Browsers send the session cookie on cross-site requests too, so changes and sockets must come from this site. */
+function validateCookieAuthenticatedRequest(
+  request: Request,
+  session: ActivityProxySession,
+  env: Env,
+): Response | null {
   if (session.source !== 'cookie') return null
   const method = request.method.toUpperCase()
   const isWebSocket = request.headers.get('Upgrade')?.toLowerCase() === 'websocket'
@@ -501,7 +645,7 @@ function validateCookieAuthenticatedRequest(request: Request, session: ActivityP
 
   const config = resolveBrowserAccessConfiguration(env)
   if (config && hasExactBrowserOrigin(request, config)) return null
-  const response = json({ error: 'Invalid request origin' }, 403)
+  const response = json({ error: 'This request is not allowed.' }, 403)
   response.headers.set('Cache-Control', 'no-store')
   return response
 }
@@ -527,8 +671,7 @@ function decodePathMatch(pattern: RegExp, pathname: string): string | null {
   if (!encoded) return null
   try {
     return decodeURIComponent(encoded)
-  }
-  catch {
+  } catch {
     return null
   }
 }

@@ -1,6 +1,8 @@
-import type { CompetitiveTier, GameMode, QueueEntry } from '@civup/game'
 import type { LobbyArrangeMarker, LobbyDraftConfig, LobbyState } from '../services/lobby/types.ts'
 import type { DraftLifecyclePayload } from './draft-lifecycle-events.ts'
+import type { CompetitiveTier, GameMode, QueueEntry } from '@civup/game'
+import type { SessionSummary } from '@civup/session'
+import { parseGameSettingsAgreement, resolveBanCount } from '@civup/game'
 
 export type SessionId = string
 export type SessionPhase = 'open' | 'draft' | 'swap' | 'active' | 'reported' | 'cancelled'
@@ -25,8 +27,8 @@ export interface SessionRoster {
 }
 
 export interface SessionProjectionState {
-  channelId: string
-  messageId: string
+  channelId: string | null
+  messageId: string | null
   steamLobbyLink: string | null
 }
 
@@ -45,22 +47,19 @@ export interface SessionProjectionParticipant {
   ratingBeforeSigma?: number | null
   ratingAfterMu?: number | null
   ratingAfterSigma?: number | null
-  leaderboardBeforeRank?: number | null
-  leaderboardAfterRank?: number | null
-  leaderboardEligibleCount?: number | null
 }
 
-export type SessionProjectionSyncPayload
-  = | {
-    type: 'draft-completed'
-    payload: Extract<DraftLifecyclePayload, { outcome: 'complete' }>
-    participants: SessionProjectionParticipant[]
-  }
+export type SessionProjectionSyncPayload =
   | {
-    type: 'draft-cancelled'
-    payload: Extract<DraftLifecyclePayload, { outcome: 'cancelled' }>
-    participants: SessionProjectionParticipant[]
-  }
+      type: 'draft-completed'
+      payload: Extract<DraftLifecyclePayload, { outcome: 'complete' }>
+      participants: SessionProjectionParticipant[]
+    }
+  | {
+      type: 'draft-cancelled'
+      payload: Extract<DraftLifecyclePayload, { outcome: 'cancelled' }>
+      participants: SessionProjectionParticipant[]
+    }
 
 export interface SessionProjectionSyncState {
   payload: SessionProjectionSyncPayload
@@ -73,32 +72,44 @@ export interface SessionDraftStartSyncState {
   nextRetryAt: number
 }
 
-export type SessionTerminalSyncCommand
-  = | {
-    type: 'mark-reported'
-    matchId: string
-    at: number
-    reportedById?: string | null
-  }
+export type SessionTerminalSyncCommand =
   | {
-    type: 'cancel-session'
-    matchId: string
-    at: number
-  }
+      type: 'mark-reported'
+      matchId: string
+      at: number
+      reportedById?: string | null
+    }
+  | {
+      type: 'cancel-session'
+      matchId: string
+      at: number
+      actorId?: string | null
+      reason?: string
+    }
+
+export type SessionTerminalSyncOwner =
+  | { type: 'session' }
+  | { type: 'match-change'; matchId: string; requestId: string; fingerprint: string; revision: number }
 
 export interface SessionTerminalSyncState {
   command: SessionTerminalSyncCommand
+  /** Server-owned identity; absent only on older stored receipts. Never read from command JSON. */
+  owner?: SessionTerminalSyncOwner
   attempts: number
   nextRetryAt: number
 }
 
 interface BaseSessionRecord {
+  scoutingEnabled?: boolean
+  creationRequest?: { actorId: string; fingerprint: string; result?: SessionSummary }
+  admissionTransfers?: Record<string, { member: SessionRosterMember; hostId: string; removedVersion: number }>
+  admissionAcceptances?: Record<string, { playerId: string }>
   id: SessionId
   phase: SessionPhase
   version: number
   hostId: string
   guildId: string | null
-  channelId: string
+  channelId: string | null
   mode: GameMode
   matchId: string | null
   config: SessionConfig
@@ -114,6 +125,10 @@ interface BaseSessionRecord {
   lifecycleSync?: SessionLifecycleSyncState | null
   projectionSync?: SessionProjectionSyncState | null
   terminalSync?: SessionTerminalSyncState | null
+  matchChangeRevision?: number
+  /** Seated players who marked themselves ready in the open lobby. Saved without a version change. */
+  readyPlayerIds?: string[]
+  readyVersion?: number
 }
 
 export interface OpenSessionRecord extends BaseSessionRecord {
@@ -155,13 +170,52 @@ export interface CancelledSessionRecord extends BaseSessionRecord {
   closedAt: number
 }
 
-export type SessionRecord
-  = | OpenSessionRecord
-    | DraftSessionRecord
-    | SwapSessionRecord
-    | ActiveSessionRecord
-    | ReportedSessionRecord
-    | CancelledSessionRecord
+export type SessionRecord =
+  | OpenSessionRecord
+  | DraftSessionRecord
+  | SwapSessionRecord
+  | ActiveSessionRecord
+  | ReportedSessionRecord
+  | CancelledSessionRecord
+
+/** Marks a seated player ready or not. Returns null when the lobby is not open or the player has no seat. */
+export function setSessionPlayerReady(record: SessionRecord, playerId: string, ready: boolean): SessionRecord | null {
+  if (record.phase !== 'open' || !record.roster.slots.includes(playerId)) return null
+  const current = record.readyPlayerIds ?? []
+  if (current.includes(playerId) === ready) return record
+  return withReadyPlayerIds(
+    record,
+    ready ? [...current, playerId] : current.filter(id => id !== playerId),
+    (record.readyVersion ?? 0) + 1,
+  )
+}
+
+/** Readiness belongs to a player throughout one open lobby mode, regardless of seat. */
+export function carrySessionReadyPlayers(previous: SessionRecord | null, next: SessionRecord): SessionRecord {
+  const sameLobby = previous?.id === next.id
+  const before = sameLobby ? (previous.readyPlayerIds ?? []) : []
+  const reset = sameLobby && (previous.mode !== next.mode || previous.phase !== next.phase)
+  const kept = !reset && next.phase === 'open' ? before.filter(id => next.roster.slots.includes(id)) : []
+  const version = (sameLobby ? (previous.readyVersion ?? 0) : 0) + Number(reset || before.length !== kept.length)
+  const current = next.readyPlayerIds ?? []
+  if (
+    (next.readyVersion ?? 0) === version &&
+    current.length === kept.length &&
+    current.every((playerId, index) => kept[index] === playerId)
+  )
+    return next
+  return withReadyPlayerIds(next, kept, version)
+}
+
+export function readSessionReadyPlayerIds(record: SessionRecord): string[] {
+  if (record.phase !== 'open') return []
+  return (record.readyPlayerIds ?? []).filter(playerId => record.roster.slots.includes(playerId))
+}
+
+function withReadyPlayerIds(record: SessionRecord, readyPlayerIds: string[], readyVersion: number): SessionRecord {
+  const { readyPlayerIds: _previous, ...rest } = record
+  return { ...rest, readyVersion, ...(readyPlayerIds.length ? { readyPlayerIds } : {}) }
+}
 
 export function buildOpenSessionRecordFromLobby(
   lobby: LobbyState,
@@ -193,9 +247,8 @@ export function buildSessionRecordFromLobby(
   queueEntries: readonly QueueEntry[] = [],
 ): SessionRecord {
   const phase = mapLobbyStatusToSessionPhase(lobby.status)
-  const closedAt = phase === 'reported' || phase === 'cancelled'
-    ? Math.max(lobby.updatedAt, lobby.lastActivityAt, 1)
-    : null
+  const closedAt =
+    phase === 'reported' || phase === 'cancelled' ? Math.max(lobby.updatedAt, lobby.lastActivityAt, 1) : null
   const base = {
     id: lobby.id,
     phase,
@@ -267,18 +320,22 @@ export function buildSessionRecordFromLobby(
   }
 }
 
-export function buildSessionConfig(lobby: Pick<LobbyState, 'draftConfig' | 'minRole' | 'maxRole'>): SessionConfig {
+export function buildSessionConfig(
+  lobby: Pick<LobbyState, 'mode' | 'draftConfig' | 'minRole' | 'maxRole'>,
+): SessionConfig {
+  const settings =
+    lobby.draftConfig.gameSettings == null ? null : parseGameSettingsAgreement(lobby.draftConfig.gameSettings)
+  if (settings && !settings.ok) throw new Error(settings.error)
   return {
     ...lobby.draftConfig,
+    banCount: resolveBanCount(lobby.mode, lobby.draftConfig.banCount),
+    ...(settings?.ok ? { gameSettings: settings.value } : {}),
     minRole: lobby.minRole,
     maxRole: lobby.maxRole,
   }
 }
 
-export function buildLobbyStateFromSessionRecord(
-  record: SessionRecord,
-  currentLobby: LobbyState,
-): LobbyState {
+export function buildLobbyStateFromSessionRecord(record: SessionRecord, currentLobby: LobbyState): LobbyState {
   return {
     ...currentLobby,
     id: record.id,
@@ -296,7 +353,7 @@ export function buildLobbyStateFromSessionRecord(
     lastActivityAt: record.lastActivityAt,
     memberPlayerIds: record.roster.participants.map(member => member.playerId),
     slots: [...record.roster.slots],
-    draftConfig: buildLobbyDraftConfigFromSessionConfig(record.config),
+    draftConfig: buildLobbyDraftConfigFromSessionConfig(record.config, record.mode),
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
     revision: record.version,
@@ -320,20 +377,22 @@ export function buildLobbyProjectionFromSessionRecord(record: SessionRecord): Lo
     lastActivityAt: record.lastActivityAt,
     memberPlayerIds: record.roster.participants.map(member => member.playerId),
     slots: [...record.roster.slots],
-    draftConfig: buildLobbyDraftConfigFromSessionConfig(record.config),
+    draftConfig: buildLobbyDraftConfigFromSessionConfig(record.config, record.mode),
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
     revision: record.version,
   }
 }
 
-export function buildLobbyDraftConfigFromSessionConfig(config: SessionConfig): LobbyDraftConfig {
+export function buildLobbyDraftConfigFromSessionConfig(config: SessionConfig, mode: GameMode): LobbyDraftConfig {
   return {
+    ...(config.gameSettings ? { gameSettings: config.gameSettings } : {}),
     banTimerSeconds: config.banTimerSeconds,
     pickTimerSeconds: config.pickTimerSeconds,
     leaderPoolSize: config.leaderPoolSize,
     leaderDataVersion: config.leaderDataVersion,
     mapVoteEnabled: config.mapVoteEnabled,
+    banCount: resolveBanCount(mode, config.banCount),
     blindBans: config.blindBans,
     simultaneousPick: config.simultaneousPick,
     permanentAlly: config.redDeath || config.civBlitz ? false : config.permanentAlly !== false,
@@ -347,6 +406,7 @@ export function buildLobbyDraftConfigFromSessionConfig(config: SessionConfig): L
     hiddenDraft: config.hiddenDraft,
     duplicateFactions: config.duplicateFactions,
     closed: config.closed === true,
+    matchVoice: config.matchVoice === true,
   }
 }
 
@@ -377,7 +437,7 @@ export function buildSessionRoster(
   })
 
   return {
-    participants: lobby.memberPlayerIds.map((playerId) => {
+    participants: lobby.memberPlayerIds.map(playerId => {
       const queueEntry = queueEntryByPlayerId.get(playerId)
       const partyIds = queueEntry?.partyIds?.filter(partyId => partyId !== playerId)
       return {
@@ -437,12 +497,16 @@ function buildQueueEntryFromRosterMember(member: SessionRosterMember): QueueEntr
 }
 
 function preserveFrozenSessionState(existing: SessionRecord, next: SessionRecord): SessionRecord {
-  if (existing.phase === 'open' || next.phase === 'open') return next
+  if (existing.phase === 'open' || next.phase === 'open') {
+    return { ...next, scoutingEnabled: existing.scoutingEnabled }
+  }
 
   return {
     ...next,
     config: existing.config,
     roster: existing.roster,
+    scoutingEnabled: existing.scoutingEnabled,
+    matchChangeRevision: existing.matchChangeRevision,
     frozenAt: existing.frozenAt ?? next.frozenAt,
   } as SessionRecord
 }

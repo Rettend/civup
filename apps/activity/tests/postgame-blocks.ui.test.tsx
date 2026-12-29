@@ -1,0 +1,179 @@
+import type { AnalysisView } from '../src/client/client/analysis-view'
+import { render, screen, within } from '@solidjs/testing-library'
+import { flush } from 'solid-js'
+import { afterEach, beforeEach, expect, test, vi } from 'vite-plus/test'
+import { localAnalysisView } from '../src/client/client/analysis-view'
+import * as benchmarks from '../src/client/client/benchmarks'
+import { PaceReview } from '../src/client/client/PaceReview'
+import { chooseLanguage } from '../src/client/client/preferences'
+import { duelView, localGameView, STARTS, uploadedGameView, winChanceView } from '../src/client/gallery/fixtures-game'
+
+beforeEach(() => {
+  chooseLanguage('en')
+  flush()
+  vi.spyOn(benchmarks, 'loadBenchmarks').mockResolvedValue([])
+  vi.spyOn(benchmarks, 'benchmarkReferences').mockResolvedValue([])
+})
+afterEach(() => void vi.restoreAllMocks())
+
+const show = (view: AnalysisView, part?: 'player' | 'teams') =>
+  render(() => (
+    <PaceReview
+      part={part}
+      view={view}
+      cursor={view.coverage.turns.at(-1) ?? 0}
+      search={{ player: 'p-ana' }}
+      update={() => {}}
+    />
+  ))
+const board = () => screen.getByRole('region', { name: 'Players' })
+
+test('a team game has team blocks and one row per player under each result', () => {
+  const { container } = show(uploadedGameView())
+  expect(screen.getByRole('heading', { name: 'Team lead' })).toBeTruthy()
+  expect(container.querySelectorAll('.cu-split')).toHaveLength(4)
+  expect(within(board()).getByText('Victory')).toBeTruthy()
+  expect(within(board()).getByText('Defeat')).toBeTruthy()
+  expect(container.querySelectorAll('.pg-board-row:not(.pg-board-header)')).toHaveLength(8)
+  expect(screen.queryByText('Win chance')).toBeNull()
+  expect(screen.queryByText('Starts')).toBeNull()
+})
+
+test('a team total is left out when one player has no value, and an eliminated player counts as zero', () => {
+  const view = uploadedGameView()
+  const end = view.coverage.turns.at(-1)!
+  const without = (coverage: 'missing' | 'eliminated'): AnalysisView => ({
+    ...view,
+    subjects: view.subjects.map((subject, index) =>
+      index
+        ? subject
+        : {
+            ...subject,
+            turns: subject.turns.map(point =>
+              point.turn === end
+                ? {
+                    ...point,
+                    coverage,
+                    values: { ...point.values, science: null, culture: null, production: null, cities: null },
+                  }
+                : point,
+            ),
+          },
+    ),
+  })
+  const missing = show(without('missing'))
+  expect(screen.getByText(`T${end - 1}`)).toBeTruthy()
+  missing.unmount()
+  show(without('eliminated'))
+  expect(screen.queryByText(`T${end - 1}`)).toBeNull()
+})
+
+test('next to a scoreboard, the team part keeps win chance, team lead and starts', () => {
+  const { container } = show({ ...winChanceView(), starts: STARTS }, 'teams')
+  for (const name of [/^Win chance/, 'Team lead', 'Starts']) expect(screen.getByRole('heading', { name })).toBeTruthy()
+  expect(container.querySelector('.cu-split, .pg-board, .pg-head')).toBeNull()
+})
+
+test('the player part has only that player', () => {
+  const { container } = show({ ...uploadedGameView(), starts: STARTS }, 'player')
+  expect(container.querySelector('.pg-head')).toBeTruthy()
+  expect(container.querySelector('.pg-teams, .pg-board, .pg-start')).toBeNull()
+})
+
+test('a duel compares the two players and a free-for-all has only the board', () => {
+  const duel = show(duelView())
+  expect(screen.getByRole('heading', { name: 'Lead' })).toBeTruthy()
+  expect(within(board()).queryByText('Victory')).toBeNull()
+  duel.unmount()
+  const view = uploadedGameView()
+  const { container } = show({ ...view, subjects: view.subjects.map(subject => ({ ...subject, team: null })) })
+  expect(container.querySelector('.cu-split')).toBeNull()
+  expect(container.querySelectorAll('.pg-board-row:not(.pg-board-header)')).toHaveLength(8)
+})
+
+test('more than two teams are listed team by team, yours first', () => {
+  const view = uploadedGameView()
+  const subjects = view.subjects.map((subject, index) => ({ ...subject, team: 3 - (index >> 1), placement: null }))
+  const { container } = show({ ...view, subjects })
+  expect([...container.querySelectorAll('.pg-board-teamname')].map(node => node.textContent)).toEqual([
+    'Team 4',
+    'Team 1',
+    'Team 2',
+    'Team 3',
+  ])
+  expect(container.querySelector('.cu-split')).toBeNull()
+})
+
+test('a game without pace data keeps the team blocks and the board', () => {
+  const { pace: _pace, ...view } = localGameView()
+  const { container } = show(view)
+  expect(container.querySelectorAll('.cu-split')).toHaveLength(4)
+  expect(board()).toBeTruthy()
+})
+
+test('win chance keeps its gap and stays inside 10 to 90 percent', () => {
+  const view = winChanceView()
+  const chances = view.winChance!.points.flatMap(point => point.probability ?? [])
+  expect(Math.min(...chances)).toBeGreaterThanOrEqual(0.1)
+  expect(Math.max(...chances)).toBeLessThanOrEqual(0.9)
+  show(view)
+  expect(screen.getByText('Experimental')).toBeTruthy()
+  const line = screen.getByRole('img', { name: /chance to win/ }).querySelector('.cu-adv-line')!
+  expect(line.getAttribute('d')!.match(/M/g)).toHaveLength(2)
+})
+
+test('starts list every player, with one neutral icon for resources without art', () => {
+  const resources = ['P0K_OPAL', 'MADE_UP', 'ALSO_MADE_UP'].map(
+    type => ({ type: `RESOURCE_${type}`, kind: 'luxury', distance: 2 }) as const,
+  )
+  const starts = STARTS.map((start, index) => (index ? start : { ...start, resources }))
+  const { container } = show({ ...uploadedGameView(), starts })
+  expect(container.querySelectorAll('.pg-start')).toHaveLength(8)
+  expect(container.querySelector('.pg-start')?.hasAttribute('data-you')).toBe(true)
+  expect(screen.getByRole('img', { name: 'Opal, 2' }).tagName).toBe('IMG')
+  const neutral = ['Made Up, 2', 'Also Made Up, 2'].map(name => screen.getByRole('img', { name }))
+  expect(neutral[0]!.className).toBe(neutral[1]!.className)
+  expect(neutral[0]!.textContent).toBe('')
+})
+
+test('starts show every water kind, unknown distances and resources past the eighth', () => {
+  const water = ['river', 'lake', 'oasis', 'coast', 'none'] as const
+  const starts = STARTS.map((start, index) => ({
+    ...start,
+    from: (['start', 'settler', 'capital'] as const)[index % 3]!,
+    water: water[index % water.length]!,
+    resources: index
+      ? []
+      : Array.from({ length: 37 }, (_, at) => ({
+          type: at < 36 ? 'RESOURCE_WHEAT' : 'RESOURCE_IRON',
+          kind: at < 36 ? ('bonus' as const) : ('strategic' as const),
+          distance: Math.min(3, 1 + (at >> 2)),
+        })),
+    nearestAlly: index ? start.nearestAlly : null,
+    nearestEnemy: index ? start.nearestEnemy : null,
+    naturalWonder: index ? null : 'FEATURE_CRATER_LAKE',
+  }))
+  const { container } = show({ ...uploadedGameView(), starts })
+  for (const name of ['River', 'Lake', 'Oasis', 'Coast', 'No fresh water'])
+    expect(screen.getAllByRole('img', { name }).length).toBeGreaterThan(0)
+  const ana = container.querySelector<HTMLElement>(`.pg-start[aria-label="Ana"]`)!
+  const rest = within(ana).getByText('+29')
+  expect(rest.getAttribute('aria-label')).toContain('Iron, 3')
+  expect(within(ana).getByRole('img', { name: 'Crater Lake' })).toBeTruthy()
+  expect(ana.querySelector('.pg-start-near')!.textContent).toBe('')
+})
+
+test('the mark on a start bar is the median of the starts in that game', () => {
+  const starts = STARTS.slice(0, 4).map((start, index) => ({ ...start, food: [10, 20, 30, 40][index]! }))
+  const { container } = show({ ...uploadedGameView(), starts })
+  const marks = [...container.querySelectorAll<HTMLElement>('.pg-start')].map(
+    row => row.querySelector<HTMLElement>('.cu-refbar-mark')!.style.left,
+  )
+  expect(marks).toEqual(Array.from({ length: 4 }, () => '62.5%'))
+})
+
+test('a game read on this computer keeps its starts', () => {
+  const report = { coverage: { turns: [], gaps: [], failed: [] }, players: [], events: [], goldTransfers: null }
+  expect(localAnalysisView({ ...report, starts: STARTS } as never, String).starts).toEqual(STARTS)
+  expect(localAnalysisView(report as never, String)).not.toHaveProperty('starts')
+})

@@ -1,0 +1,3 @@
+# Packed saves need the zlib that comes with libz-sys, never one installed by vcpkg.
+[env]
+ZLIB_NO_VCPKG = "1"

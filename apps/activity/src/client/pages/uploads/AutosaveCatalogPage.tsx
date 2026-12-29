@@ -1,12 +1,18 @@
-import { CIVUP_ACTIVITY_SESSION_QUERY_PARAM } from '@civup/utils'
 import type { Leader } from '@civup/game'
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { betaLeaderDataVersionLabel, getLeaders, liveLeaderDataVersionLabel } from '@civup/game'
-import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show } from 'solid-js'
+import { CIVUP_ACTIVITY_SESSION_QUERY_PARAM } from '@civup/utils'
 import { useActivityController } from '~/client/activity/activity-context'
+import { LobbyOverviewButton } from '~/client/components/draft/LobbyOverviewButton'
+import { Button } from '~/client/components/ui/Button'
 import { Dropdown } from '~/client/components/ui/Dropdown'
-import { buildActivitySessionHeaders, getActivitySessionToken } from '~/client/lib/activity-session'
+import { pageCornerClass } from '~/client/components/ui/page-corner'
+import { Tooltip } from '~/client/components/ui/Tooltip'
+import { activityFetch } from '~/client/lib/activity-request'
+import { getActivitySessionToken } from '~/client/lib/activity-session'
+import { cn } from '~/client/lib/css'
 import { openExternalLink } from '~/client/platform/external-links'
-import { isMiniView } from '~/client/stores'
+import { isMiniView, isMobileLayout } from '~/client/stores'
 
 interface AutosaveUploadCatalogRow {
   id: string
@@ -64,7 +70,6 @@ interface CatalogLeaderCard {
 
 interface CatalogMetaItem {
   value: string
-  title?: string
 }
 
 interface DecoratedAutosaveUpload {
@@ -93,33 +98,30 @@ export default function AutosaveCatalogPage() {
   const [mapFilter, setMapFilter] = createSignal('')
   const [bbgFilter, setBbgFilter] = createSignal('')
   const [downloadingId, setDownloadingId] = createSignal<string | null>(null)
-  const [pendingAction, setPendingAction] = createSignal<{ id: string, action: CatalogAction } | null>(null)
+  const [pendingAction, setPendingAction] = createSignal<{ id: string; action: CatalogAction } | null>(null)
   const [pollingReparseIds, setPollingReparseIds] = createSignal<Set<string>>(new Set())
   let loaded = false
   let disposed = false
 
-  onCleanup(() => {
+  onSettled(() => () => {
     disposed = true
   })
 
-  const loadUploads = async (options: { showLoading?: boolean, showError?: boolean } = {}) => {
+  const loadUploads = async (options: { showLoading?: boolean; showError?: boolean } = {}) => {
     const showLoading = options.showLoading ?? true
     const showError = options.showError ?? true
     if (showLoading) setLoading(true)
     if (showError) setError(null)
     try {
-      const response = await fetch('/api/uploads/autosaves', {
-        headers: buildActivitySessionHeaders(),
-      })
-      const payload = await response.json().catch(() => null) as AutosaveUploadCatalogResponse | null
+      const response = await activityFetch('/api/uploads/autosaves')
+      const payload = (await response.json().catch(() => null)) as AutosaveUploadCatalogResponse | null
       if (!response.ok) throw new Error(payload?.error ?? 'Failed')
       if (disposed) return
       setUploads(payload?.uploads ?? [])
-    }
-    catch (err) {
-      if (showError && !disposed) setError(err instanceof Error && err.message.trim().length > 0 ? err.message : 'Failed')
-    }
-    finally {
+    } catch (err) {
+      if (showError && !disposed)
+        setError(err instanceof Error && err.message.trim().length > 0 ? err.message : 'Failed')
+    } finally {
       if (!disposed) {
         if (showLoading) setLoading(false)
         setHasLoaded(true)
@@ -127,16 +129,18 @@ export default function AutosaveCatalogPage() {
     }
   }
 
-  createEffect(() => {
-    const state = activity.state()
-    if (loaded || state.status === 'loading') return
-    loaded = true
-    if (!activity.canViewAutosaveCatalog()) {
-      setError('Forbidden')
-      return
-    }
-    void loadUploads()
-  })
+  createEffect(
+    () => ({ status: activity.state().status, allowed: activity.canViewAutosaveCatalog() }),
+    ({ status, allowed }) => {
+      if (loaded || status === 'loading') return
+      loaded = true
+      if (!allowed) {
+        setError('Forbidden')
+        return
+      }
+      void loadUploads()
+    },
+  )
 
   const decoratedUploads = createMemo(() => uploads().map(row => decorateUpload(row)))
   const modeOptions = createMemo(() => uniqueSorted(decoratedUploads().map(item => item.row.gameMode)))
@@ -147,7 +151,7 @@ export default function AutosaveCatalogPage() {
     const mode = modeFilter()
     const map = mapFilter()
     const bbg = bbgFilter()
-    return decoratedUploads().filter((item) => {
+    return decoratedUploads().filter(item => {
       const row = item.row
       if (mode && row.gameMode !== mode) return false
       if (map && item.mapLabel !== map) return false
@@ -165,17 +169,17 @@ export default function AutosaveCatalogPage() {
       console.debug('[autosave-catalog] download open', { id: row.id, fileName: row.fileName, url })
       const opened = await openExternalLink(url)
       if (!opened) window.open(url, '_blank', 'noopener')
-      setUploads(current => current.map(candidate => candidate.id === row.id
-        ? { ...candidate, downloadCount: candidate.downloadCount + 1 }
-        : candidate))
+      setUploads(current =>
+        current.map(candidate =>
+          candidate.id === row.id ? { ...candidate, downloadCount: candidate.downloadCount + 1 } : candidate,
+        ),
+      )
       console.debug('[autosave-catalog] download opened', { id: row.id, opened })
-    }
-    catch (err) {
+    } catch (err) {
       console.error('[autosave-catalog] download failed', { id: row.id, fileName: row.fileName }, err)
       const url = buildExternalDownloadUrl(row)
       window.open(url, '_blank', 'noopener')
-    }
-    finally {
+    } finally {
       setDownloadingId(null)
     }
   }
@@ -191,7 +195,7 @@ export default function AutosaveCatalogPage() {
   const isReparsePolling = (id: string) => pollingReparseIds().has(id)
 
   const setReparsePolling = (id: string, enabled: boolean) => {
-    setPollingReparseIds((current) => {
+    setPollingReparseIds(current => {
       const next = new Set(current)
       if (enabled) next.add(id)
       else next.delete(id)
@@ -211,8 +215,7 @@ export default function AutosaveCatalogPage() {
         const row = uploads().find(candidate => candidate.id === id)
         if (!row || row.parseStatus !== 'pending') return
       }
-    }
-    finally {
+    } finally {
       if (!disposed) setReparsePolling(id, false)
     }
   }
@@ -222,68 +225,54 @@ export default function AutosaveCatalogPage() {
     setPendingAction({ id: row.id, action })
     setError(null)
     try {
-      const response = await fetch(`/api/uploads/autosaves/${encodeURIComponent(row.id)}${action === 'reparse' ? '/reparse' : ''}`, {
-        method: action === 'reparse' ? 'POST' : 'DELETE',
-        headers: buildActivitySessionHeaders(),
-      })
-      const payload = await response.json().catch(() => null) as { error?: string } | null
+      const response = await activityFetch(
+        `/api/uploads/autosaves/${encodeURIComponent(row.id)}${action === 'reparse' ? '/reparse' : ''}`,
+        {
+          method: action === 'reparse' ? 'POST' : 'DELETE',
+        },
+      )
+      const payload = (await response.json().catch(() => null)) as { error?: string } | null
       if (!response.ok) throw new Error(payload?.error ?? 'Failed')
 
       if (action === 'delete') {
         setUploads(current => current.filter(candidate => candidate.id !== row.id))
-      }
-      else {
-        setUploads(current => current.map(candidate => candidate.id === row.id
-          ? { ...candidate, parseStatus: 'pending', parseError: null }
-          : candidate))
+      } else {
+        setUploads(current =>
+          current.map(candidate =>
+            candidate.id === row.id ? { ...candidate, parseStatus: 'pending', parseError: null } : candidate,
+          ),
+        )
         void pollReparseStatus(row.id)
       }
-    }
-    catch (err) {
+    } catch (err) {
       setError(err instanceof Error && err.message.trim().length > 0 ? err.message : 'Failed')
-    }
-    finally {
+    } finally {
       setPendingAction(null)
     }
   }
 
   const pageContent = () => (
-    <main class="text-fg bg-bg font-sans relative min-h-screen overflow-y-auto">
-      <div class="flex gap-2 items-center z-20 absolute top-12 right-4 sm:top-4 sm:right-6">
-        <button
-          type="button"
-          class="text-sm text-fg-muted border border-border-subtle rounded-md flex h-9 cursor-pointer gap-2 px-3 transition-colors items-center justify-center hover:text-fg hover:bg-bg-muted disabled:opacity-50"
-          title="Refresh saved games"
-          aria-label="Refresh saved games"
-          disabled={loading()}
-          onClick={() => void loadUploads()}
-        >
-          <span class={loading() ? 'i-gg:spinner text-sm animate-spin' : 'i-ph-arrow-clockwise-bold text-sm'} />
+    <main class="text-fg font-sans bg-bg min-h-screen relative overflow-y-auto">
+      <div class={cn('flex gap-2 items-center', pageCornerClass('end', isMobileLayout()))}>
+        <Button aria-label="Refresh saved games" disabled={loading()} onClick={() => void loadUploads()}>
+          <span class={loading() ? 'i-gg:spinner animate-spin' : 'i-ph-arrow-clockwise'} aria-hidden="true" />
           Refresh
-        </button>
-        <button
-          type="button"
-          class="text-fg-muted border border-border-subtle rounded-md flex h-9 w-9 cursor-pointer transition-colors items-center justify-center hover:text-fg hover:bg-bg-muted"
-          title="Lobby Overview"
-          aria-label="Lobby Overview"
-          onClick={() => activity.openOverview()}
-        >
-          <span class="i-ph-squares-four-bold text-base" />
-        </button>
+        </Button>
+        <LobbyOverviewButton onClick={() => activity.openOverview()} />
       </div>
-      <div class="mx-auto flex w-full max-w-[1600px] flex-col gap-4 px-4 py-4 sm:px-6">
-        <header class="flex items-center gap-3 pr-24">
+      <div class="mx-auto px-4 py-4 flex flex-col gap-4 max-w-[1600px] w-full sm:px-6">
+        <header class="pr-24 flex gap-3 items-center">
           <h1 class="text-xl font-semibold">Saved Games</h1>
         </header>
 
-        <div class="flex flex-wrap items-center gap-3">
-          <div class="relative min-w-56 max-w-sm flex-1 max-sm:basis-full">
+        <div class="flex flex-wrap gap-3 items-center">
+          <div class="flex-1 max-w-sm min-w-56 relative max-sm:basis-full">
             <div class="i-ph-magnifying-glass-bold text-sm text-fg-subtle left-3 top-1/2 absolute -translate-y-1/2" />
             <input
               type="text"
               placeholder="Search leaders, players..."
               value={search()}
-              class="text-sm text-fg px-3.5 py-2 pl-9 rounded-lg w-full bg-bg/60 border border-border outline-none transition-all duration-150 placeholder:text-fg-subtle/60 focus:border-border-hover focus:bg-bg/80"
+              class="text-sm text-fg px-3.5 py-2 pl-9 outline-none border border-border rounded-lg bg-bg/60 w-full transition-all duration-150 placeholder:text-fg-subtle/60 focus:border-border-hover focus:bg-bg/80"
               onInput={event => setSearch(event.currentTarget.value)}
             />
           </div>
@@ -311,98 +300,118 @@ export default function AutosaveCatalogPage() {
             options={[{ value: '', label: 'All BBG' }, ...bbgOptions().map(bbg => ({ value: bbg, label: bbg }))]}
             onChange={setBbgFilter}
           />
-          <div class="ml-auto inline-flex items-center gap-1.5 text-xs text-fg-muted">
-            <span>{filteredUploads().length} / {uploads().length}</span>
+          <div class="text-xs text-fg-muted ml-auto inline-flex gap-1.5 items-center">
+            <span>
+              {filteredUploads().length} / {uploads().length}
+            </span>
             <span class="i-ph-archive-bold text-sm" />
           </div>
         </div>
 
         <Show when={error()}>
-          <div class="rounded-xl border border-danger/25 bg-danger/10 px-4 py-3 text-sm text-danger">{error()}</div>
+          <div class="text-sm text-danger px-4 py-3 border border-danger/25 rounded-xl bg-danger/10">{error()}</div>
         </Show>
 
-        <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+        <div class="gap-3 grid 2xl:grid-cols-4 sm:grid-cols-2 xl:grid-cols-3">
           <Show when={loading() && !hasLoaded()}>
             <For each={[0, 1, 2, 3]}>{() => <CatalogCardSkeleton />}</For>
           </Show>
-          <Index each={filteredUploads()}>
+          <For each={filteredUploads()} keyed={false}>
             {item => {
               const row = () => item().row
               const action = () => pendingAction()
               return (
-              <article class="rounded-xl border border-border-subtle bg-bg-subtle/45 p-3">
-                <div class="flex items-center gap-3">
-                  <div class="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                    <Show when={row().gameMode}>
-                      <span class="rounded-full border border-accent/30 bg-accent/10 px-2 py-0.5 text-xs font-bold text-accent">{row().gameMode}</span>
-                    </Show>
-                    <Show when={row().maxTurn != null}>
-                      <span class="rounded-full border border-fg-muted/25 bg-fg-muted/10 px-2 py-0.5 text-xs font-bold text-fg-muted">T{row().maxTurn}</span>
-                    </Show>
+                <article class="p-3 border border-border-subtle rounded-xl bg-bg-subtle/45">
+                  <div class="flex gap-3 items-center">
+                    <div class="flex flex-1 flex-wrap gap-2 min-w-0 items-center">
+                      <Show when={row().gameMode}>
+                        <span class="text-xs text-accent font-bold px-2 py-0.5 border border-accent/30 rounded-full bg-accent/10">
+                          {row().gameMode}
+                        </span>
+                      </Show>
+                      <Show when={row().maxTurn != null}>
+                        <span class="text-xs text-fg-muted font-bold px-2 py-0.5 border border-fg-muted/25 rounded-full bg-fg-muted/10">
+                          T{row().maxTurn}
+                        </span>
+                      </Show>
+                    </div>
+                    <div class="flex shrink-0 gap-1 items-center">
+                      <Tooltip content="Reparse metadata">
+                        {trigger => (
+                          <button
+                            {...trigger}
+                            type="button"
+                            class="text-fg-muted rounded-md opacity-75 grid size-8 cursor-pointer transition place-items-center hover:bg-bg-muted disabled:opacity-40 hover:opacity-100 disabled:cursor-default disabled:pointer-events-none"
+                            aria-label="Reparse metadata"
+                            disabled={action() != null || isReparsePolling(row().id)}
+                            onClick={() => void reparseUpload(row())}
+                          >
+                            <span
+                              class={
+                                (action()?.id === row().id && action()?.action === 'reparse') ||
+                                isReparsePolling(row().id)
+                                  ? 'i-gg:spinner text-base animate-spin'
+                                  : 'i-ph-arrow-clockwise-bold text-base'
+                              }
+                            />
+                          </button>
+                        )}
+                      </Tooltip>
+                      <button
+                        type="button"
+                        class="text-danger rounded-md opacity-75 grid size-8 cursor-pointer transition place-items-center hover:bg-danger/10 disabled:opacity-40 hover:opacity-100 disabled:cursor-default disabled:pointer-events-none"
+                        aria-label="Delete upload"
+                        disabled={action() != null}
+                        onClick={() => void deleteUpload(row())}
+                      >
+                        <span
+                          class={
+                            action()?.id === row().id && action()?.action === 'delete'
+                              ? 'i-gg:spinner text-base animate-spin'
+                              : 'i-ph-trash-bold text-base'
+                          }
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        class="text-accent rounded-md opacity-75 grid size-8 cursor-pointer transition place-items-center hover:bg-accent/10 disabled:opacity-40 hover:opacity-100 disabled:cursor-default disabled:pointer-events-none"
+                        aria-label="Download autosave zip"
+                        disabled={downloadingId() != null}
+                        onClick={() => void downloadUpload(row())}
+                      >
+                        <span
+                          class={
+                            downloadingId() === row().id
+                              ? 'i-gg:spinner text-base animate-spin'
+                              : 'i-ph-download-simple-bold text-base'
+                          }
+                        />
+                      </button>
+                    </div>
                   </div>
-                  <div class="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      class="grid size-8 cursor-pointer place-items-center rounded-md text-fg-muted opacity-75 transition hover:bg-bg-muted hover:opacity-100 disabled:pointer-events-none disabled:cursor-default disabled:opacity-40"
-                      title="Reparse metadata"
-                      aria-label="Reparse metadata"
-                      disabled={action() != null || isReparsePolling(row().id)}
-                      onClick={() => void reparseUpload(row())}
-                    >
-                      <span class={(action()?.id === row().id && action()?.action === 'reparse') || isReparsePolling(row().id) ? 'i-gg:spinner text-base animate-spin' : 'i-ph-arrow-clockwise-bold text-base'} />
-                    </button>
-                    <button
-                      type="button"
-                      class="grid size-8 cursor-pointer place-items-center rounded-md text-danger opacity-75 transition hover:bg-danger/10 hover:opacity-100 disabled:pointer-events-none disabled:cursor-default disabled:opacity-40"
-                      title="Delete upload"
-                      aria-label="Delete upload"
-                      disabled={action() != null}
-                      onClick={() => void deleteUpload(row())}
-                    >
-                      <span class={action()?.id === row().id && action()?.action === 'delete' ? 'i-gg:spinner text-base animate-spin' : 'i-ph-trash-bold text-base'} />
-                    </button>
-                    <button
-                      type="button"
-                      class="grid size-8 cursor-pointer place-items-center rounded-md text-accent opacity-75 transition hover:bg-accent/10 hover:opacity-100 disabled:pointer-events-none disabled:cursor-default disabled:opacity-40"
-                      title="Download autosave zip"
-                      aria-label="Download autosave zip"
-                      disabled={downloadingId() != null}
-                      onClick={() => void downloadUpload(row())}
-                    >
-                      <span class={downloadingId() === row().id ? 'i-gg:spinner text-base animate-spin' : 'i-ph-download-simple-bold text-base'} />
-                    </button>
-                  </div>
-                </div>
 
-                <div class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-muted">
-                  <For each={buildMetaItems(item())}>
-                    {(meta, index) => (
-                      <>
-                        <Show when={index() > 0}>
-                          <span class="text-fg-muted/40">·</span>
-                        </Show>
-                        <span class="text-fg-muted" title={meta.title}>{meta.value}</span>
-                      </>
-                    )}
-                  </For>
-                </div>
-
-                <Show when={item().leaders.length > 0}>
-                  <div class="mt-3">
-                    <PlayerColumns leaders={item().leaders} />
+                  <div class="text-xs text-fg-muted mt-2 flex flex-wrap gap-x-2 gap-y-1 items-center">
+                    <For each={buildMetaItems(item())}>{meta => <span class="text-fg-muted">{meta.value}</span>}</For>
                   </div>
-                </Show>
-                <div class="mt-3 truncate text-xs text-fg-muted/75">
-                  {formatDate(row().uploadedAt)} by {row().uploaderDisplayName ?? row().uploaderUserId}
-                </div>
-              </article>
+
+                  <Show when={item().leaders.length > 0}>
+                    <div class="mt-3">
+                      <PlayerColumns leaders={item().leaders} />
+                    </div>
+                  </Show>
+                  <div class="text-xs text-fg-muted/75 mt-3 truncate">
+                    {formatDate(row().uploadedAt)} by {row().uploaderDisplayName ?? row().uploaderUserId}
+                  </div>
+                </article>
               )
             }}
-          </Index>
+          </For>
         </div>
 
         <Show when={!loading() && !error() && filteredUploads().length === 0}>
-          <div class="rounded-xl border border-border-subtle bg-bg-subtle/40 px-4 py-3 text-sm text-fg-muted">Empty</div>
+          <div class="text-sm text-fg-muted px-4 py-3 border border-border-subtle rounded-xl bg-bg-subtle/40">
+            Empty
+          </div>
         </Show>
       </div>
     </main>
@@ -410,13 +419,15 @@ export default function AutosaveCatalogPage() {
 
   return (
     <Show when={isMiniView()} fallback={pageContent()}>
-      <main class="text-fg bg-bg font-sans h-screen overflow-hidden p-3">
+      <main class="text-fg font-sans p-3 bg-bg h-screen overflow-hidden">
         <div class="shrink-0 h-5 relative">
-          <span class="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-xs tracking-widest font-bold uppercase text-white">
+          <span class="text-xs text-white tracking-widest font-bold uppercase left-1/2 top-1/2 absolute -translate-x-1/2 -translate-y-1/2">
             Saved Games
           </span>
-          <span class="text-sm text-fg-muted font-mono text-right right-0 top-1/2 absolute tabular-nums -translate-y-1/2 inline-flex items-center gap-1">
-            <span>{filteredUploads().length}/{uploads().length}</span>
+          <span class="text-sm text-fg-muted font-mono text-right inline-flex gap-1 items-center right-0 top-1/2 absolute tabular-nums -translate-y-1/2">
+            <span>
+              {filteredUploads().length}/{uploads().length}
+            </span>
             <span class="i-ph-archive-bold text-sm" />
           </span>
         </div>
@@ -427,86 +438,105 @@ export default function AutosaveCatalogPage() {
 
 function CatalogCardSkeleton() {
   return (
-    <article class="rounded-xl border border-border-subtle bg-bg-subtle/35 p-3">
-      <div class="flex items-center justify-between gap-3">
-        <div class="flex items-center gap-2">
-          <div class="h-5 w-10 animate-pulse rounded-full bg-bg-muted" />
-          <div class="h-5 w-12 animate-pulse rounded-full bg-bg-muted" />
+    <article class="p-3 border border-border-subtle rounded-xl bg-bg-subtle/35">
+      <div class="flex gap-3 items-center justify-between">
+        <div class="flex gap-2 items-center">
+          <div class="rounded-full bg-bg-muted h-5 w-10 animate-pulse" />
+          <div class="rounded-full bg-bg-muted h-5 w-12 animate-pulse" />
         </div>
         <div class="flex gap-1">
-          <div class="size-8 animate-pulse rounded-md bg-bg-muted" />
-          <div class="size-8 animate-pulse rounded-md bg-bg-muted" />
-          <div class="size-8 animate-pulse rounded-md bg-bg-muted" />
+          <div class="rounded-md bg-bg-muted size-8 animate-pulse" />
+          <div class="rounded-md bg-bg-muted size-8 animate-pulse" />
+          <div class="rounded-md bg-bg-muted size-8 animate-pulse" />
         </div>
       </div>
-      <div class="mt-3 h-3 w-3/4 animate-pulse rounded bg-bg-muted" />
-      <div class="mt-4 grid grid-cols-2 gap-x-3 gap-y-2">
-        <For each={[0, 1, 2, 3]}>{() => (
-          <div class="flex items-center gap-2">
-            <div class="size-8 shrink-0 animate-pulse rounded-full bg-bg-muted" />
-            <div class="min-w-0 flex-1 space-y-1.5">
-              <div class="h-3 w-4/5 animate-pulse rounded bg-bg-muted" />
-              <div class="h-2.5 w-2/3 animate-pulse rounded bg-bg-muted" />
+      <div class="mt-3 rounded bg-bg-muted h-3 w-3/4 animate-pulse" />
+      <div class="mt-4 gap-x-3 gap-y-2 grid grid-cols-2">
+        <For each={[0, 1, 2, 3]}>
+          {() => (
+            <div class="flex gap-2 items-center">
+              <div class="rounded-full bg-bg-muted shrink-0 size-8 animate-pulse" />
+              <div class="flex-1 min-w-0 space-y-1.5">
+                <div class="rounded bg-bg-muted h-3 w-4/5 animate-pulse" />
+                <div class="rounded bg-bg-muted h-2.5 w-2/3 animate-pulse" />
+              </div>
             </div>
-          </div>
-        )}</For>
+          )}
+        </For>
       </div>
-      <div class="mt-4 h-3 w-1/2 animate-pulse rounded bg-bg-muted" />
+      <div class="mt-4 rounded bg-bg-muted h-3 w-1/2 animate-pulse" />
     </article>
   )
 }
 
 function PlayerColumns(props: { leaders: CatalogLeaderCard[] }) {
-  const columns = splitPlayerColumns(props.leaders)
-  if (!columns) {
-    return <div class="grid gap-1"><For each={props.leaders}>{leader => <PlayerRow leader={leader} />}</For></div>
-  }
+  const columns = createMemo(() => splitPlayerColumns(props.leaders))
 
   return (
-    <div class="grid grid-cols-2 gap-x-3 gap-y-1">
-      <div class="grid min-w-0 gap-1">
-        <For each={columns.left}>{leader => <PlayerRow leader={leader} />}</For>
-      </div>
-      <div class="grid min-w-0 gap-1">
-        <For each={columns.right}>{leader => <PlayerRow leader={leader} />}</For>
-      </div>
-    </div>
+    <Show
+      when={columns()}
+      fallback={
+        <div class="gap-1 grid">
+          <For each={props.leaders}>{leader => <PlayerRow leader={leader} />}</For>
+        </div>
+      }
+    >
+      {resolved => (
+        <div class="gap-x-3 gap-y-1 grid grid-cols-2">
+          <div class="gap-1 grid min-w-0">
+            <For each={resolved().left}>{leader => <PlayerRow leader={leader} />}</For>
+          </div>
+          <div class="gap-1 grid min-w-0">
+            <For each={resolved().right}>{leader => <PlayerRow leader={leader} />}</For>
+          </div>
+        </div>
+      )}
+    </Show>
   )
 }
 
 function PlayerRow(props: { leader: CatalogLeaderCard }) {
   const initial = () => props.leader.leaderName.slice(0, 1).toUpperCase() || '?'
   const playerName = () => formatCatalogPlayerName(props.leader)
-  const playerClass = () => props.leader.isHuman === false
-    ? 'truncate text-xs text-fg-muted'
-    : 'truncate text-xs font-bold text-fg'
+  const playerClass = () =>
+    props.leader.isHuman === false ? 'truncate text-xs text-fg-muted' : 'truncate text-xs font-bold text-fg'
 
   return (
-    <div class="flex min-w-0 items-center gap-2 py-0.5">
+    <div class="py-0.5 flex gap-2 min-w-0 items-center">
       <Show
         when={props.leader.portraitUrl}
-        fallback={<div class="grid size-8 shrink-0 place-items-center rounded-full border border-border-subtle bg-bg-muted text-xs font-bold text-fg-muted">{initial()}</div>}
+        fallback={
+          <div class="text-xs text-fg-muted font-bold border border-border-subtle rounded-full bg-bg-muted shrink-0 grid size-8 place-items-center">
+            {initial()}
+          </div>
+        }
       >
         <img
           src={props.leader.portraitUrl ?? ''}
           alt=""
-          class="size-8 shrink-0 rounded-full object-cover"
+          class="rounded-full shrink-0 size-8 object-cover"
           loading="lazy"
         />
       </Show>
       <div class="min-w-0">
         <div class={playerClass()}>{playerName()}</div>
-        <div class="truncate text-[0.68rem] text-fg-muted">{props.leader.leaderName}</div>
+        <div class="text-[0.68rem] text-fg-muted truncate">{props.leader.leaderName}</div>
       </div>
     </div>
   )
 }
 
-function splitPlayerColumns(leaders: CatalogLeaderCard[]): { left: CatalogLeaderCard[], right: CatalogLeaderCard[] } | null {
+function splitPlayerColumns(
+  leaders: CatalogLeaderCard[],
+): { left: CatalogLeaderCard[]; right: CatalogLeaderCard[] } | null {
   if (leaders.length < 2 || leaders.length % 2 !== 0) return null
 
-  const sorted = normalizeCatalogTeamDisplayOrder([...leaders].sort((left, right) => (left.slot ?? Number.MAX_SAFE_INTEGER) - (right.slot ?? Number.MAX_SAFE_INTEGER)))
-  const columns: { left: CatalogLeaderCard[], right: CatalogLeaderCard[] } = { left: [], right: [] }
+  const sorted = normalizeCatalogTeamDisplayOrder(
+    [...leaders].sort(
+      (left, right) => (left.slot ?? Number.MAX_SAFE_INTEGER) - (right.slot ?? Number.MAX_SAFE_INTEGER),
+    ),
+  )
+  const columns: { left: CatalogLeaderCard[]; right: CatalogLeaderCard[] } = { left: [], right: [] }
   sorted.forEach((leader, index) => {
     const team = TEAM_SLOT_PATTERN[index % TEAM_SLOT_PATTERN.length]
     if (team === 0) columns.left.push(leader)
@@ -527,8 +557,9 @@ function formatCatalogPlayerName(leader: CatalogLeaderCard): string {
 }
 
 function uniqueSorted(values: (string | null)[]): string[] {
-  return [...new Set(values.filter((value): value is string => value != null && value.length > 0))]
-    .sort((left, right) => left.localeCompare(right))
+  return [...new Set(values.filter((value): value is string => value != null && value.length > 0))].sort(
+    (left, right) => left.localeCompare(right),
+  )
 }
 
 function buildExternalDownloadUrl(row: AutosaveUploadCatalogRow): string {
@@ -567,10 +598,10 @@ function formatSaveCount(value: number): string {
 function buildMetaItems(item: DecoratedAutosaveUpload): CatalogMetaItem[] {
   const row = item.row
   const items: CatalogMetaItem[] = []
-  if (item.bbgLabel) items.push({ value: item.bbgLabel, title: 'BBG version' })
-  items.push({ value: `Size ${formatBytes(row.fileSizeBytes)}`, title: 'Uploaded zip size' })
-  if (row.saveCount != null) items.push({ value: formatSaveCount(row.saveCount), title: 'Autosave files found' })
-  if (row.downloadCount > 0) items.push({ value: formatDownloadCount(row.downloadCount), title: 'Times this game has been downloaded' })
+  if (item.bbgLabel) items.push({ value: item.bbgLabel })
+  items.push({ value: `Size ${formatBytes(row.fileSizeBytes)}` })
+  if (row.saveCount != null) items.push({ value: formatSaveCount(row.saveCount) })
+  if (row.downloadCount > 0) items.push({ value: formatDownloadCount(row.downloadCount) })
   return items
 }
 
@@ -579,32 +610,39 @@ function decorateUpload(row: AutosaveUploadCatalogRow): DecoratedAutosaveUpload 
   const bbgLabel = bbgVersion ? `BBG ${bbgVersion}` : null
   const mapLabel = formatMapFile(row.mapFile)
   const leaders = resolveLeaderCards(row)
-  const searchText = normalizeSearchText([
-    row.uploaderDisplayName,
-    row.uploaderUserId,
-    row.gameMode,
-    mapLabel,
-    bbgVersion,
-    ...leaders.map(leader => leader.searchText),
-  ].filter((value): value is string => value != null && value.length > 0).join(' '))
+  const searchText = normalizeSearchText(
+    [
+      row.uploaderDisplayName,
+      row.uploaderUserId,
+      row.gameMode,
+      mapLabel,
+      bbgVersion,
+      ...leaders.map(leader => leader.searchText),
+    ]
+      .filter((value): value is string => value != null && value.length > 0)
+      .join(' '),
+  )
 
   return { row, bbgVersion, bbgLabel, mapLabel, leaders, searchText }
 }
 
 function resolveLeaderCards(row: AutosaveUploadCatalogRow): CatalogLeaderCard[] {
   const players = parsePlayers(row.playersJson)
-  if (players.length > 0) {
-    return players.map((player, index) => buildLeaderCard(player, index))
-  }
+  if (players.length > 0) return players.map((player, index) => buildLeaderCard(player, index))
 
-  return parseLeaderCodes(row.leadersJson).map((leaderCode, index) => buildLeaderCard({
-    slot: index,
-    playerName: null,
-    leader: leaderCode,
-    civilization: null,
-    isHuman: null,
-    alive: null,
-  }, index))
+  return parseLeaderCodes(row.leadersJson).map((leaderCode, index) =>
+    buildLeaderCard(
+      {
+        slot: index,
+        playerName: null,
+        leader: leaderCode,
+        civilization: null,
+        isHuman: null,
+        alive: null,
+      },
+      index,
+    ),
+  )
 }
 
 function buildLeaderCard(player: AutosaveParsedPlayer, index: number): CatalogLeaderCard {
@@ -612,13 +650,11 @@ function buildLeaderCard(player: AutosaveParsedPlayer, index: number): CatalogLe
   const leaderName = leader?.name ?? formatLeaderCode(player.leader)
   const civilizationName = leader?.civilization ?? formatCivilizationCode(player.civilization)
   const playerName = normalizeDisplayValue(player.playerName)
-  const searchText = normalizeSearchText([
-    playerName,
-    leaderName,
-    civilizationName,
-    player.leader,
-    player.civilization,
-  ].filter((value): value is string => value != null && value.length > 0).join(' '))
+  const searchText = normalizeSearchText(
+    [playerName, leaderName, civilizationName, player.leader, player.civilization]
+      .filter((value): value is string => value != null && value.length > 0)
+      .join(' '),
+  )
 
   return {
     key: `${player.slot ?? index}:${player.leader ?? leaderName}`,
@@ -651,7 +687,7 @@ function parsePlayers(value: string | null): AutosaveParsedPlayer[] {
 
 function parseLeaderCodes(value: string | null): string[] {
   return parseJsonArray(value)
-    .map(item => typeof item === 'string' ? normalizeDisplayValue(item) : null)
+    .map(item => (typeof item === 'string' ? normalizeDisplayValue(item) : null))
     .filter((item): item is string => item != null)
 }
 
@@ -660,8 +696,7 @@ function parseJsonArray(value: string | null): unknown[] {
   try {
     const parsed = JSON.parse(value) as unknown
     return Array.isArray(parsed) ? parsed : []
-  }
-  catch {
+  } catch {
     return []
   }
 }
@@ -677,9 +712,11 @@ function resolveCatalogLeader(leaderCode: string | null, civilizationCode: strin
     ? CATALOG_LEADERS.filter(leader => normalizeSearchText(leader.civilization) === civilizationText)
     : CATALOG_LEADERS
 
-  return candidates.find(leader => leaderNameMatchesCode(leader, codeText, codeTokens))
-    ?? CATALOG_LEADERS.find(leader => leaderNameMatchesCode(leader, codeText, codeTokens))
-    ?? null
+  return (
+    candidates.find(leader => leaderNameMatchesCode(leader, codeText, codeTokens)) ??
+    CATALOG_LEADERS.find(leader => leaderNameMatchesCode(leader, codeText, codeTokens)) ??
+    null
+  )
 }
 
 function leaderNameMatchesCode(leader: Leader, codeText: string, codeTokens: Set<string>): boolean {
@@ -742,7 +779,9 @@ function titleCaseWords(value: string): string {
     .trim()
     .split(/\s+/)
     .filter(Boolean)
-    .map(word => word.length <= 2 ? word.toUpperCase() : `${word[0]?.toUpperCase() ?? ''}${word.slice(1).toLowerCase()}`)
+    .map(word =>
+      word.length <= 2 ? word.toUpperCase() : `${word[0]?.toUpperCase() ?? ''}${word.slice(1).toLowerCase()}`,
+    )
     .join(' ')
 }
 
@@ -756,11 +795,18 @@ function stringValue(value: unknown): string | null {
 }
 
 function normalizeSearchText(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
 }
 
 function tokenizeSearchText(value: string): Set<string> {
-  return new Set(normalizeSearchText(value).split(/\s+/).filter(token => token.length > 0))
+  return new Set(
+    normalizeSearchText(value)
+      .split(/\s+/)
+      .filter(token => token.length > 0),
+  )
 }
 
 function delay(ms: number): Promise<void> {

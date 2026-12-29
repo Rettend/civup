@@ -1,0 +1,41 @@
+{
+  "repository": "https://github.com/Goaterino/Civ6-BetterGameExperience",
+  "sourceRevision": "a57b8c8b51da19753cd7e973cd42aefeb37453f4",
+  "baseRelease": {
+    "tag": "v0.12.0",
+    "revision": "0bcb7aff7a1ab891daf3e2866b63211f8428e926"
+  },
+  "license": "MIT",
+  "files": [
+    {
+      "path": "LICENSE",
+      "sha256": "d336223239349f57aa2e0b556d4a083ef578684118f6f7de99f594a4bbf5ddb2"
+    },
+    {
+      "path": "release/public_key.txt",
+      "sha256": "39eb8d9edc702b6bab4b341d5f7a0bb6f53a8453599706d0c3f5e21631eafe34"
+    },
+    {
+      "path": "updater/src/http.rs",
+      "sha256": "53dac6c6f6ff5b0d346d3d4d3059325590a5ad3da26fedf98230db7ae97045c6"
+    },
+    {
+      "path": "updater/src/lib.rs",
+      "sha256": "222686f2d9f9a253d14ffebb54bb4b44072db5852994edd29775de8cc7f6f346"
+    },
+    {
+      "path": "updater/src/managed.rs",
+      "sha256": "03a85e7bfd77928789cf9093fca90bb1acbe76a4c2871064afecbad564c5d74c"
+    },
+    {
+      "path": "updater/src/managed_profile.rs",
+      "sha256": "88b78c99a45a0ce3cd077e036b85e079167fafd56a3d295fac871a826d44ef7b"
+    },
+    {
+      "path": "updater/src/release.rs",
+      "sha256": "01c5e60a13c455b426a98a23505d2acbaf07176c46aa6d83af043a92233a37bc"
+    }
+  ],
+  "packaging": "Library-only Cargo.toml; CLI, game proxies and release binaries excluded.",
+  "localChanges": []
+}

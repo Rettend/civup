@@ -1,6 +1,4 @@
-export type BrowserLaunchRoute
-  = | { kind: 'session', sessionId: string }
-    | { kind: 'channel', channelId: string }
+export type BrowserLaunchRoute = { kind: 'session'; sessionId: string } | { kind: 'channel'; channelId: string }
 
 export function parseBrowserLaunchRoute(pathname: string): BrowserLaunchRoute | null {
   const normalized = pathname.replace(/\/+$/, '')
@@ -10,8 +8,7 @@ export function parseBrowserLaunchRoute(pathname: string): BrowserLaunchRoute | 
     const id = decodeURIComponent(match[2]).trim()
     if (!id) return null
     return match[1] === 'session' ? { kind: 'session', sessionId: id } : { kind: 'channel', channelId: id }
-  }
-  catch {
+  } catch {
     return null
   }
 }
@@ -41,9 +38,11 @@ export function parseBrowserReturnPath(search: string, expectedKind: BrowserLaun
 
     const nestedSessionPath = parseBrowserReturnPath(url.search, 'session')
     const nestedSessionRoute = nestedSessionPath ? parseBrowserLaunchRoute(nestedSessionPath) : null
-    return browserChannelPath(route.channelId, nestedSessionRoute?.kind === 'session' ? nestedSessionRoute.sessionId : undefined)
-  }
-  catch {
+    return browserChannelPath(
+      route.channelId,
+      nestedSessionRoute?.kind === 'session' ? nestedSessionRoute.sessionId : undefined,
+    )
+  } catch {
     return null
   }
 }
@@ -53,4 +52,17 @@ export function shouldWatchChannelFeed(input: {
   status: 'loading' | 'error' | 'overview' | 'lobby-waiting' | 'authenticated'
 }): boolean {
   return input.directSessionId == null && (input.status === 'overview' || input.status === 'lobby-waiting')
+}
+
+/** Showing or focusing the Activity again fetches the current state only when the last fetch is older than this. */
+export const RETURN_REFRESH_THROTTLE_MS = 10_000
+
+export type ReturnTrigger = 'visible' | 'focus' | 'online' | 'pageshow' | 'resume' | 'reconnect'
+
+/**
+ * Whether coming back to the Activity should fetch the current state over HTTP. Quick alt-tabs share one request;
+ * the Reconnect button always fetches.
+ */
+export function shouldFetchOnReturn(input: { trigger: ReturnTrigger; lastFetchAt: number; now: number }): boolean {
+  return input.trigger === 'reconnect' || input.now - input.lastFetchAt >= RETURN_REFRESH_THROTTLE_MS
 }

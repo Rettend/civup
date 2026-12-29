@@ -1,5 +1,5 @@
-import { describe, expect, test } from 'bun:test'
-import { isDraftCardUnavailable } from '../src/client/components/draft/draftAvailability'
+import { describe, expect, test } from 'vitest'
+import { unavailableDraftCivIds, visibleDraftBans } from '../src/client/components/draft/draftAvailability'
 import { createActiveDraftState, TEST_LEADER_IDS } from './ui-fixtures'
 
 describe('draft availability', () => {
@@ -10,7 +10,8 @@ describe('draft availability', () => {
       submissions: { 0: [TEST_LEADER_IDS.abrahamLincoln] },
     })
 
-    expect(isDraftCardUnavailable(state, TEST_LEADER_IDS.abrahamLincoln)).toBe(true)
+    expect(unavailableDraftCivIds(state).has(TEST_LEADER_IDS.abrahamLincoln)).toBe(true)
+    expect(visibleDraftBans(state)).toEqual([{ seatIndex: 0, civId: TEST_LEADER_IDS.abrahamLincoln, stepIndex: 0 }])
   })
 
   test('keeps blind FFA ban submissions hidden from availability', () => {
@@ -20,26 +21,50 @@ describe('draft availability', () => {
       submissions: { 0: [TEST_LEADER_IDS.abrahamLincoln] },
     })
 
-    expect(isDraftCardUnavailable(state, TEST_LEADER_IDS.abrahamLincoln)).toBe(false)
+    expect(unavailableDraftCivIds(state).has(TEST_LEADER_IDS.abrahamLincoln)).toBe(false)
+    expect(visibleDraftBans(state)).toEqual([])
+    state.pendingBlindBans = [{ seatIndex: 0, civId: TEST_LEADER_IDS.abrahamLincoln, stepIndex: 0 }]
+    expect(unavailableDraftCivIds(state).has(TEST_LEADER_IDS.abrahamLincoln)).toBe(true)
+    expect(visibleDraftBans(state)).toEqual(state.pendingBlindBans)
   })
 
   test('marks visible teammate blind-pick submissions unavailable', () => {
     const state = createActiveDraftState({
       formatId: '2v2',
-      steps: [{ action: 'pick', seats: 'all', count: 1, timer: 60, blind: true, blindPickRound: 0, fallbackPickOrder: [0, 1, 2, 3] }],
+      steps: [
+        {
+          action: 'pick',
+          seats: 'all',
+          count: 1,
+          timer: 60,
+          blind: true,
+          blindPickRound: 0,
+          fallbackPickOrder: [0, 1, 2, 3],
+        },
+      ],
       submissions: { 2: [TEST_LEADER_IDS.abrahamLincoln] },
     })
 
-    expect(isDraftCardUnavailable(state, TEST_LEADER_IDS.abrahamLincoln)).toBe(true)
+    expect(unavailableDraftCivIds(state).has(TEST_LEADER_IDS.abrahamLincoln)).toBe(true)
   })
 
   test('does not mark censored opponent blind-pick submissions unavailable', () => {
     const state = createActiveDraftState({
       formatId: '2v2',
-      steps: [{ action: 'pick', seats: 'all', count: 1, timer: 60, blind: true, blindPickRound: 0, fallbackPickOrder: [0, 1, 2, 3] }],
+      steps: [
+        {
+          action: 'pick',
+          seats: 'all',
+          count: 1,
+          timer: 60,
+          blind: true,
+          blindPickRound: 0,
+          fallbackPickOrder: [0, 1, 2, 3],
+        },
+      ],
       submissions: { 1: ['__blind__'] },
     })
 
-    expect(isDraftCardUnavailable(state, TEST_LEADER_IDS.abrahamLincoln)).toBe(false)
+    expect(unavailableDraftCivIds(state).has(TEST_LEADER_IDS.abrahamLincoln)).toBe(false)
   })
 })

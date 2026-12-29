@@ -1,17 +1,29 @@
-import type { QueueEntry } from '@civup/game'
-import { allLeaderIds } from '@civup/game'
-import { describe, expect, test } from 'bun:test'
-import { buildActivityOverviewOptionsFromSessionRecord, buildLobbySnapshotFromSessionRecord } from '../../src/services/activity/session-state.ts'
 import type { LobbyState } from '../../src/services/lobby/types.ts'
-import { setRankedRoleCurrentRoles } from '../../src/services/ranked/roles.ts'
+import type { QueueEntry } from '@civup/game'
+import { describe, expect, test } from 'bun:test'
+import { playerRatings, players, seasons } from '@civup/db'
+import { allLeaderIds } from '@civup/game'
 import {
   buildDraftRuntimeConfig,
   getChannelForMatch,
   getLobbyForUser,
   getMatchForUser,
 } from '../../src/services/activity/index.ts'
+import {
+  buildActivityOverviewOptionsFromSessionRecord,
+  buildLobbySnapshotFromSessionRecord,
+} from '../../src/services/activity/session-state.ts'
+import { currentRankAssignmentsKey } from '../../src/services/ranked/role-sync.ts'
+import { setRankedRoleCurrentRoles } from '../../src/services/ranked/roles.ts'
 import { buildOpenSessionRecordFromLobby } from '../../src/session-runtime/session-record.ts'
-import { createLobby, getExistingTestLobbyRuntime, setLobbyMemberPlayerIds, startTestSessionDraft } from '../helpers/lobby-runtime.ts'
+import {
+  createLobby,
+  getExistingTestLobbyRuntime,
+  setLobbyMemberPlayerIds,
+  startTestSessionDraft,
+} from '../helpers/lobby-runtime.ts'
+import { setRankProof } from '../helpers/rank-proof.ts'
+import { createTestDatabase } from '../helpers/test-env.ts'
 import { createTrackedKv } from '../helpers/tracked-kv.ts'
 
 const baseFfaEntries: QueueEntry[] = Array.from({ length: 4 }, (_, index) => ({
@@ -281,14 +293,35 @@ describe('lobby activity snapshots', () => {
       revision: 1,
     }
 
-    const [option] = buildActivityOverviewOptionsFromSessionRecord(buildOpenSessionRecordFromLobby(lobby, [{ playerId: 'p1', displayName: 'P1', joinedAt: 1 }]))
+    const [option] = buildActivityOverviewOptionsFromSessionRecord(
+      buildOpenSessionRecordFromLobby(lobby, [{ playerId: 'p1', displayName: 'P1', joinedAt: 1 }]),
+    )
 
     expect(option?.redDeath).toBe(false)
     expect(option?.civBlitz).toBe(true)
   })
 
-  test('serializes average lobby rank and rank-adjusted default leader pool', async () => {
+  test('serializes held RP ranks, average lobby rank, and rank-adjusted default leader pool without a division policy', async () => {
     const { kv } = createTrackedKv()
+    const { db, sqlite } = await createTestDatabase()
+    await db.insert(players).values(['p1', 'p2', 'p3', 'p4'].map(id => ({ id, displayName: id, createdAt: 0 })))
+    await db.insert(seasons).values({
+      id: 's9',
+      seasonNumber: 9,
+      name: 'Season 9',
+      startsAt: 0,
+      active: true,
+      ratingSystem: 'rp',
+      publicReadsEnabled: true,
+    })
+    await db.insert(playerRatings).values([
+      { playerId: 'p1', mode: 'duel', publicRating: 1550, effectiveGames: 100 },
+      { playerId: 'p2', mode: 'duel', publicRating: 1250, effectiveGames: 100 },
+      { playerId: 'p3', mode: 'duel', publicRating: 1000, effectiveGames: 100 },
+    ])
+    // Without a recent win against a tier 1 player, p1's RP holds only tier 2.
+    await setRankProof(db, { seasonId: 's9', playerId: 'p1', mode: 'duel', seasonGames: 30, tier2: 3, tier3: 3 })
+    await kv.put(currentRankAssignmentsKey('guild-1'), JSON.stringify({ byPlayerId: { p4: { tier: 'tier1' } } }))
     await setRankedRoleCurrentRoles(kv, 'guild-1', {
       tier1: '11111111111111111',
       tier2: '12222222222222222',
@@ -339,18 +372,14 @@ describe('lobby activity snapshots', () => {
     }
 
     const snapshot = await buildLobbySnapshotFromSessionRecord(
+      db,
       kv,
       buildOpenSessionRecordFromLobby(lobby, queueEntries),
       null,
-      {
-        byPlayerId: {
-          p1: { tier: 'tier1', sourceMode: null },
-          p2: { tier: 'tier2', sourceMode: null },
-          p3: { tier: 'tier3', sourceMode: null },
-        },
-      },
     )
+    sqlite.close()
 
+    expect(snapshot.entries.map(entry => entry?.rankedRole?.tier ?? null)).toEqual(['tier2', 'tier2', 'tier3', null])
     expect(snapshot.lobbyRank).toEqual({
       tier: 'tier3',
       leaderPoolSize: 36,
@@ -402,10 +431,10 @@ describe('lobby activity snapshots', () => {
     }
 
     const snapshot = await buildLobbySnapshotFromSessionRecord(
+      null,
       kv,
       buildOpenSessionRecordFromLobby(lobby, queueEntries),
       null,
-      { byPlayerId: {} },
     )
 
     expect(snapshot.lobbyRank).toEqual({

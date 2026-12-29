@@ -1,14 +1,25 @@
-import type { DraftSeat, DraftState } from '@civup/game'
-import { matchBans, matches, matchParticipants, players, sessionDirectory, tournamentCutPairings, tournamentMatches, tournaments } from '@civup/db'
-import { allLeaderIds, swapSeatPicks } from '@civup/game'
-import { createSessionAccessToken, PARTYSERVER_NAMESPACE_HEADER, PARTYSERVER_ROOM_HEADER } from '@civup/utils'
+import type { DraftSeat, DraftState, GameSettingsAgreement } from '@civup/game'
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { eq } from 'drizzle-orm'
+import {
+  matchBans,
+  matches,
+  matchParticipants,
+  players,
+  sessionDirectory,
+  tournamentCutPairings,
+  tournamentMatches,
+  tournaments,
+} from '@civup/db'
+import { allLeaderIds, swapSeatPicks } from '@civup/game'
+import { createSessionAccessToken, PARTYSERVER_NAMESPACE_HEADER, PARTYSERVER_ROOM_HEADER } from '@civup/utils'
+import { leaderboardModeSnapshotKey } from '../../src/services/leaderboard/snapshot.ts'
 import { DEFAULT_DRAFT_CONFIG } from '../../src/services/lobby/normalize.ts'
 import { createDraftMatch } from '../../src/services/match/draft.ts'
 import { createRoomRecord } from '../../src/session-runtime/draft-room-domain.ts'
 import { SessionDO } from '../../src/session-runtime/session-do.ts'
 import { createSqliteD1Database } from '../helpers/d1.ts'
+import { insertRunningRpSeason } from '../helpers/ranked-season.ts'
 import { createTestSessionNamespace } from '../helpers/session-runtime.ts'
 import { createTestDatabase, createTestKv } from '../helpers/test-env.ts'
 
@@ -19,57 +30,189 @@ afterEach(() => {
 })
 
 describe('SessionDO open session commands', () => {
+  test('one open lobby update shares seated ratings and adds only the spectator receiving it', async () => {
+    const kv = createTestKv()
+    const room = new SessionDO(createFakeDurableObjectState(), { KV: kv } as any)
+    await createSessionFromLobby(room, buildLobby(), [
+      { playerId: 'p1', displayName: 'Player One', avatarUrl: null, joinedAt: 10 },
+    ])
+    const state = { m: 1, v: 1, k: 15, e: 15, last: 1 }
+    const states = { p1: state, viewer: state, other: state }
+    await kv.put(
+      leaderboardModeSnapshotKey('duel'),
+      JSON.stringify({
+        version: 8,
+        ratingSystem: 'rp',
+        rows: [],
+        updatedAt: 10,
+        placement: { policy: 'placement-v1', startsAt: 1, statesByPlayerId: states, modeStatesByPlayerId: states },
+      }),
+    )
+    const message = await (room as any).buildOpenLobbySnapshotMessage(await getSessionRecordBody(room))
+    for (const id of ['p1', 'viewer', 'other', 'newcomer']) {
+      const expected = id === 'viewer' || id === 'other' ? { p1: state, [id]: state } : { p1: state }
+      const placement = JSON.parse(message(id)).snapshot.placement
+      expect(placement.viewerIncluded).toBe(true)
+      expect(placement.statesByPlayerId).toEqual(expected)
+      expect(placement.modeStatesByPlayerId).toEqual(expected)
+    }
+  })
+
+  test('applies Ranked values for a changed roster, rejects what it cannot fix and preserves settings across legacy config edits', async () => {
+    const room = new SessionDO(createFakeDurableObjectState(), {} as any)
+    const gameSettings: GameSettingsAgreement = {
+      schemaVersion: 1,
+      policyVersion: 1,
+      revision: 1,
+      playType: 'ranked',
+      ruleset: 'standard',
+      values: { mapSize: 'standard', cityStateCount: 12 },
+    }
+    const playerIds = Array.from({ length: 8 }, (_, index) => `p${index + 1}`)
+    await createSessionFromLobby(
+      room,
+      buildLobby({
+        mode: '2v2',
+        memberPlayerIds: [...playerIds, 'observer'],
+        slots: [...playerIds.slice(0, 6), null, null],
+        draftConfig: { ...DEFAULT_DRAFT_CONFIG, gameSettings },
+      }),
+      [],
+    )
+    const command = (path: string, input: unknown) =>
+      room.fetch(sessionRequest(path, { method: 'POST', body: JSON.stringify(input) }))
+    // Missing D1 is reached only after the Ranked values for the six players present pass.
+    expect((await command('/commands/start-draft', { hostId: 'p1' })).status).toBe(503)
+    const malformed = await command('/commands/open-lobby', {
+      type: 'set-draft-config',
+      draftConfig: { ...DEFAULT_DRAFT_CONFIG, gameSettings: { ...gameSettings, values: { cityStateCount: '9' } } },
+    })
+    expect(malformed.status).toBe(400)
+    const oldConfig = await command('/commands/open-lobby', {
+      type: 'set-draft-config',
+      draftConfig: { ...DEFAULT_DRAFT_CONFIG, pickTimerSeconds: 30 },
+    })
+    expect(oldConfig.status).toBe(200)
+    expect((await getSessionRecordBody(room)).config.gameSettings).toEqual(gameSettings)
+    const updated = { ...gameSettings, revision: 2, values: { cityStateCount: 9, mapSize: 'small' } }
+    const fixed = await command('/commands/open-lobby', {
+      type: 'set-draft-config',
+      draftConfig: { ...DEFAULT_DRAFT_CONFIG, gameSettings: updated },
+    })
+    expect(fixed.status).toBe(200)
+    // Missing D1 is reached only after all current start validation succeeds.
+    expect((await command('/commands/start-draft', { hostId: 'p1' })).status).toBe(503)
+    const stale = await command('/commands/open-lobby', {
+      type: 'set-draft-config',
+      draftConfig: { ...DEFAULT_DRAFT_CONFIG, gameSettings },
+    })
+    expect(stale.status).toBe(409)
+    const unsupportedMap = await command('/commands/open-lobby', {
+      type: 'set-draft-config',
+      draftConfig: {
+        ...DEFAULT_DRAFT_CONFIG,
+        gameSettings: {
+          ...updated,
+          revision: 3,
+          values: { ...updated.values, mapType: 'east-vs-west', mapScript: 'seven-seas' },
+        },
+      },
+    })
+    expect(unsupportedMap.status).toBe(200)
+    const rejected = await command('/commands/start-draft', { hostId: 'p1' })
+    expect(rejected.status).toBe(400)
+    expect(await rejected.json()).toMatchObject({ rankedSettings: { playerCount: 6, status: 'invalid' } })
+    expect((await getSessionRecordBody(room)).phase).toBe('open')
+  })
   test('active substitutions update the canonical roster and draft, retry safely, and exclude the removed reporter', async () => {
     const { db, sqlite } = await createTestDatabase()
     const clock = spyOn(Date, 'now').mockReturnValue(1000)
     const env: Partial<Cloudflare.Env> = { DB: createSqliteD1Database(sqlite), KV: createTestKv() }
     const namespace = createTestSessionNamespace(env)
     env.SessionDO = namespace
-    const lobby = buildLobby({ id: 'active-sub', mode: '2v2', memberPlayerIds: ['p1', 'p2', 'p3', 'p4'], slots: ['p1', 'p2', 'p3', 'p4'] })
+    const lobby = buildLobby({
+      id: 'active-sub',
+      mode: '2v2',
+      memberPlayerIds: ['p1', 'p2', 'p3', 'p4'],
+      slots: ['p1', 'p2', 'p3', 'p4'],
+    })
     const room = namespace.__getRoom(lobby.id)
-    const command = (path: string, input: unknown) => room.fetch(sessionRequest(path, { method: 'POST', body: JSON.stringify(input) }))
+    const command = (path: string, input: unknown) =>
+      room.fetch(sessionRequest(path, { method: 'POST', body: JSON.stringify(input) }))
     try {
-      await createSessionFromLobby(room, lobby, ['p1', 'p2', 'p3', 'p4'].map(playerId => ({ playerId, displayName: playerId, avatarUrl: null, joinedAt: 10 })))
+      await insertRunningRpSeason(db)
+      await createSessionFromLobby(
+        room,
+        lobby,
+        ['p1', 'p2', 'p3', 'p4'].map(playerId => ({ playerId, displayName: playerId, avatarUrl: null, joinedAt: 10 })),
+      )
       const started = await startDraft(room, { hostId: 'p1', now: 20 })
       const initial = await (room as any).getRoomRecord()
       const payload = buildCompletePayload(lobby.id, started.seats)
       payload.state.formatId = initial.config.formatId
       await command('/commands/draft-lifecycle-sync', payload)
-      await (room as any).setRoomRecord(createRoomRecord(initial.config, payload.state, initial.mapVote, { completedAt: payload.completedAt, lifecycleEventSequence: payload.eventSequence, swapWindowOpen: true }))
-      const claimed = await (await command('/commands/report-claim', { type: 'claim', matchId: lobby.id, reporterId: 'p1' })).json() as any
-      const input = { matchId: lobby.id, playerId: 'p1', subPlayer: { playerId: 'p5', displayName: 'Substitute' }, correctedAt: Date.now() }
+      await (room as any).setRoomRecord(
+        createRoomRecord(initial.config, payload.state, initial.mapVote, {
+          completedAt: payload.completedAt,
+          lifecycleEventSequence: payload.eventSequence,
+          swapWindowOpen: true,
+        }),
+      )
+      const claimed = (await (
+        await command('/commands/report-claim', { type: 'claim', matchId: lobby.id, reporterId: 'p1' })
+      ).json()) as any
+      const input = {
+        matchId: lobby.id,
+        playerId: 'p1',
+        subPlayer: { playerId: 'p5', displayName: 'Substitute' },
+        correctedAt: Date.now(),
+      }
       expect((await command('/commands/substitute-player', input)).status).toBe(409)
       await command('/commands/report-claim', { type: 'release', ...claimed.claim })
       const previousSlots = (await getSessionRecordBody(room)).roster.slots as string[]
       const response = await command('/commands/substitute-player', input)
-      const result = await response.json() as any
+      const result = (await response.json()) as any
       expect(result.error).toBeUndefined()
       expect(result.participants.map((row: any) => row.playerId)).toContain('p5')
-      expect((await getSessionRecordBody(room)).roster.slots).toEqual(previousSlots.map(id => id === 'p1' ? 'p5' : id))
+      expect((await getSessionRecordBody(room)).roster.slots).toEqual(
+        previousSlots.map(id => (id === 'p1' ? 'p5' : id)),
+      )
       expect((await (room as any).getRoomRecord()).state.seats.map((seat: DraftSeat) => seat.playerId)).toContain('p5')
-      expect((await (await command('/commands/substitute-player', input)).json() as any).participants).toEqual(result.participants)
-      expect((await command('/commands/report-claim', { type: 'claim', matchId: lobby.id, reporterId: 'p1' })).status).toBe(403)
-      expect((await command('/commands/report-claim', { type: 'claim', matchId: lobby.id, reporterId: 'p5' })).status).toBe(200)
+      expect(((await (await command('/commands/substitute-player', input)).json()) as any).participants).toEqual(
+        result.participants,
+      )
+      expect(
+        (await command('/commands/report-claim', { type: 'claim', matchId: lobby.id, reporterId: 'p1' })).status,
+      ).toBe(403)
+      expect(
+        (await command('/commands/report-claim', { type: 'claim', matchId: lobby.id, reporterId: 'p5' })).status,
+      ).toBe(200)
       const [match] = await db.select().from(matches).where(eq(matches.id, lobby.id))
       expect(match?.status).toBe('active')
+    } finally {
+      clock.mockRestore()
+      sqlite.close()
     }
-    finally { clock.mockRestore(); sqlite.close() }
   })
   test('creates an open session record from lobby creation', async () => {
     const room = new SessionDO(createFakeDurableObjectState(), {} as any)
     const lobby = buildLobby({ memberPlayerIds: ['p1'], slots: ['p1', null] })
 
-    const response = await room.fetch(sessionRequest('/commands/create-from-lobby', {
-      method: 'POST',
-      body: JSON.stringify({
-        lobby,
-        queueEntries: [{ playerId: 'p1', displayName: 'Player One', avatarUrl: 'avatar-1', joinedAt: 10, partyIds: ['p2'] }],
+    const response = await room.fetch(
+      sessionRequest('/commands/create-from-lobby', {
+        method: 'POST',
+        body: JSON.stringify({
+          lobby,
+          queueEntries: [
+            { playerId: 'p1', displayName: 'Player One', avatarUrl: 'avatar-1', joinedAt: 10, partyIds: ['p2'] },
+          ],
+        }),
       }),
-    }))
+    )
 
     expect(response.status).toBe(200)
     const recordResponse = await room.fetch(sessionRequest('/record'))
-    const body = await recordResponse.json() as any
+    const body = (await recordResponse.json()) as any
     expect(body.record).toMatchObject({
       id: lobby.id,
       phase: 'open',
@@ -80,14 +223,16 @@ describe('SessionDO open session commands', () => {
         maxRole: null,
       },
       roster: {
-        participants: [{
-          playerId: 'p1',
-          displayName: 'Player One',
-          avatarUrl: 'avatar-1',
-          joinedAt: 10,
-          partyIds: ['p2'],
-          slotIndex: 0,
-        }],
+        participants: [
+          {
+            playerId: 'p1',
+            displayName: 'Player One',
+            avatarUrl: 'avatar-1',
+            joinedAt: 10,
+            partyIds: ['p2'],
+            slotIndex: 0,
+          },
+        ],
         slots: ['p1', null],
       },
     })
@@ -108,60 +253,76 @@ describe('SessionDO open session commands', () => {
     })
 
     try {
-      await room.fetch(sessionRequest('/commands/create-from-lobby', {
-        method: 'POST',
-        body: JSON.stringify({
-          lobby: openLobby,
-          queueEntries: [
-            { playerId: 'p1', displayName: 'Player One', avatarUrl: null, joinedAt: 10 },
-            { playerId: 'p2', displayName: 'Player Two', avatarUrl: null, joinedAt: 11 },
-          ],
+      await room.fetch(
+        sessionRequest('/commands/create-from-lobby', {
+          method: 'POST',
+          body: JSON.stringify({
+            lobby: openLobby,
+            queueEntries: [
+              { playerId: 'p1', displayName: 'Player One', avatarUrl: null, joinedAt: 10 },
+              { playerId: 'p2', displayName: 'Player Two', avatarUrl: null, joinedAt: 11 },
+            ],
+          }),
         }),
-      }))
+      )
 
-      const futureStartResponse = await room.fetch(sessionRequest('/commands/start-draft', {
-        method: 'POST',
-        body: JSON.stringify({ hostId: 'p1', expectedVersion: 99, now: 2 }),
-      }))
+      const futureStartResponse = await room.fetch(
+        sessionRequest('/commands/start-draft', {
+          method: 'POST',
+          body: JSON.stringify({ hostId: 'p1', expectedVersion: 99, now: 2 }),
+        }),
+      )
       expect(futureStartResponse.status).toBe(409)
       expect(await futureStartResponse.json()).toEqual({ error: 'Session changed before draft start' })
 
-      const startResponse = await room.fetch(sessionRequest('/commands/start-draft', {
-        method: 'POST',
-        body: JSON.stringify({ hostId: 'p1', now: 2 }),
-      }))
+      const startResponse = await room.fetch(
+        sessionRequest('/commands/start-draft', {
+          method: 'POST',
+          body: JSON.stringify({ hostId: 'p1', now: 2 }),
+        }),
+      )
       expect(startResponse.status).toBe(200)
 
-      const staleOpenCommand = await room.fetch(sessionRequest('/commands/open-lobby', {
-        method: 'POST',
-        body: JSON.stringify({
-          type: 'set-draft-config',
-          draftConfig: { ...DEFAULT_DRAFT_CONFIG, pickTimerSeconds: 5 },
+      const staleOpenCommand = await room.fetch(
+        sessionRequest('/commands/open-lobby', {
+          method: 'POST',
+          body: JSON.stringify({
+            type: 'set-draft-config',
+            draftConfig: { ...DEFAULT_DRAFT_CONFIG, pickTimerSeconds: 5 },
+          }),
         }),
-      }))
+      )
       expect(staleOpenCommand.status).toBe(409)
 
-      const lifecycleResponse = await room.fetch(sessionRequest('/commands/draft-lifecycle', {
-        method: 'POST',
-        body: JSON.stringify({ type: 'draft-completed', opensSwapWindow: true, at: 3 }),
-      }))
+      const lifecycleResponse = await room.fetch(
+        sessionRequest('/commands/draft-lifecycle', {
+          method: 'POST',
+          body: JSON.stringify({ type: 'draft-completed', opensSwapWindow: true, at: 3 }),
+        }),
+      )
       expect(lifecycleResponse.status).toBe(200)
 
       let recordResponse = await room.fetch(sessionRequest('/record'))
-      let body = await recordResponse.json() as any
+      let body = (await recordResponse.json()) as any
       expect(body.record.phase).toBe('swap')
       expect(body.record.version).toBe(3)
-      const [directoryRow] = await db.select().from(sessionDirectory).where(eq(sessionDirectory.sessionId, openLobby.id)).limit(1)
+      const [directoryRow] = await db
+        .select()
+        .from(sessionDirectory)
+        .where(eq(sessionDirectory.sessionId, openLobby.id))
+        .limit(1)
       expect(directoryRow?.phase).toBe('swap')
 
-      const finalizeResponse = await room.fetch(sessionRequest('/commands/draft-lifecycle', {
-        method: 'POST',
-        body: JSON.stringify({ type: 'draft-finalized', at: 5 }),
-      }))
+      const finalizeResponse = await room.fetch(
+        sessionRequest('/commands/draft-lifecycle', {
+          method: 'POST',
+          body: JSON.stringify({ type: 'draft-finalized', at: 5 }),
+        }),
+      )
       expect(finalizeResponse.status).toBe(200)
 
       recordResponse = await room.fetch(sessionRequest('/record'))
-      body = await recordResponse.json() as any
+      body = (await recordResponse.json()) as any
       expect(body.record.phase).toBe('active')
       expect(body.record.version).toBe(4)
       expect(body.record.matchId).toBe(openLobby.id)
@@ -169,10 +330,13 @@ describe('SessionDO open session commands', () => {
       expect(body.record.roster.participants.map((member: any) => member.playerId)).toEqual(['p1', 'p2'])
       expect(body.record.roster.slots).toEqual(expect.arrayContaining(['p1', 'p2']))
 
-      const [finalDirectoryRow] = await db.select().from(sessionDirectory).where(eq(sessionDirectory.sessionId, openLobby.id)).limit(1)
+      const [finalDirectoryRow] = await db
+        .select()
+        .from(sessionDirectory)
+        .where(eq(sessionDirectory.sessionId, openLobby.id))
+        .limit(1)
       expect(finalDirectoryRow?.phase).toBe('active')
-    }
-    finally {
+    } finally {
       sqlite.close()
     }
   })
@@ -195,19 +359,22 @@ describe('SessionDO open session commands', () => {
     const originalRandom = Math.random
 
     try {
-      await createSessionFromLobby(room, openLobby, playerIds.map((playerId, index) => ({
-        playerId,
-        displayName: `Player ${index + 1}`,
-        avatarUrl: null,
-        joinedAt: 10 + index,
-      })))
+      await createSessionFromLobby(
+        room,
+        openLobby,
+        playerIds.map((playerId, index) => ({
+          playerId,
+          displayName: `Player ${index + 1}`,
+          avatarUrl: null,
+          joinedAt: 10 + index,
+        })),
+      )
 
       Math.random = () => 0
       const started = await startDraft(room, { hostId: 'p1', now: 20 })
       expect(started.seats.map((seat: DraftSeat) => seat.playerId)).toEqual(['p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p1'])
       expect(started.record.lastArrange).toEqual({ strategy: 'randomize', at: 20 })
-    }
-    finally {
+    } finally {
       Math.random = originalRandom
       sqlite.close()
     }
@@ -224,17 +391,23 @@ describe('SessionDO open session commands', () => {
       draftConfig: { ...DEFAULT_DRAFT_CONFIG, permanentAlly: true },
     })
 
-    await createSessionFromLobby(room, openLobby, playerIds.map((playerId, index) => ({
-      playerId,
-      displayName: `Player ${index + 1}`,
-      avatarUrl: null,
-      joinedAt: 10 + index,
-    })))
+    await createSessionFromLobby(
+      room,
+      openLobby,
+      playerIds.map((playerId, index) => ({
+        playerId,
+        displayName: `Player ${index + 1}`,
+        avatarUrl: null,
+        joinedAt: 10 + index,
+      })),
+    )
 
-    const startResponse = await room.fetch(sessionRequest('/commands/start-draft', {
-      method: 'POST',
-      body: JSON.stringify({ hostId: 'p1', now: 20 }),
-    }))
+    const startResponse = await room.fetch(
+      sessionRequest('/commands/start-draft', {
+        method: 'POST',
+        body: JSON.stringify({ hostId: 'p1', now: 20 }),
+      }),
+    )
 
     expect(startResponse.status).toBe(400)
     expect(await startResponse.json()).toEqual({ error: 'Permanent Ally FFA requires an even player count.' })
@@ -263,38 +436,55 @@ describe('SessionDO open session commands', () => {
         { playerId: 'p2', displayName: 'Player Two', avatarUrl: null, joinedAt: 11 },
       ])
       await startDraft(room, { hostId: 'p1', now: 20 })
-      const completed = await room.fetch(sessionRequest('/commands/draft-lifecycle', {
-        method: 'POST',
-        body: JSON.stringify({ type: 'draft-completed', opensSwapWindow: false, at: 30 }),
-      }))
+      const completed = await room.fetch(
+        sessionRequest('/commands/draft-lifecycle', {
+          method: 'POST',
+          body: JSON.stringify({ type: 'draft-completed', opensSwapWindow: false, at: 30 }),
+        }),
+      )
       expect(completed.status).toBe(200)
 
       const reported = await sessionLifecycleCommand(room, { type: 'mark-reported', matchId: openLobby.id, at: 40 })
       expect(reported.record).toMatchObject({ phase: 'reported', version: 4, closedAt: 40 })
-      const [directoryRow] = await db.select().from(sessionDirectory).where(eq(sessionDirectory.sessionId, openLobby.id)).limit(1)
+      const [directoryRow] = await db
+        .select()
+        .from(sessionDirectory)
+        .where(eq(sessionDirectory.sessionId, openLobby.id))
+        .limit(1)
       expect(directoryRow).toMatchObject({ phase: 'reported', closedAt: 40 })
 
       const repeated = await sessionLifecycleCommand(room, { type: 'mark-reported', matchId: openLobby.id, at: 41 })
       expect(repeated.record).toMatchObject({ phase: 'reported', version: 4, closedAt: 40 })
 
-      const staleFinalized = await room.fetch(sessionRequest('/commands/draft-lifecycle-sync', {
-        method: 'POST',
-        body: JSON.stringify({
-          ...buildCompletePayload(openLobby.id, [{ playerId: 'p1', displayName: 'Player One' }, { playerId: 'p2', displayName: 'Player Two' }] as DraftSeat[]),
-          eventId: `${openLobby.id}:lifecycle:2`,
-          eventKind: 'DraftFinalized',
-          eventSequence: 2,
-          finalized: true,
+      const staleFinalized = await room.fetch(
+        sessionRequest('/commands/draft-lifecycle-sync', {
+          method: 'POST',
+          body: JSON.stringify({
+            ...buildCompletePayload(openLobby.id, [
+              { playerId: 'p1', displayName: 'Player One' },
+              { playerId: 'p2', displayName: 'Player Two' },
+            ] as DraftSeat[]),
+            eventId: `${openLobby.id}:lifecycle:2`,
+            eventKind: 'DraftFinalized',
+            eventSequence: 2,
+            finalized: true,
+          }),
         }),
-      }))
+      )
       expect(staleFinalized.status).toBe(200)
       expect(await staleFinalized.json()).toMatchObject({ ok: true, ignored: true })
-      expect(warnings.flat().some(value => typeof value === 'string' && value.includes('ignoring stale draft completion'))).toBe(false)
+      expect(
+        warnings.flat().some(value => typeof value === 'string' && value.includes('ignoring stale draft completion')),
+      ).toBe(false)
 
       const cancelled = await sessionLifecycleCommand(room, { type: 'cancel-session', matchId: openLobby.id, at: 50 })
       expect(cancelled.record).toMatchObject({ phase: 'cancelled', version: 5, closedAt: 50 })
 
-      const [terminalDirectoryRow] = await db.select().from(sessionDirectory).where(eq(sessionDirectory.sessionId, openLobby.id)).limit(1)
+      const [terminalDirectoryRow] = await db
+        .select()
+        .from(sessionDirectory)
+        .where(eq(sessionDirectory.sessionId, openLobby.id))
+        .limit(1)
       expect(terminalDirectoryRow).toMatchObject({ phase: 'cancelled', closedAt: 50 })
       const [terminalMatchRow] = await db.select().from(matches).where(eq(matches.id, openLobby.id)).limit(1)
       expect(terminalMatchRow).toMatchObject({ status: 'cancelled', completedAt: 50 })
@@ -302,12 +492,15 @@ describe('SessionDO open session commands', () => {
       const resolved = await sessionLifecycleCommand(room, { type: 'mark-reported', matchId: openLobby.id, at: 60 })
       expect(resolved.record).toMatchObject({ phase: 'reported', version: 6, closedAt: 60 })
 
-      const [reportedDirectoryRow] = await db.select().from(sessionDirectory).where(eq(sessionDirectory.sessionId, openLobby.id)).limit(1)
+      const [reportedDirectoryRow] = await db
+        .select()
+        .from(sessionDirectory)
+        .where(eq(sessionDirectory.sessionId, openLobby.id))
+        .limit(1)
       expect(reportedDirectoryRow).toMatchObject({ phase: 'reported', closedAt: 60 })
       const [reportedMatchRow] = await db.select().from(matches).where(eq(matches.id, openLobby.id)).limit(1)
       expect(reportedMatchRow).toMatchObject({ status: 'completed', completedAt: 50 })
-    }
-    finally {
+    } finally {
       console.warn = originalConsoleWarn
       sqlite.close()
     }
@@ -344,31 +537,42 @@ describe('SessionDO open session commands', () => {
       const completedPayload = buildCompletePayload(openLobby.id, started.seats)
       completedPayload.state.formatId = initialRoom.config.formatId
 
-      const completed = await room.fetch(sessionRequest('/commands/draft-lifecycle-sync', {
-        method: 'POST',
-        body: JSON.stringify(completedPayload),
-      }))
+      const completed = await room.fetch(
+        sessionRequest('/commands/draft-lifecycle-sync', {
+          method: 'POST',
+          body: JSON.stringify(completedPayload),
+        }),
+      )
       expect(completed.status).toBe(200)
       expect((await getSessionRecordBody(room)).phase).toBe('swap')
 
       const swappedPicks = swapSeatPicks(completedPayload.state, 0, 2)
       if ('error' in swappedPicks) throw new Error(swappedPicks.error)
-      await (room as any).setRoomRecord(createRoomRecord(initialRoom.config, {
-        ...completedPayload.state,
-        picks: swappedPicks,
-      }, initialRoom.mapVote, {
-        completedAt: completedPayload.completedAt,
-        lifecycleEventSequence: completedPayload.eventSequence,
-        swapWindowOpen: true,
-        swapState: { completedSwaps: [{ fromSeat: 0, toSeat: 2 }] },
-        swapSafetyEndsAt: 1_000,
-      }))
+      await (room as any).setRoomRecord(
+        createRoomRecord(
+          initialRoom.config,
+          {
+            ...completedPayload.state,
+            picks: swappedPicks,
+          },
+          initialRoom.mapVote,
+          {
+            completedAt: completedPayload.completedAt,
+            lifecycleEventSequence: completedPayload.eventSequence,
+            swapWindowOpen: true,
+            swapState: { completedSwaps: [{ fromSeat: 0, toSeat: 2 }] },
+            swapSafetyEndsAt: 1_000,
+          },
+        ),
+      )
 
       d1.failNextSessionDirectoryWrite()
-      const claim = await room.fetch(sessionRequest('/commands/report-claim', {
-        method: 'POST',
-        body: JSON.stringify({ type: 'claim', matchId: openLobby.id, reporterId: 'p1', at: 40 }),
-      }))
+      const claim = await room.fetch(
+        sessionRequest('/commands/report-claim', {
+          method: 'POST',
+          body: JSON.stringify({ type: 'claim', matchId: openLobby.id, reporterId: 'p1', at: 40 }),
+        }),
+      )
 
       expect(claim.status).toBe(200)
       expect(await claim.json()).toMatchObject({ claimed: true })
@@ -381,10 +585,13 @@ describe('SessionDO open session commands', () => {
       const civByPlayerId = new Map(storedParticipants.map(participant => [participant.playerId, participant.civId]))
       const seat0PlayerId = completedPayload.state.seats[0]?.playerId
       const seat2PlayerId = completedPayload.state.seats[2]?.playerId
-      expect(civByPlayerId.get(seat0PlayerId!)).toBe(completedPayload.state.picks.find(pick => pick.seatIndex === 2)?.civId)
-      expect(civByPlayerId.get(seat2PlayerId!)).toBe(completedPayload.state.picks.find(pick => pick.seatIndex === 0)?.civId)
-    }
-    finally {
+      expect(civByPlayerId.get(seat0PlayerId!)).toBe(
+        completedPayload.state.picks.find(pick => pick.seatIndex === 2)?.civId,
+      )
+      expect(civByPlayerId.get(seat2PlayerId!)).toBe(
+        completedPayload.state.picks.find(pick => pick.seatIndex === 0)?.civId,
+      )
+    } finally {
       console.error = originalConsoleError
       console.warn = originalConsoleWarn
       sqlite.close()
@@ -418,7 +625,13 @@ describe('SessionDO open session commands', () => {
       await startDraft(room, { hostId: 'p1', now: 20 })
 
       const draftConnection = createFakeConnection()
-      draftConnection.connection.serializeAttachment({ id: 'conn-p1', sessionId: openLobby.id, playerId: 'p1', kind: 'draft', connectedAt: 20 })
+      draftConnection.connection.serializeAttachment({
+        id: 'conn-p1',
+        sessionId: openLobby.id,
+        playerId: 'p1',
+        kind: 'draft',
+        connectedAt: 20,
+      })
       addFakeAcceptedConnection(state, draftConnection.connection)
 
       await sessionLifecycleCommand(room, { type: 'cancel-session', matchId: openLobby.id, at: 30 })
@@ -433,10 +646,12 @@ describe('SessionDO open session commands', () => {
       await room.onConnect(reconnect.connection, {
         request: draftStatusRequest(accessToken),
       } as any)
-      expect(reconnect.messages).toEqual([])
+      expect(reconnect.messages).toMatchObject([
+        { type: 'session-state', snapshot: { session: { phase: 'cancelled' }, terminalPending: false } },
+        { type: 'voice-state', voice: { phase: 'cancelled', canJoin: false } },
+      ])
       expect(reconnect.closed).toEqual({ code: 1000, reason: 'Session closed' })
-    }
-    finally {
+    } finally {
       sqlite.close()
     }
   })
@@ -486,7 +701,7 @@ describe('SessionDO open session commands', () => {
         }),
       } as any)
 
-      expect(connection.messages).toHaveLength(1)
+      expect(connection.messages).toHaveLength(3)
       expect(connection.messages[0]).toMatchObject({
         type: 'init',
         completedAt: 1_700_000_050_000,
@@ -505,9 +720,35 @@ describe('SessionDO open session commands', () => {
           ],
         },
       })
-      expect(connection.closed).toEqual({ code: 1000, reason: 'Draft closed' })
-    }
-    finally {
+      expect(connection.messages[1]).toMatchObject({
+        type: 'session-state',
+        snapshot: {
+          session: { sessionId: matchId, matchId, phase: 'active', version: 1, hostId: 'p1' },
+          roster: [{ playerId: 'p1' }, { playerId: 'p2' }],
+        },
+      })
+      expect(connection.messages[2]).toMatchObject({ type: 'voice-state', voice: { phase: 'active' } })
+      expect(connection.closed).toBeNull()
+      connection.connection.serializeAttachment({
+        id: 'active-reader',
+        sessionId: matchId,
+        playerId: 'p1',
+        kind: 'draft',
+        connectedAt: 20,
+      })
+      addFakeAcceptedConnection(state, connection.connection)
+      await sessionLifecycleCommand(room, { type: 'mark-reported', matchId, at: 1_700_000_060_000 })
+      expect(
+        connection.messages.some(
+          message =>
+            message.type === 'session-state' &&
+            message.snapshot.session.phase === 'reported' &&
+            message.snapshot.session.version === 2 &&
+            message.snapshot.terminalPending === false,
+        ),
+      ).toBe(true)
+      expect(connection.closed).toEqual({ code: 1000, reason: 'Session closed' })
+    } finally {
       sqlite.close()
     }
   })
@@ -546,8 +787,7 @@ describe('SessionDO open session commands', () => {
       expect(record.version).toBe(2)
       expect(record.roster.slots).toEqual(['p2', 'p1'])
       expect(record.lastArrange).toEqual({ strategy: 'shuffle-teams', at: 20 })
-    }
-    finally {
+    } finally {
       Math.random = originalRandom
       sqlite.close()
     }
@@ -571,46 +811,56 @@ describe('SessionDO open session commands', () => {
       channelId: openLobby.channelId,
     })
 
-    await room.fetch(sessionRequest('/commands/create-from-lobby', {
-      method: 'POST',
-      body: JSON.stringify({
-        lobby: openLobby,
-        queueEntries: [
-          { playerId: 'p1', displayName: 'Player One', avatarUrl: null, joinedAt: 10 },
-          { playerId: 'p2', displayName: 'Player Two', avatarUrl: null, joinedAt: 11 },
-        ],
+    await room.fetch(
+      sessionRequest('/commands/create-from-lobby', {
+        method: 'POST',
+        body: JSON.stringify({
+          lobby: openLobby,
+          queueEntries: [
+            { playerId: 'p1', displayName: 'Player One', avatarUrl: null, joinedAt: 10 },
+            { playerId: 'p2', displayName: 'Player Two', avatarUrl: null, joinedAt: 11 },
+          ],
+        }),
       }),
-    }))
-    await room.fetch(sessionRequest('/commands/start-draft', {
-      method: 'POST',
-      body: JSON.stringify({ hostId: 'p1', now: 2 }),
-    }))
+    )
+    await room.fetch(
+      sessionRequest('/commands/start-draft', {
+        method: 'POST',
+        body: JSON.stringify({ hostId: 'p1', now: 2 }),
+      }),
+    )
 
     const draftLink = 'steam://joinlobby/289070/12345678901234567/76561198000000000'
-    const draftProjectionResponse = await room.fetch(sessionRequest('/commands/session-projection', {
-      method: 'POST',
-      body: JSON.stringify({ type: 'set-steam-lobby-link', steamLobbyLink: draftLink, now: 3 }),
-    }))
+    const draftProjectionResponse = await room.fetch(
+      sessionRequest('/commands/session-projection', {
+        method: 'POST',
+        body: JSON.stringify({ type: 'set-steam-lobby-link', steamLobbyLink: draftLink, now: 3 }),
+      }),
+    )
     expect(draftProjectionResponse.status).toBe(200)
 
     let statusResponse = await room.fetch(draftStatusRequest(accessToken))
     expect(statusResponse.status).toBe(200)
-    expect((await statusResponse.json() as any).steamLobbyLink).toBe(draftLink)
+    expect(((await statusResponse.json()) as any).steamLobbyLink).toBe(draftLink)
 
-    await room.fetch(sessionRequest('/commands/draft-lifecycle', {
-      method: 'POST',
-      body: JSON.stringify({ type: 'draft-completed', opensSwapWindow: true, at: 4 }),
-    }))
+    await room.fetch(
+      sessionRequest('/commands/draft-lifecycle', {
+        method: 'POST',
+        body: JSON.stringify({ type: 'draft-completed', opensSwapWindow: true, at: 4 }),
+      }),
+    )
     const swapLink = 'steam://joinlobby/289070/22345678901234567/76561198000000001'
-    const swapProjectionResponse = await room.fetch(sessionRequest('/commands/session-projection', {
-      method: 'POST',
-      body: JSON.stringify({ type: 'set-steam-lobby-link', steamLobbyLink: swapLink, now: 5 }),
-    }))
+    const swapProjectionResponse = await room.fetch(
+      sessionRequest('/commands/session-projection', {
+        method: 'POST',
+        body: JSON.stringify({ type: 'set-steam-lobby-link', steamLobbyLink: swapLink, now: 5 }),
+      }),
+    )
     expect(swapProjectionResponse.status).toBe(200)
 
     statusResponse = await room.fetch(draftStatusRequest(accessToken))
     expect(statusResponse.status).toBe(200)
-    const statusBody = await statusResponse.json() as any
+    const statusBody = (await statusResponse.json()) as any
     expect(statusBody.steamLobbyLink).toBe(swapLink)
   })
 
@@ -633,10 +883,12 @@ describe('SessionDO open session commands', () => {
 
       const started = await startDraft(room, { hostId: 'p1', now: 20 })
       expect(started.seats).toHaveLength(2)
-      const completed = await room.fetch(sessionRequest('/commands/draft-lifecycle-sync', {
-        method: 'POST',
-        body: JSON.stringify(buildCompletePayload(openLobby.id, started.seats)),
-      }))
+      const completed = await room.fetch(
+        sessionRequest('/commands/draft-lifecycle-sync', {
+          method: 'POST',
+          body: JSON.stringify(buildCompletePayload(openLobby.id, started.seats)),
+        }),
+      )
 
       expect(completed.status).toBe(200)
       const record = await getSessionRecordBody(room)
@@ -644,8 +896,7 @@ describe('SessionDO open session commands', () => {
       expect(record.lifecycleSync).toBeNull()
       expect(record.projectionSync).toBeNull()
       expect((await db.select().from(matches).where(eq(matches.id, openLobby.id)).limit(1))[0]?.status).toBe('active')
-    }
-    finally {
+    } finally {
       sqlite.close()
     }
   })
@@ -671,14 +922,24 @@ describe('SessionDO open session commands', () => {
       const started = await startDraft(room, { hostId: 'p1', now: 20 })
       await insertDraftingTournamentLink(db, openLobby.id, started.matchId)
       const draftConnection = createFakeConnection()
-      draftConnection.connection.serializeAttachment({ id: 'conn-p2', sessionId: openLobby.id, playerId: 'p2', kind: 'draft', connectedAt: 20 })
+      draftConnection.connection.serializeAttachment({
+        id: 'conn-p2',
+        sessionId: openLobby.id,
+        playerId: 'p2',
+        kind: 'draft',
+        connectedAt: 20,
+      })
       addFakeAcceptedConnection(state, draftConnection.connection)
 
-      await (room as any).syncDraftRuntimeLifecyclePayload(buildCancelledPayload(openLobby.id, started.seats, 'revert'), 'test-revert')
+      await (room as any).syncDraftRuntimeLifecyclePayload(
+        buildCancelledPayload(openLobby.id, started.seats, 'revert'),
+        'test-revert',
+      )
 
       expect(await getSessionRecordBody(room)).toMatchObject({ phase: 'open', matchId: null })
-      expect(draftConnection.messages).toHaveLength(1)
-      expect(draftConnection.messages[0]).toMatchObject({
+      const lobbyMessages = draftConnection.messages.filter(message => message.type === 'lobby')
+      expect(lobbyMessages).toHaveLength(1)
+      expect(lobbyMessages[0]).toMatchObject({
         type: 'lobby',
         lobbyId: openLobby.id,
         snapshot: {
@@ -692,12 +953,17 @@ describe('SessionDO open session commands', () => {
           },
         },
       })
-      const [tournamentMatch] = await db.select().from(tournamentMatches).where(eq(tournamentMatches.sessionId, openLobby.id))
+      const [tournamentMatch] = await db
+        .select()
+        .from(tournamentMatches)
+        .where(eq(tournamentMatches.sessionId, openLobby.id))
       expect(tournamentMatch).toMatchObject({ status: 'open', matchId: null, winnerId: null })
-      const [cutPairing] = await db.select().from(tournamentCutPairings).where(eq(tournamentCutPairings.sessionId, openLobby.id))
+      const [cutPairing] = await db
+        .select()
+        .from(tournamentCutPairings)
+        .where(eq(tournamentCutPairings.sessionId, openLobby.id))
       expect(cutPairing).toMatchObject({ status: 'open', matchId: null, winnerId: null })
-    }
-    finally {
+    } finally {
       sqlite.close()
     }
   })
@@ -721,15 +987,23 @@ describe('SessionDO open session commands', () => {
       const started = await startDraft(room, { hostId: 'p1', now: 20 })
       await insertDraftingTournamentLink(db, openLobby.id, started.matchId)
 
-      await (room as any).syncDraftRuntimeLifecyclePayload(buildCancelledPayload(openLobby.id, started.seats, 'timeout'), 'test-timeout')
+      await (room as any).syncDraftRuntimeLifecyclePayload(
+        buildCancelledPayload(openLobby.id, started.seats, 'timeout'),
+        'test-timeout',
+      )
 
       expect(await getSessionRecordBody(room)).toMatchObject({ phase: 'open', matchId: null })
-      const [tournamentMatch] = await db.select().from(tournamentMatches).where(eq(tournamentMatches.sessionId, openLobby.id))
+      const [tournamentMatch] = await db
+        .select()
+        .from(tournamentMatches)
+        .where(eq(tournamentMatches.sessionId, openLobby.id))
       expect(tournamentMatch).toMatchObject({ status: 'open', matchId: null, winnerId: null })
-      const [cutPairing] = await db.select().from(tournamentCutPairings).where(eq(tournamentCutPairings.sessionId, openLobby.id))
+      const [cutPairing] = await db
+        .select()
+        .from(tournamentCutPairings)
+        .where(eq(tournamentCutPairings.sessionId, openLobby.id))
       expect(cutPairing).toMatchObject({ status: 'open', matchId: null, winnerId: null })
-    }
-    finally {
+    } finally {
       sqlite.close()
     }
   })
@@ -738,7 +1012,7 @@ describe('SessionDO open session commands', () => {
     const { db, sqlite } = await createTestDatabase()
     const kv = createTestKv()
     const d1 = createFailingSessionDirectoryD1(createSqliteD1Database(sqlite))
-    const discordRequests: Array<{ method: string, url: string }> = []
+    const discordRequests: Array<{ method: string; url: string }> = []
     const originalConsoleError = console.error
     const originalConsoleWarn = console.warn
     console.error = (() => {}) as typeof console.error
@@ -771,10 +1045,12 @@ describe('SessionDO open session commands', () => {
       const payload = buildCompletePayload(openLobby.id, started.seats)
 
       d1.failNextSessionDirectoryWrite()
-      const partial = await room.fetch(sessionRequest('/commands/draft-lifecycle-sync', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }))
+      const partial = await room.fetch(
+        sessionRequest('/commands/draft-lifecycle-sync', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
+      )
 
       expect(partial.status).toBe(503)
       expect((await getSessionRecordBody(room)).phase).toBe('draft')
@@ -782,24 +1058,31 @@ describe('SessionDO open session commands', () => {
       expect((await db.select().from(matches).where(eq(matches.id, openLobby.id)).limit(1))[0]?.status).toBe('active')
       expect(discordRequests).toHaveLength(0)
 
-      const retry = await room.fetch(sessionRequest('/commands/draft-lifecycle-sync', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }))
+      const retry = await room.fetch(
+        sessionRequest('/commands/draft-lifecycle-sync', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
+      )
 
       expect(retry.status).toBe(200)
       const record = await getSessionRecordBody(room)
       expect(record.phase).toBe('swap')
       expect(record.lifecycleSync).toBeNull()
-      expect((await db.select().from(sessionDirectory).where(eq(sessionDirectory.sessionId, openLobby.id)).limit(1))[0]?.phase).toBe('swap')
+      expect(
+        (await db.select().from(sessionDirectory).where(eq(sessionDirectory.sessionId, openLobby.id)).limit(1))[0]
+          ?.phase,
+      ).toBe('swap')
       expect(await kv.get(`lobby:id:${openLobby.id}`, 'json')).toBeNull()
       expect(discordRequests).toEqual([
-        expect.objectContaining({ method: 'PATCH', url: expect.stringContaining('/channels/channel-1/messages/message-1') }),
+        expect.objectContaining({
+          method: 'PATCH',
+          url: expect.stringContaining('/channels/channel-1/messages/message-1'),
+        }),
       ])
       const participants = await db.select().from(matchParticipants).where(eq(matchParticipants.matchId, openLobby.id))
       expect(participants.every(participant => participant.civId != null)).toBe(true)
-    }
-    finally {
+    } finally {
       console.error = originalConsoleError
       console.warn = originalConsoleWarn
       sqlite.close()
@@ -809,7 +1092,7 @@ describe('SessionDO open session commands', () => {
   test('completion projection failures retry from alarm without rolling back lifecycle truth', async () => {
     const { db, sqlite } = await createTestDatabase()
     const kv = createTestKv()
-    const discordRequests: Array<{ method: string, url: string }> = []
+    const discordRequests: Array<{ method: string; url: string }> = []
     const originalDateNow = Date.now
     const originalConsoleError = console.error
     const originalConsoleWarn = console.warn
@@ -847,10 +1130,12 @@ describe('SessionDO open session commands', () => {
       const started = await startDraft(room, { hostId: 'p1', now: 20 })
       const payload = buildCompletePayload(openLobby.id, started.seats)
 
-      const completed = await room.fetch(sessionRequest('/commands/draft-lifecycle-sync', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }))
+      const completed = await room.fetch(
+        sessionRequest('/commands/draft-lifecycle-sync', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
+      )
 
       expect(completed.status).toBe(200)
       const pending = await getSessionRecordBody(room)
@@ -870,11 +1155,16 @@ describe('SessionDO open session commands', () => {
       expect(record.phase).toBe('swap')
       expect(record.projectionSync).toBeNull()
       expect(discordRequests).toEqual([
-        expect.objectContaining({ method: 'PATCH', url: expect.stringContaining('/channels/channel-1/messages/message-1') }),
-        expect.objectContaining({ method: 'PATCH', url: expect.stringContaining('/channels/channel-1/messages/message-1') }),
+        expect.objectContaining({
+          method: 'PATCH',
+          url: expect.stringContaining('/channels/channel-1/messages/message-1'),
+        }),
+        expect.objectContaining({
+          method: 'PATCH',
+          url: expect.stringContaining('/channels/channel-1/messages/message-1'),
+        }),
       ])
-    }
-    finally {
+    } finally {
       Date.now = originalDateNow
       console.error = originalConsoleError
       console.warn = originalConsoleWarn
@@ -885,7 +1175,7 @@ describe('SessionDO open session commands', () => {
   test('completion projection retry is bounded and abandons stuck Discord work', async () => {
     const { sqlite } = await createTestDatabase()
     const kv = createTestKv()
-    const discordRequests: Array<{ method: string, url: string }> = []
+    const discordRequests: Array<{ method: string; url: string }> = []
     const originalDateNow = Date.now
     const originalConsoleError = console.error
     const originalConsoleWarn = console.warn
@@ -914,10 +1204,12 @@ describe('SessionDO open session commands', () => {
       ])
       const started = await startDraft(room, { hostId: 'p1', now: 20 })
 
-      const completed = await room.fetch(sessionRequest('/commands/draft-lifecycle-sync', {
-        method: 'POST',
-        body: JSON.stringify(buildCompletePayload(openLobby.id, started.seats)),
-      }))
+      const completed = await room.fetch(
+        sessionRequest('/commands/draft-lifecycle-sync', {
+          method: 'POST',
+          body: JSON.stringify(buildCompletePayload(openLobby.id, started.seats)),
+        }),
+      )
       expect(completed.status).toBe(200)
       expect((await getSessionRecordBody(room)).projectionSync?.attempts).toBe(1)
 
@@ -932,8 +1224,7 @@ describe('SessionDO open session commands', () => {
       expect(record.phase).toBe('swap')
       expect(record.projectionSync).toBeNull()
       expect(discordRequests).toHaveLength(5)
-    }
-    finally {
+    } finally {
       Date.now = originalDateNow
       console.error = originalConsoleError
       console.warn = originalConsoleWarn
@@ -945,7 +1236,7 @@ describe('SessionDO open session commands', () => {
     const { db, sqlite } = await createTestDatabase()
     const kv = createTestKv()
     const d1 = createSqliteD1Database(sqlite)
-    const env: { DB?: D1Database, KV?: KVNamespace } = { DB: d1, KV: kv }
+    const env: { DB?: D1Database; KV?: KVNamespace } = { DB: d1, KV: kv }
     const room = new SessionDO(createFakeDurableObjectState(), env as any)
     const openLobby = buildLobby({
       memberPlayerIds: ['p1', 'p2'],
@@ -965,10 +1256,12 @@ describe('SessionDO open session commands', () => {
 
       env.DB = undefined
       Date.now = () => 1_000
-      const deferred = await room.fetch(sessionRequest('/commands/draft-lifecycle-sync', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }))
+      const deferred = await room.fetch(
+        sessionRequest('/commands/draft-lifecycle-sync', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
+      )
 
       expect(deferred.status).toBe(503)
       const pending = await getSessionRecordBody(room)
@@ -986,10 +1279,12 @@ describe('SessionDO open session commands', () => {
       const record = await getSessionRecordBody(room)
       expect(record.phase).toBe('swap')
       expect(record.lifecycleSync).toBeNull()
-      expect((await db.select().from(sessionDirectory).where(eq(sessionDirectory.sessionId, openLobby.id)).limit(1))[0]?.phase).toBe('swap')
+      expect(
+        (await db.select().from(sessionDirectory).where(eq(sessionDirectory.sessionId, openLobby.id)).limit(1))[0]
+          ?.phase,
+      ).toBe('swap')
       expect(await kv.get(`lobby:id:${openLobby.id}`, 'json')).toBeNull()
-    }
-    finally {
+    } finally {
       Date.now = originalDateNow
       console.warn = originalConsoleWarn
       sqlite.close()
@@ -1021,10 +1316,12 @@ describe('SessionDO open session commands', () => {
       await db.delete(matches).where(eq(matches.id, openLobby.id))
 
       Date.now = () => 1_000
-      const deferred = await room.fetch(sessionRequest('/commands/draft-lifecycle-sync', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }))
+      const deferred = await room.fetch(
+        sessionRequest('/commands/draft-lifecycle-sync', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
+      )
 
       expect(deferred.status).toBe(503)
       const pending = await getSessionRecordBody(room)
@@ -1044,11 +1341,57 @@ describe('SessionDO open session commands', () => {
       expect(record.phase).toBe('swap')
       expect(record.lifecycleSync).toBeNull()
       expect((await db.select().from(matches).where(eq(matches.id, openLobby.id)).limit(1))[0]?.status).toBe('active')
-      expect((await db.select().from(sessionDirectory).where(eq(sessionDirectory.sessionId, openLobby.id)).limit(1))[0]?.phase).toBe('swap')
-    }
-    finally {
+      expect(
+        (await db.select().from(sessionDirectory).where(eq(sessionDirectory.sessionId, openLobby.id)).limit(1))[0]
+          ?.phase,
+      ).toBe('swap')
+    } finally {
       Date.now = originalDateNow
       console.warn = originalConsoleWarn
+      sqlite.close()
+    }
+  })
+
+  test('starts a lobby draft on the server when the host never sends start', async () => {
+    const { sqlite } = await createTestDatabase()
+    const { state, storage } = createFakeDurableObjectStateWithStorage()
+    const room = new SessionDO(state, { DB: createSqliteD1Database(sqlite), KV: createTestKv() } as any)
+    const openLobby = buildLobby({
+      memberPlayerIds: ['p1', 'p2'],
+      slots: ['p1', 'p2'],
+    })
+    const originalConsoleWarn = console.warn
+    const originalConsoleLog = console.log
+    console.warn = (() => {}) as typeof console.warn
+    console.log = (() => {}) as typeof console.log
+    const originalDateNow = Date.now
+
+    try {
+      await createSessionFromLobby(room, openLobby, [
+        { playerId: 'p1', displayName: 'Player One', avatarUrl: null, joinedAt: 10 },
+        { playerId: 'p2', displayName: 'Player Two', avatarUrl: null, joinedAt: 11 },
+      ])
+      await startDraft(room, { hostId: 'p1', now: 20 })
+
+      const waiting = storage.get('room') as any
+      expect(waiting.state.status).toBe('waiting')
+      expect(typeof waiting.autoStartAt).toBe('number')
+      expect(await state.storage.getAlarm()).toBeLessThanOrEqual(waiting.autoStartAt)
+
+      await room.onAlarm()
+      expect((storage.get('room') as any).state.status).toBe('waiting')
+      expect(await state.storage.getAlarm()).toBe(waiting.autoStartAt)
+
+      Date.now = () => waiting.autoStartAt + 1
+      await room.onAlarm()
+
+      const started = storage.get('room') as any
+      expect(started.state.status).toBe('active')
+      expect(started.autoStartAt).toBeNull()
+    } finally {
+      Date.now = originalDateNow
+      console.warn = originalConsoleWarn
+      console.log = originalConsoleLog
       sqlite.close()
     }
   })
@@ -1057,7 +1400,7 @@ describe('SessionDO open session commands', () => {
     const { db, sqlite } = await createTestDatabase()
     const kv = createTestKv()
     const d1 = createSqliteD1Database(sqlite)
-    const env: { DB?: D1Database, KV?: KVNamespace, CIVUP_SECRET?: string } = { DB: d1, KV: kv, CIVUP_SECRET: 'secret' }
+    const env: { DB?: D1Database; KV?: KVNamespace; CIVUP_SECRET?: string } = { DB: d1, KV: kv, CIVUP_SECRET: 'secret' }
     const room = new SessionDO(createFakeDurableObjectState(), env as any)
     const openLobby = buildLobby({
       memberPlayerIds: ['p1', 'p2'],
@@ -1100,9 +1443,11 @@ describe('SessionDO open session commands', () => {
       expect(record.phase).toBe('active')
       expect(record.lifecycleSync).toBeNull()
       expect((await db.select().from(matches).where(eq(matches.id, openLobby.id)).limit(1))[0]?.status).toBe('active')
-      expect((await db.select().from(sessionDirectory).where(eq(sessionDirectory.sessionId, openLobby.id)).limit(1))[0]?.phase).toBe('active')
-    }
-    finally {
+      expect(
+        (await db.select().from(sessionDirectory).where(eq(sessionDirectory.sessionId, openLobby.id)).limit(1))[0]
+          ?.phase,
+      ).toBe('active')
+    } finally {
       console.warn = originalConsoleWarn
       console.error = originalConsoleError
       console.log = originalConsoleLog
@@ -1114,7 +1459,7 @@ describe('SessionDO open session commands', () => {
     const { db, sqlite } = await createTestDatabase()
     const kv = createTestKv()
     const d1 = createSqliteD1Database(sqlite)
-    const env: { DB?: D1Database, KV?: KVNamespace, CIVUP_SECRET?: string } = { DB: d1, KV: kv, CIVUP_SECRET: 'secret' }
+    const env: { DB?: D1Database; KV?: KVNamespace; CIVUP_SECRET?: string } = { DB: d1, KV: kv, CIVUP_SECRET: 'secret' }
     const room = new SessionDO(createFakeDurableObjectState(), env as any)
     const openLobby = buildLobby({
       memberPlayerIds: ['p1', 'p2'],
@@ -1155,10 +1500,14 @@ describe('SessionDO open session commands', () => {
       const record = await getSessionRecordBody(room)
       expect(record.phase).toBe('cancelled')
       expect(record.lifecycleSync).toBeNull()
-      expect((await db.select().from(matches).where(eq(matches.id, openLobby.id)).limit(1))[0]?.status).toBe('cancelled')
-      expect((await db.select().from(sessionDirectory).where(eq(sessionDirectory.sessionId, openLobby.id)).limit(1))[0]?.phase).toBe('cancelled')
-    }
-    finally {
+      expect((await db.select().from(matches).where(eq(matches.id, openLobby.id)).limit(1))[0]?.status).toBe(
+        'cancelled',
+      )
+      expect(
+        (await db.select().from(sessionDirectory).where(eq(sessionDirectory.sessionId, openLobby.id)).limit(1))[0]
+          ?.phase,
+      ).toBe('cancelled')
+    } finally {
       console.warn = originalConsoleWarn
       console.error = originalConsoleError
       console.log = originalConsoleLog
@@ -1166,12 +1515,56 @@ describe('SessionDO open session commands', () => {
     }
   })
 
+  test('terminal reconnect validates identity and sends private match state to spectators', async () => {
+    const { state, storage } = createFakeDurableObjectStateWithStorage()
+    const room = new SessionDO(state, { CIVUP_SECRET: 'secret' } as any)
+    const record = buildActiveSessionRecord({ phase: 'reported', terminalSync: null })
+    record.config = { ...record.config, closed: true } as any
+    storage.set('session-record', record)
+    const outsiderToken = await createSessionAccessToken('secret', {
+      userId: 'outsider',
+      sessionId: record.id,
+      channelId: 'channel-1',
+    })
+    const outsider = createFakeConnection()
+    await room.onConnect(outsider.connection, {
+      request: sessionRequest(`/?accessToken=${encodeURIComponent(outsiderToken)}`, {
+        headers: { 'X-CivUp-Internal-Secret': 'secret', 'X-CivUp-Activity-User-Id': 'outsider' },
+      }),
+    } as any)
+    expect(outsider.messages).toMatchObject([
+      { type: 'session-state', snapshot: { session: { phase: 'reported', closed: true } } },
+      { type: 'voice-state', voice: { phase: 'reported', canJoin: false } },
+    ])
+    expect(outsider.closed?.code).toBe(1000)
+    const noToken = createFakeConnection()
+    await room.onConnect(noToken.connection, {
+      request: sessionRequest('/', {
+        headers: { 'X-CivUp-Internal-Secret': 'secret', 'X-CivUp-Activity-User-Id': 'p1' },
+      }),
+    } as any)
+    expect(noToken.messages).toMatchObject([
+      { type: 'session-state', snapshot: { session: { phase: 'reported' } } },
+      { type: 'voice-state', voice: { phase: 'reported', canJoin: false } },
+    ])
+    expect(noToken.closed?.code).toBe(1000)
+    const forged = createFakeConnection()
+    await room.onConnect(forged.connection, {
+      request: sessionRequest('/', {
+        headers: { 'X-CivUp-Internal-Secret': 'wrong', 'X-CivUp-Activity-User-Id': 'p1' },
+      }),
+    } as any)
+    expect(forged.messages).toEqual([])
+    expect(forged.closed?.code).toBe(4401)
+  })
+
   test('pending terminal lifecycle sync retries from alarm after transient backend outage', async () => {
     const { db, sqlite } = await createTestDatabase()
     const kv = createTestKv()
     const d1 = createSqliteD1Database(sqlite)
-    const env: { DB?: D1Database, KV?: KVNamespace } = { DB: d1, KV: kv }
-    const room = new SessionDO(createFakeDurableObjectState(), env as any)
+    const env: { DB?: D1Database; KV?: KVNamespace; CIVUP_SECRET: string } = { DB: d1, KV: kv, CIVUP_SECRET: 'secret' }
+    const state = createFakeDurableObjectState()
+    const room = new SessionDO(state, env as any)
     const openLobby = buildLobby({
       memberPlayerIds: ['p1', 'p2'],
       slots: ['p1', 'p2'],
@@ -1186,24 +1579,30 @@ describe('SessionDO open session commands', () => {
         { playerId: 'p2', displayName: 'Player Two', avatarUrl: null, joinedAt: 11 },
       ])
       const started = await startDraft(room, { hostId: 'p1', now: 20 })
-      const completed = await room.fetch(sessionRequest('/commands/draft-lifecycle-sync', {
-        method: 'POST',
-        body: JSON.stringify({ ...buildCompletePayload(openLobby.id, started.seats), finalized: true }),
-      }))
+      const completed = await room.fetch(
+        sessionRequest('/commands/draft-lifecycle-sync', {
+          method: 'POST',
+          body: JSON.stringify({ ...buildCompletePayload(openLobby.id, started.seats), finalized: true }),
+        }),
+      )
       expect(completed.status).toBe(200)
-      const finalized = await room.fetch(sessionRequest('/commands/draft-lifecycle', {
-        method: 'POST',
-        body: JSON.stringify({ type: 'draft-finalized', at: 35 }),
-      }))
+      const finalized = await room.fetch(
+        sessionRequest('/commands/draft-lifecycle', {
+          method: 'POST',
+          body: JSON.stringify({ type: 'draft-finalized', at: 35 }),
+        }),
+      )
       expect(finalized.status).toBe(200)
       await db.insert(matchBans).values({ matchId: openLobby.id, civId: 'aztec', bannedBy: 'p1', phase: 0 })
 
       env.DB = undefined
       Date.now = () => 1_000
-      const deferred = await room.fetch(sessionRequest('/commands/session-lifecycle', {
-        method: 'POST',
-        body: JSON.stringify({ type: 'mark-reported', matchId: openLobby.id, reportedById: 'p1', at: 40 }),
-      }))
+      const deferred = await room.fetch(
+        sessionRequest('/commands/session-lifecycle', {
+          method: 'POST',
+          body: JSON.stringify({ type: 'mark-reported', matchId: openLobby.id, reportedById: 'p1', at: 40 }),
+        }),
+      )
 
       expect(deferred.status).toBe(503)
       const pending = await getSessionRecordBody(room)
@@ -1216,6 +1615,32 @@ describe('SessionDO open session commands', () => {
       expect((await db.select().from(matches).where(eq(matches.id, openLobby.id)).limit(1))[0]?.status).toBe('active')
       expect(await db.select().from(matchBans).where(eq(matchBans.matchId, openLobby.id))).toHaveLength(1)
 
+      const pendingReader = createFakeConnection()
+      const terminalAccessToken = await createSessionAccessToken('secret', {
+        userId: 'p1',
+        sessionId: openLobby.id,
+        channelId: openLobby.channelId,
+      })
+      const participantRequest = draftStatusRequest(terminalAccessToken)
+      await room.onConnect(pendingReader.connection, { request: participantRequest } as any)
+      expect(pendingReader.messages).toMatchObject([
+        { type: 'session-state', snapshot: { terminalPending: true, session: { phase: 'reported' } } },
+        { type: 'voice-state', voice: { phase: 'reported', canJoin: false } },
+      ])
+      expect(pendingReader.closed).toBeNull()
+      pendingReader.connection.serializeAttachment({
+        id: 'pending-reader',
+        sessionId: openLobby.id,
+        playerId: 'p1',
+        kind: 'draft',
+        connectedAt: 1000,
+      })
+      addFakeAcceptedConnection(state, pendingReader.connection)
+      const unauthenticated = createFakeConnection()
+      await room.onConnect(unauthenticated.connection, { request: sessionRequest('/') } as any)
+      expect(unauthenticated.messages).toEqual([])
+      expect(unauthenticated.closed?.code).toBe(4401)
+
       env.DB = d1
       Date.now = () => 2_000
       await room.onAlarm()
@@ -1226,10 +1651,23 @@ describe('SessionDO open session commands', () => {
       const [match] = await db.select().from(matches).where(eq(matches.id, openLobby.id)).limit(1)
       expect(match).toMatchObject({ status: 'completed', completedAt: 40 })
       expect(JSON.parse(match!.draftData ?? '{}').reportedById).toBe('p1')
-      expect((await db.select().from(sessionDirectory).where(eq(sessionDirectory.sessionId, openLobby.id)).limit(1))[0]).toMatchObject({ phase: 'reported', closedAt: 40 })
+      expect(
+        (await db.select().from(sessionDirectory).where(eq(sessionDirectory.sessionId, openLobby.id)).limit(1))[0],
+      ).toMatchObject({ phase: 'reported', closedAt: 40 })
       expect(await db.select().from(matchBans).where(eq(matchBans.matchId, openLobby.id))).toHaveLength(0)
-    }
-    finally {
+      expect(pendingReader.messages.findLast(message => message.type === 'session-state')).toMatchObject({
+        type: 'session-state',
+        snapshot: { terminalPending: false, session: { phase: 'reported' } },
+      })
+      expect(pendingReader.closed?.code).toBe(1000)
+      const recovered = createFakeConnection()
+      await room.onConnect(recovered.connection, { request: participantRequest } as any)
+      expect(recovered.messages).toMatchObject([
+        { type: 'session-state', snapshot: { terminalPending: false, session: { phase: 'reported' } } },
+        { type: 'voice-state', voice: { phase: 'reported', canJoin: false } },
+      ])
+      expect(recovered.closed?.code).toBe(1000)
+    } finally {
       Date.now = originalDateNow
       console.warn = originalConsoleWarn
       sqlite.close()
@@ -1257,18 +1695,23 @@ describe('SessionDO open session commands', () => {
       await insertDraftingQualifierTournamentLink(db, openLobby.id, openLobby.id)
       await db.update(matchParticipants).set({ placement: 1 }).where(eq(matchParticipants.playerId, 'p1'))
       await db.update(matchParticipants).set({ placement: 2 }).where(eq(matchParticipants.playerId, 'p2'))
-      const completed = await room.fetch(sessionRequest('/commands/draft-lifecycle', {
-        method: 'POST',
-        body: JSON.stringify({ type: 'draft-completed', opensSwapWindow: false, at: 30 }),
-      }))
+      const completed = await room.fetch(
+        sessionRequest('/commands/draft-lifecycle', {
+          method: 'POST',
+          body: JSON.stringify({ type: 'draft-completed', opensSwapWindow: false, at: 30 }),
+        }),
+      )
       expect(completed.status).toBe(200)
 
       await sessionLifecycleCommand(room, { type: 'mark-reported', matchId: openLobby.id, at: 40 })
 
-      const [link] = await db.select().from(tournamentMatches).where(eq(tournamentMatches.sessionId, openLobby.id)).limit(1)
+      const [link] = await db
+        .select()
+        .from(tournamentMatches)
+        .where(eq(tournamentMatches.sessionId, openLobby.id))
+        .limit(1)
       expect(link).toMatchObject({ status: 'reported', winnerId: 'p1' })
-    }
-    finally {
+    } finally {
       sqlite.close()
     }
   })
@@ -1280,13 +1723,15 @@ describe('SessionDO open session commands', () => {
       slots: ['p1', null],
     })
 
-    await room.fetch(sessionRequest('/commands/create-from-lobby', {
-      method: 'POST',
-      body: JSON.stringify({
-        lobby: openLobby,
-        queueEntries: [{ playerId: 'p1', displayName: 'Player One', avatarUrl: null, joinedAt: 10 }],
+    await room.fetch(
+      sessionRequest('/commands/create-from-lobby', {
+        method: 'POST',
+        body: JSON.stringify({
+          lobby: openLobby,
+          queueEntries: [{ playerId: 'p1', displayName: 'Player One', avatarUrl: null, joinedAt: 10 }],
+        }),
       }),
-    }))
+    )
 
     const configResponse = await openLobbyCommand(room, {
       type: 'set-draft-config',
@@ -1298,58 +1743,66 @@ describe('SessionDO open session commands', () => {
     expect(configResponse.record.updatedAt).toBe(20)
     expect(configResponse.record.config.pickTimerSeconds).toBe(45)
 
-    const staleRawResponse = await room.fetch(sessionRequest('/commands/open-lobby', {
-      method: 'POST',
-      body: JSON.stringify({
-        type: 'set-steam-lobby-link',
-        expectedVersion: 1,
-        now: 30,
-        steamLobbyLink: 'steam://join/stale',
+    const staleRawResponse = await room.fetch(
+      sessionRequest('/commands/open-lobby', {
+        method: 'POST',
+        body: JSON.stringify({
+          type: 'set-steam-lobby-link',
+          expectedVersion: 1,
+          now: 30,
+          steamLobbyLink: 'steam://join/stale',
+        }),
       }),
-    }))
+    )
     expect(staleRawResponse.status).toBe(409)
-    expect((await staleRawResponse.json() as any).error).toContain('Session version is stale')
+    expect(((await staleRawResponse.json()) as any).error).toContain('Session version is stale')
     const staleRecord = await getSessionRecordBody(room)
     expect(staleRecord.version).toBe(2)
     expect(staleRecord.projectionState.steamLobbyLink).toBeNull()
 
-    const futureRawResponse = await room.fetch(sessionRequest('/commands/open-lobby', {
-      method: 'POST',
-      body: JSON.stringify({
-        type: 'set-steam-lobby-link',
-        expectedVersion: 99,
-        now: 30,
-        steamLobbyLink: 'steam://join/future',
+    const futureRawResponse = await room.fetch(
+      sessionRequest('/commands/open-lobby', {
+        method: 'POST',
+        body: JSON.stringify({
+          type: 'set-steam-lobby-link',
+          expectedVersion: 99,
+          now: 30,
+          steamLobbyLink: 'steam://join/future',
+        }),
       }),
-    }))
+    )
     expect(futureRawResponse.status).toBe(409)
-    expect((await futureRawResponse.json() as any).error).toContain('Session version is mismatched')
+    expect(((await futureRawResponse.json()) as any).error).toContain('Session version is mismatched')
     const futureRecord = await getSessionRecordBody(room)
     expect(futureRecord.version).toBe(2)
     expect(futureRecord.projectionState.steamLobbyLink).toBeNull()
 
-    const projectionStaleRawResponse = await room.fetch(sessionRequest('/commands/session-projection', {
-      method: 'POST',
-      body: JSON.stringify({
-        type: 'set-steam-lobby-link',
-        expectedVersion: 1,
-        now: 30,
-        steamLobbyLink: 'steam://join/stale',
+    const projectionStaleRawResponse = await room.fetch(
+      sessionRequest('/commands/session-projection', {
+        method: 'POST',
+        body: JSON.stringify({
+          type: 'set-steam-lobby-link',
+          expectedVersion: 1,
+          now: 30,
+          steamLobbyLink: 'steam://join/stale',
+        }),
       }),
-    }))
+    )
     expect(projectionStaleRawResponse.status).toBe(409)
 
-    const projectionFutureRawResponse = await room.fetch(sessionRequest('/commands/session-projection', {
-      method: 'POST',
-      body: JSON.stringify({
-        type: 'set-steam-lobby-link',
-        expectedVersion: 99,
-        now: 30,
-        steamLobbyLink: 'steam://join/future',
+    const projectionFutureRawResponse = await room.fetch(
+      sessionRequest('/commands/session-projection', {
+        method: 'POST',
+        body: JSON.stringify({
+          type: 'set-steam-lobby-link',
+          expectedVersion: 99,
+          now: 30,
+          steamLobbyLink: 'steam://join/future',
+        }),
       }),
-    }))
+    )
     expect(projectionFutureRawResponse.status).toBe(409)
-    expect((await projectionFutureRawResponse.json() as any).error).toContain('Session version is mismatched')
+    expect(((await projectionFutureRawResponse.json()) as any).error).toContain('Session version is mismatched')
 
     const noOpResponse = await openLobbyCommand(room, {
       type: 'set-steam-lobby-link',
@@ -1427,7 +1880,10 @@ describe('SessionDO open session commands', () => {
   test('draft start retries repair match creation after canonical draft commit', async () => {
     const { db, sqlite } = await createTestDatabase()
     const kv = createTestKv()
-    const d1 = createFailingQueryD1(createSqliteD1Database(sqlite), query => query.toLowerCase().includes('insert into') && query.toLowerCase().includes('matches'))
+    const d1 = createFailingQueryD1(
+      createSqliteD1Database(sqlite),
+      query => query.toLowerCase().includes('insert into') && query.toLowerCase().includes('matches'),
+    )
     const originalConsoleWarn = console.warn
     const originalRandom = Math.random
     console.warn = (() => {}) as typeof console.warn
@@ -1448,10 +1904,12 @@ describe('SessionDO open session commands', () => {
 
       Math.random = () => 0
       d1.failNextMatchingQuery()
-      const failedStart = await room.fetch(sessionRequest('/commands/start-draft', {
-        method: 'POST',
-        body: JSON.stringify({ hostId: 'p1', now: 20 }),
-      }))
+      const failedStart = await room.fetch(
+        sessionRequest('/commands/start-draft', {
+          method: 'POST',
+          body: JSON.stringify({ hostId: 'p1', now: 20 }),
+        }),
+      )
       expect(failedStart.status).toBe(503)
       const pending = await getSessionRecordBody(room)
       expect(pending.phase).toBe('draft')
@@ -1467,10 +1925,13 @@ describe('SessionDO open session commands', () => {
       expect(record.draftStartSync).toBeNull()
       expect(record.roster.slots).toEqual(['p2', 'p1'])
       expect(await db.select().from(matches).where(eq(matches.id, openLobby.id))).toHaveLength(1)
-      const [directoryRow] = await db.select().from(sessionDirectory).where(eq(sessionDirectory.sessionId, openLobby.id)).limit(1)
+      const [directoryRow] = await db
+        .select()
+        .from(sessionDirectory)
+        .where(eq(sessionDirectory.sessionId, openLobby.id))
+        .limit(1)
       expect(JSON.parse(directoryRow!.rosterJson).slots).toEqual(['p2', 'p1'])
-    }
-    finally {
+    } finally {
       console.warn = originalConsoleWarn
       Math.random = originalRandom
       sqlite.close()
@@ -1480,7 +1941,10 @@ describe('SessionDO open session commands', () => {
   test('selected draft socket connect repairs pending draft start sync', async () => {
     const { db, sqlite } = await createTestDatabase()
     const kv = createTestKv()
-    const d1 = createFailingQueryD1(createSqliteD1Database(sqlite), query => query.toLowerCase().includes('insert into') && query.toLowerCase().includes('matches'))
+    const d1 = createFailingQueryD1(
+      createSqliteD1Database(sqlite),
+      query => query.toLowerCase().includes('insert into') && query.toLowerCase().includes('matches'),
+    )
     const originalConsoleWarn = console.warn
     console.warn = (() => {}) as typeof console.warn
     const room = new SessionDO(createFakeDurableObjectState(), {
@@ -1505,10 +1969,12 @@ describe('SessionDO open session commands', () => {
       ])
 
       d1.failNextMatchingQuery()
-      const failedStart = await room.fetch(sessionRequest('/commands/start-draft', {
-        method: 'POST',
-        body: JSON.stringify({ hostId: 'p1', now: 20 }),
-      }))
+      const failedStart = await room.fetch(
+        sessionRequest('/commands/start-draft', {
+          method: 'POST',
+          body: JSON.stringify({ hostId: 'p1', now: 20 }),
+        }),
+      )
       expect(failedStart.status).toBe(503)
       expect((await getSessionRecordBody(room)).draftStartSync).toMatchObject({ attempts: 1 })
       expect(await db.select().from(matches).where(eq(matches.id, openLobby.id))).toHaveLength(0)
@@ -1526,8 +1992,7 @@ describe('SessionDO open session commands', () => {
       })
       expect((await getSessionRecordBody(room)).draftStartSync).toBeNull()
       expect(await db.select().from(matches).where(eq(matches.id, openLobby.id))).toHaveLength(1)
-    }
-    finally {
+    } finally {
       console.warn = originalConsoleWarn
       sqlite.close()
     }
@@ -1537,7 +2002,7 @@ describe('SessionDO open session commands', () => {
     const { sqlite } = await createTestDatabase()
     const kv = createTestKv()
     const d1 = createSqliteD1Database(sqlite)
-    const env: { DB?: D1Database, KV?: KVNamespace } = { DB: d1, KV: kv }
+    const env: { DB?: D1Database; KV?: KVNamespace } = { DB: d1, KV: kv }
     const room = new SessionDO(createFakeDurableObjectState(), env as any)
     const openLobby = buildLobby({
       memberPlayerIds: ['p1', 'p2'],
@@ -1552,26 +2017,37 @@ describe('SessionDO open session commands', () => {
         { playerId: 'p2', displayName: 'Player Two', avatarUrl: null, joinedAt: 11 },
       ])
       const started = await startDraft(room, { hostId: 'p1', now: 20 })
-      const newerPayload = { ...buildCompletePayload(openLobby.id, started.seats), eventId: `${openLobby.id}:complete:2`, eventSequence: 2 }
-      const olderPayload = { ...buildCompletePayload(openLobby.id, started.seats), eventId: `${openLobby.id}:complete:1`, eventSequence: 1 }
+      const newerPayload = {
+        ...buildCompletePayload(openLobby.id, started.seats),
+        eventId: `${openLobby.id}:complete:2`,
+        eventSequence: 2,
+      }
+      const olderPayload = {
+        ...buildCompletePayload(openLobby.id, started.seats),
+        eventId: `${openLobby.id}:complete:1`,
+        eventSequence: 1,
+      }
 
       env.DB = undefined
-      const deferred = await room.fetch(sessionRequest('/commands/draft-lifecycle-sync', {
-        method: 'POST',
-        body: JSON.stringify(newerPayload),
-      }))
+      const deferred = await room.fetch(
+        sessionRequest('/commands/draft-lifecycle-sync', {
+          method: 'POST',
+          body: JSON.stringify(newerPayload),
+        }),
+      )
       expect(deferred.status).toBe(503)
 
-      const ignored = await room.fetch(sessionRequest('/commands/draft-lifecycle-sync', {
-        method: 'POST',
-        body: JSON.stringify(olderPayload),
-      }))
+      const ignored = await room.fetch(
+        sessionRequest('/commands/draft-lifecycle-sync', {
+          method: 'POST',
+          body: JSON.stringify(olderPayload),
+        }),
+      )
       expect(ignored.status).toBe(200)
-      const body = await ignored.json() as any
+      const body = (await ignored.json()) as any
       expect(body.ignored).toBe(true)
       expect((await getSessionRecordBody(room)).lifecycleSync?.payload.eventSequence).toBe(2)
-    }
-    finally {
+    } finally {
       console.warn = originalConsoleWarn
       sqlite.close()
     }
@@ -1595,24 +2071,27 @@ describe('SessionDO open session commands', () => {
         { playerId: 'p2', displayName: 'Player Two', avatarUrl: null, joinedAt: 11 },
       ])
       await startDraft(room, { hostId: 'p1', now: 20 })
-      const completed = await room.fetch(sessionRequest('/commands/draft-lifecycle', {
-        method: 'POST',
-        body: JSON.stringify({ type: 'draft-completed', opensSwapWindow: false, at: 30 }),
-      }))
+      const completed = await room.fetch(
+        sessionRequest('/commands/draft-lifecycle', {
+          method: 'POST',
+          body: JSON.stringify({ type: 'draft-completed', opensSwapWindow: false, at: 30 }),
+        }),
+      )
       expect(completed.status).toBe(200)
       await db.delete(matchParticipants).where(eq(matchParticipants.matchId, openLobby.id))
       await db.delete(matchBans).where(eq(matchBans.matchId, openLobby.id))
       await db.delete(matches).where(eq(matches.id, openLobby.id))
 
-      const missing = await room.fetch(sessionRequest('/commands/session-lifecycle', {
-        method: 'POST',
-        body: JSON.stringify({ type: 'mark-reported', matchId: openLobby.id, at: 40 }),
-      }))
+      const missing = await room.fetch(
+        sessionRequest('/commands/session-lifecycle', {
+          method: 'POST',
+          body: JSON.stringify({ type: 'mark-reported', matchId: openLobby.id, at: 40 }),
+        }),
+      )
       expect(missing.status).toBe(409)
-      expect((await missing.json() as any).error).toContain('not found')
+      expect(((await missing.json()) as any).error).toContain('not found')
       expect((await getSessionRecordBody(room)).phase).toBe('active')
-    }
-    finally {
+    } finally {
       sqlite.close()
     }
   })
@@ -1630,7 +2109,7 @@ describe('SessionDO open session commands', () => {
       memberPlayerIds: ['p1', 'p2'],
       slots: ['p1', 'p2'],
     })
-    const requests: Array<{ method: string, url: string, contentType: string | null }> = []
+    const requests: Array<{ method: string; url: string; contentType: string | null }> = []
 
     globalThis.fetch = (async (input, init) => {
       const request = input instanceof Request ? input : new Request(input, init)
@@ -1640,7 +2119,9 @@ describe('SessionDO open session commands', () => {
         return new Response('{}', { headers: { 'Content-Type': 'application/json' } })
       }
       if (request.method === 'POST' && request.url.includes('/channels/tournament-archive/messages')) {
-        return new Response(JSON.stringify({ id: 'archive-message' }), { headers: { 'Content-Type': 'application/json' } })
+        return new Response(JSON.stringify({ id: 'archive-message' }), {
+          headers: { 'Content-Type': 'application/json' },
+        })
       }
       return new Response('unexpected request', { status: 500 })
     }) as typeof fetch
@@ -1657,56 +2138,75 @@ describe('SessionDO open session commands', () => {
       await db.update(matchParticipants).set({ civId: null, placement: 1 }).where(eq(matchParticipants.playerId, 'p1'))
       await db.update(matchParticipants).set({ civId: null, placement: 2 }).where(eq(matchParticipants.playerId, 'p2'))
 
-      const response = await room.fetch(sessionRequest('/commands/reported-discord-sync', {
-        method: 'POST',
-        body: JSON.stringify({ matchId: openLobby.id }),
-      }))
+      const response = await room.fetch(
+        sessionRequest('/commands/reported-discord-sync', {
+          method: 'POST',
+          body: JSON.stringify({ matchId: openLobby.id }),
+        }),
+      )
 
       expect(response.status).toBe(200)
       expect(requests).toEqual([
-        expect.objectContaining({ method: 'PATCH', url: 'https://discord.com/api/v10/channels/channel-1/messages/message-1' }),
-        expect.objectContaining({ method: 'POST', url: 'https://discord.com/api/v10/channels/tournament-archive/messages' }),
+        expect.objectContaining({
+          method: 'PATCH',
+          url: 'https://discord.com/api/v10/channels/channel-1/messages/message-1',
+        }),
+        expect.objectContaining({
+          method: 'POST',
+          url: 'https://discord.com/api/v10/channels/tournament-archive/messages',
+        }),
       ])
       expect(requests.every(request => request.contentType?.startsWith('multipart/form-data'))).toBe(true)
-    }
-    finally {
+    } finally {
       sqlite.close()
     }
   })
 })
 
 async function openLobbyCommand(room: SessionDO, command: unknown): Promise<any> {
-  const response = await room.fetch(sessionRequest('/commands/open-lobby', {
-    method: 'POST',
-    body: JSON.stringify(command),
-  }))
+  const response = await room.fetch(
+    sessionRequest('/commands/open-lobby', {
+      method: 'POST',
+      body: JSON.stringify(command),
+    }),
+  )
   expect(response.status).toBe(200)
   return await response.json()
 }
 
-async function createSessionFromLobby(room: SessionDO, lobby: ReturnType<typeof buildLobby>, queueEntries: unknown[]): Promise<any> {
-  const response = await room.fetch(sessionRequest('/commands/create-from-lobby', {
-    method: 'POST',
-    body: JSON.stringify({ lobby, queueEntries }),
-  }))
+async function createSessionFromLobby(
+  room: SessionDO,
+  lobby: ReturnType<typeof buildLobby>,
+  queueEntries: unknown[],
+): Promise<any> {
+  const response = await room.fetch(
+    sessionRequest('/commands/create-from-lobby', {
+      method: 'POST',
+      body: JSON.stringify({ lobby, queueEntries }),
+    }),
+  )
   expect(response.status).toBe(200)
   return await response.json()
 }
 
 async function startDraft(room: SessionDO, command: unknown): Promise<any> {
-  const response = await room.fetch(sessionRequest('/commands/start-draft', {
-    method: 'POST',
-    body: JSON.stringify(command),
-  }))
+  const response = await room.fetch(
+    sessionRequest('/commands/start-draft', {
+      method: 'POST',
+      body: JSON.stringify(command),
+    }),
+  )
   expect(response.status).toBe(200)
   return await response.json()
 }
 
 async function sessionLifecycleCommand(room: SessionDO, command: unknown): Promise<any> {
-  const response = await room.fetch(sessionRequest('/commands/session-lifecycle', {
-    method: 'POST',
-    body: JSON.stringify(command),
-  }))
+  const response = await room.fetch(
+    sessionRequest('/commands/session-lifecycle', {
+      method: 'POST',
+      body: JSON.stringify(command),
+    }),
+  )
   expect(response.status).toBe(200)
   return await response.json()
 }
@@ -1714,7 +2214,7 @@ async function sessionLifecycleCommand(room: SessionDO, command: unknown): Promi
 async function getSessionRecordBody(room: SessionDO): Promise<any> {
   const response = await room.fetch(sessionRequest('/record'))
   expect(response.status).toBe(200)
-  const body = await response.json() as any
+  const body = (await response.json()) as any
   return body.record
 }
 
@@ -1957,7 +2457,7 @@ function createFakeDurableObjectState(): FakeDurableObjectState {
   return createFakeDurableObjectStateWithStorage().state
 }
 
-function createFakeDurableObjectStateWithStorage(): { state: FakeDurableObjectState, storage: Map<string, unknown> } {
+function createFakeDurableObjectStateWithStorage(): { state: FakeDurableObjectState; storage: Map<string, unknown> } {
   const storage = new Map<string, unknown>()
   const webSockets: WebSocket[] = []
   let alarmAt: number | null = null
@@ -2009,7 +2509,7 @@ function createFakeConnection() {
   const messages: any[] = []
   let attachment: unknown = null
   let connectionState: unknown = null
-  let closed: { code: number, reason: string } | null = null
+  let closed: { code: number; reason: string } | null = null
   let readyState = 1
   return {
     messages,

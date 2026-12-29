@@ -1,8 +1,16 @@
-import type { DraftState } from '@civup/game'
 import type { RoomRecord } from '../../src/session-runtime/draft-room-domain.ts'
 import type { DraftRuntimeEnv } from '../../src/session-runtime/draft-room.ts'
-import { CIV_BLITZ_CATEGORIES, createDraft, draftFormatMap, getCivBlitzRegistry, isDraftError, processDraftInput } from '@civup/game'
+import type { DraftState, MapVotePick, MapVoteSnapshot } from '@civup/game'
 import { describe, expect, test } from 'bun:test'
+import {
+  CIV_BLITZ_CATEGORIES,
+  createDraft,
+  draftFormatMap,
+  getCivBlitzRegistry,
+  isDraftError,
+  processDraftInput,
+  resolveMapVoteWinner,
+} from '@civup/game'
 import { createRoomRecord, ROOM_RECORD_KEY } from '../../src/session-runtime/draft-room-domain.ts'
 import { censorDraftStateForSeat, SessionDraftRuntime } from '../../src/session-runtime/draft-room.ts'
 import { EMPTY_STORED_MAP_VOTE_STATE } from '../../src/session-runtime/map-vote-room-state.ts'
@@ -14,7 +22,7 @@ class TestStorage {
   constructor(private room: RoomRecord | null) {}
 
   async get<T>(key: string): Promise<T | undefined> {
-    return key === ROOM_RECORD_KEY && this.room ? this.room as T : undefined
+    return key === ROOM_RECORD_KEY && this.room ? (this.room as T) : undefined
   }
 
   async put(key: string, value: unknown): Promise<void> {
@@ -34,17 +42,24 @@ class TestSessionDraftRuntime extends SessionDraftRuntime<DraftRuntimeEnv> {
   readonly waitUntilPromises: Promise<unknown>[]
   readonly sleepDelays: number[] = []
 
-  constructor(storage: TestStorage, env: DraftRuntimeEnv = {}) {
+  constructor(storage: TestStorage, env: DraftRuntimeEnv = {}, sockets: WebSocket[] = []) {
     const waitUntilPromises: Promise<unknown>[] = []
-    super({
-      storage,
-      waitUntil: (promise: Promise<unknown>) => {
-        waitUntilPromises.push(promise)
-        void promise.catch(() => {})
-      },
-      getWebSockets: () => [],
-    } as unknown as DurableObjectState, env)
+    super(
+      {
+        storage,
+        waitUntil: (promise: Promise<unknown>) => {
+          waitUntilPromises.push(promise)
+          void promise.catch(() => {})
+        },
+        getWebSockets: () => sockets,
+      } as unknown as DurableObjectState,
+      env,
+    )
     this.waitUntilPromises = waitUntilPromises
+  }
+
+  initialize(config: RoomRecord['config']) {
+    return this.initializeDraftRuntime(config)
   }
 
   async runAlarm(now: number): Promise<boolean> {
@@ -69,13 +84,227 @@ class TestSessionDraftRuntime extends SessionDraftRuntime<DraftRuntimeEnv> {
   }
 }
 
+describe('map voting previews', () => {
+  for (const formatId of ['default-2v2-visible-bans', 'default-ffa']) {
+    test(`sends live ballots only to teammates in ${formatId}`, async () => {
+      const format = draftFormatMap.get(formatId)!
+      const seats = Array.from({ length: 4 }, (_, i) => ({
+        playerId: `p${i}`,
+        displayName: `Player ${i}`,
+        team: format.gameMode === 'ffa' ? undefined : i % 2,
+      }))
+      const civPool = Array.from({ length: 20 }, (_, i) => `leader-${i}`)
+      const config = { matchId: 'votes', hostId: 'p0', formatId, seats, civPool, mapVoteEnabled: true }
+      const state = createDraft(config.matchId, format, seats, civPool)
+      const sockets = [...seats.map(seat => seat.playerId), 'observer'].map(playerId =>
+        createFakeSessionWebSocket({
+          id: playerId,
+          playerId,
+          sessionId: config.matchId,
+          kind: 'draft',
+          connectedAt: 1,
+        }),
+      )
+      const room = createRoomRecord(config, state, {
+        ...EMPTY_STORED_MAP_VOTE_STATE,
+        enabled: true,
+        phase: 'voting',
+        endsAt: Date.now() + 90_000,
+      })
+      const runtime = new TestSessionDraftRuntime(
+        new TestStorage(room),
+        {},
+        sockets.map(socket => socket.connection),
+      )
+      const select = async (maps: MapVotePick[]) => {
+        await runtime.webSocketMessage(
+          sockets[0]!.connection,
+          JSON.stringify({ type: 'map-vote-selection', selection: { maps }, requestId: 17 }),
+        )
+        return sockets.map((socket, index) => {
+          const message = socket.messages.pop() as { type: string; mapVote: MapVoteSnapshot; mapVoteRequestId?: number }
+          expect(message.type).toBe('update')
+          expect(message.mapVoteRequestId).toBe(index === 0 ? 17 : undefined)
+          return message.mapVote
+        })
+      }
+      const picks: MapVotePick[] = [
+        { map: 'pangaea', position: 'east-vs-west' },
+        { map: 'lakes', position: 'close-teammates' },
+      ]
+      const updates = await select(picks)
+      expect(updates[0]!.selection?.maps.map(pick => pick.map)).toEqual(['pangaea', 'lakes'])
+      expect(updates[0]!.teammatePicks).toBeUndefined()
+      expect(updates[2]!.teammatePicks).toEqual(format.gameMode === 'ffa' ? undefined : { 0: picks })
+      for (const index of [1, 3, 4]) {
+        expect(updates[index]!.teammatePicks).toBeUndefined()
+        expect(updates[index]!.selection?.maps ?? []).toEqual([])
+        expect(updates[index]!.revealedVotes).toBeNull()
+      }
+      const changed: MapVotePick[] = [{ map: 'pangaea', position: 'standard' }]
+      expect((await select(changed))[2]!.teammatePicks).toEqual(format.gameMode === 'ffa' ? undefined : { 0: changed })
+      for (const snapshot of await select([])) expect(snapshot.teammatePicks).toBeUndefined()
+      await runtime.webSocketMessage(
+        sockets[0]!.connection,
+        JSON.stringify({ type: 'map-vote-selection', selection: null, requestId: 18 }),
+      )
+      expect(sockets[0]!.messages.pop()).toMatchObject({ type: 'error', mapVoteRequestId: 18 })
+      expect(sockets.slice(1).every(socket => !socket.messages.length)).toBe(true)
+    })
+  }
+})
+
 describe('draft runtime alarm recovery', () => {
+  test('applies custom timers to the configured ban steps and starts at picks with zero bans', async () => {
+    for (const banCount of [0, 5]) {
+      const runtime = new TestSessionDraftRuntime(new TestStorage(null))
+      const room = await runtime.initialize({
+        matchId: 'ban-count',
+        hostId: 'p1',
+        formatId: 'default-2v2-blind-pick',
+        seats: Array.from({ length: 4 }, (_, i) => ({
+          playerId: `p${i + 1}`,
+          displayName: `Player ${i}`,
+          team: i % 2,
+        })),
+        civPool: Array.from({ length: 14 }, (_, i) => `leader-${i}`),
+        banCount,
+        timerConfig: { banTimerSeconds: 35, pickTimerSeconds: 70 },
+      })
+      expect(room.state.steps.map(step => [step.action, step.count, step.timer])).toEqual([
+        ...(banCount ? [['ban', 5, 35]] : []),
+        ['pick', 1, 70],
+      ])
+    }
+  })
+
+  test('changing or resetting timers preserves the ban allowance of rooms created without a ban count', async () => {
+    for (const [formatId, banCount] of [
+      ['default-ffa', 2],
+      ['default-2v2-visible-bans', 4],
+      ['default-1v1', 0],
+    ] as const) {
+      const format = draftFormatMap.get(formatId)!
+      const seats = Array.from({ length: format.gameMode === '1v1' ? 2 : 4 }, (_, i) => ({
+        playerId: `p${i + 1}`,
+        displayName: `Player ${i + 1}`,
+        team: format.gameMode === 'ffa' ? undefined : i % 2,
+      }))
+      const civPool = Array.from({ length: 20 }, (_, i) => `leader-${i}`)
+      const config = { matchId: 'legacy-timers', hostId: 'p1', formatId, seats, civPool }
+      const state = createDraft(config.matchId, format, seats, civPool, { banCount })
+      const storage = new TestStorage(createRoomRecord(config, state, EMPTY_STORED_MAP_VOTE_STATE))
+      const socket = createFakeSessionWebSocket({
+        id: 'legacy-host',
+        sessionId: config.matchId,
+        playerId: config.hostId,
+        kind: 'draft',
+        connectedAt: 1,
+      })
+      for (const timer of [35, null]) {
+        const runtime = new TestSessionDraftRuntime(storage)
+        await runtime.webSocketMessage(
+          socket.connection,
+          JSON.stringify({ type: 'config', banTimerSeconds: timer, pickTimerSeconds: timer }),
+        )
+        const updated = (await runtime.readRoom())!.state.steps
+        expect(updated.filter(step => step.action === 'ban')).toEqual(
+          state.steps.filter(step => step.action === 'ban').map(step => ({ ...step, timer: timer ?? step.timer })),
+        )
+        expect(updated.find(step => step.action === 'pick')?.timer).toBe(
+          timer ?? state.steps.find(step => step.action === 'pick')!.timer,
+        )
+      }
+    }
+  })
+
+  test('allows a pending map vote, then revalidates its concrete result before drafting', async () => {
+    const format = draftFormatMap.get('default-1v1')!
+    const seats = [
+      { playerId: 'p1', displayName: 'Player One' },
+      { playerId: 'p2', displayName: 'Player Two' },
+    ]
+    const state = createDraft('settings-vote', format, seats, ['civ-1', 'civ-2', 'civ-3', 'civ-4'])
+    const config = {
+      matchId: state.matchId,
+      hostId: 'p1',
+      formatId: format.id,
+      seats,
+      civPool: state.availableCivIds,
+      mapVoteEnabled: true,
+      gameSettings: {
+        schemaVersion: 1 as const,
+        policyVersion: 1 as const,
+        revision: 1,
+        playType: 'ranked' as const,
+        ruleset: 'standard' as const,
+        values: { mapType: 'random' as const, mapScript: 'random' as const },
+      },
+    }
+    const socket = () =>
+      createFakeSessionWebSocket({
+        id: 'conn-p1',
+        sessionId: state.matchId,
+        playerId: 'p1',
+        kind: 'draft',
+        connectedAt: 1,
+      })
+    const pending = new TestSessionDraftRuntime(
+      new TestStorage(createRoomRecord(config, state, { ...EMPTY_STORED_MAP_VOTE_STATE, enabled: true })),
+    )
+    await pending.webSocketMessage(socket().connection, JSON.stringify({ type: 'start' }))
+    expect((await pending.readRoom())?.mapVote.phase).toBe('voting')
+    expect((await pending.readRoom())?.state.status).toBe('waiting')
+    await pending.webSocketMessage(
+      socket().connection,
+      JSON.stringify({
+        type: 'map-vote-selection',
+        selection: {
+          maps: [
+            { map: 'lakes', position: 'close-teammates' },
+            { map: 'pangaea', position: 'east-vs-west' },
+          ],
+        },
+      }),
+    )
+    expect((await pending.readRoom())?.mapVote.selections[0]?.maps).toEqual([
+      { map: 'lakes', position: 'standard' },
+      { map: 'pangaea', position: 'east-vs-west' },
+    ])
+    const result = resolveMapVoteWinner([{ maps: ['lakes'] }], () => 0)
+    for (const mapType of ['standard', 'east-vs-west'] as const) {
+      const runtime = new TestSessionDraftRuntime(
+        new TestStorage(
+          createRoomRecord(config, state, {
+            ...EMPTY_STORED_MAP_VOTE_STATE,
+            enabled: true,
+            phase: 'done',
+            result: { ...result, mapType },
+          }),
+        ),
+      )
+      const connection = socket()
+      await runtime.webSocketMessage(connection.connection, JSON.stringify({ type: 'start' }))
+      expect((await runtime.readRoom())?.state.status).toBe(mapType === 'standard' ? 'active' : 'waiting')
+      if (mapType === 'east-vs-west') expect(connection.messages.some(message => message.type === 'error')).toBe(true)
+    }
+  })
   test('censors blind-pick submissions to opponents but not teammates', () => {
     const state: DraftState = {
       matchId: 'blind-pick-censor-test',
       formatId: 'default-2v2-blind-pick',
       currentStepIndex: 0,
-      steps: [{ action: 'pick', seats: 'all', count: 1, timer: 60, blind: true, blindPickRound: 0, fallbackPickOrder: [0, 1, 2, 3] }],
+      steps: [
+        {
+          action: 'pick',
+          seats: 'all',
+          count: 1,
+          timer: 60,
+          blind: true,
+          blindPickRound: 0,
+          fallbackPickOrder: [0, 1, 2, 3],
+        },
+      ],
       seats: [
         { playerId: 'a1', displayName: 'A1', team: 0 },
         { playerId: 'b1', displayName: 'B1', team: 1 },
@@ -167,7 +396,18 @@ describe('draft runtime alarm recovery', () => {
       matchId: 'civblitz-censor-test',
       formatId: 'civblitz-2v2',
       currentStepIndex: 0,
-      steps: [{ action: 'pick', seats: 'all', count: 1, timer: 60, blind: true, blindPickRound: 0, civBlitz: true, civBlitzCategories: ['unit'] }],
+      steps: [
+        {
+          action: 'pick',
+          seats: 'all',
+          count: 1,
+          timer: 60,
+          blind: true,
+          blindPickRound: 0,
+          civBlitz: true,
+          civBlitzCategories: ['unit'],
+        },
+      ],
       seats: [
         { playerId: 'a1', displayName: 'A1', team: 0 },
         { playerId: 'b1', displayName: 'B1', team: 1 },
@@ -231,17 +471,27 @@ describe('draft runtime alarm recovery', () => {
       { playerId: 'bot:p2', displayName: 'Debug Bot' },
     ]
     const state = createDraft('debug-bot-match', format, seats, ['civ-1', 'civ-2', 'civ-3', 'civ-4'])
-    const room = createRoomRecord({
-      matchId: 'debug-bot-match',
-      hostId: 'p1',
-      formatId: format.id,
-      seats,
-      civPool: ['civ-1', 'civ-2', 'civ-3', 'civ-4'],
-    }, state, EMPTY_STORED_MAP_VOTE_STATE)
+    const room = createRoomRecord(
+      {
+        matchId: 'debug-bot-match',
+        hostId: 'p1',
+        formatId: format.id,
+        seats,
+        civPool: ['civ-1', 'civ-2', 'civ-3', 'civ-4'],
+      },
+      state,
+      EMPTY_STORED_MAP_VOTE_STATE,
+    )
     const runtime = new TestSessionDraftRuntime(new TestStorage(room))
     expect(runtime.debugActionsEnabledForTest()).toBe(false)
 
-    const socket = createFakeSessionWebSocket({ id: 'conn-p1', sessionId: 'debug-bot-match', playerId: 'p1', kind: 'draft', connectedAt: 1 })
+    const socket = createFakeSessionWebSocket({
+      id: 'conn-p1',
+      sessionId: 'debug-bot-match',
+      playerId: 'p1',
+      kind: 'draft',
+      connectedAt: 1,
+    })
 
     await runtime.webSocketMessage(socket.connection, JSON.stringify({ type: 'start' }))
 
@@ -266,18 +516,28 @@ describe('draft runtime alarm recovery', () => {
         random: () => 0,
       },
     })
-    const room = createRoomRecord({
-      matchId: 'debug-civblitz-bot-match',
-      hostId: 'p1',
-      formatId: format.id,
-      seats,
-      civPool: ['rome-trajan'],
-      civBlitz: true,
-      civBlitzOptionCount: 4,
-      civBlitzExcludeBbgExpanded: true,
-    }, state, EMPTY_STORED_MAP_VOTE_STATE)
+    const room = createRoomRecord(
+      {
+        matchId: 'debug-civblitz-bot-match',
+        hostId: 'p1',
+        formatId: format.id,
+        seats,
+        civPool: ['rome-trajan'],
+        civBlitz: true,
+        civBlitzOptionCount: 4,
+        civBlitzExcludeBbgExpanded: true,
+      },
+      state,
+      EMPTY_STORED_MAP_VOTE_STATE,
+    )
     const runtime = new TestSessionDraftRuntime(new TestStorage(room), { ENABLE_DEBUG_LOBBY_FILL: '1' })
-    const socket = createFakeSessionWebSocket({ id: 'conn-p1', sessionId: 'debug-civblitz-bot-match', playerId: 'p1', kind: 'draft', connectedAt: 1 })
+    const socket = createFakeSessionWebSocket({
+      id: 'conn-p1',
+      sessionId: 'debug-civblitz-bot-match',
+      playerId: 'p1',
+      kind: 'draft',
+      connectedAt: 1,
+    })
 
     await runtime.webSocketMessage(socket.connection, JSON.stringify({ type: 'start' }))
     await Promise.all(runtime.waitUntilPromises)
@@ -306,17 +566,24 @@ describe('draft runtime alarm recovery', () => {
       currentStepIndex: 1,
       submissions: { 0: ['civ-1'] },
     }
-    const room = createRoomRecord({
-      matchId: 'debug-blind-team-pick-match',
-      hostId: 'a1',
-      formatId: format.id,
-      seats,
-      civPool: ['civ-1', 'civ-2', 'civ-3'],
-    }, state, EMPTY_STORED_MAP_VOTE_STATE)
+    const room = createRoomRecord(
+      {
+        matchId: 'debug-blind-team-pick-match',
+        hostId: 'a1',
+        formatId: format.id,
+        seats,
+        civPool: ['civ-1', 'civ-2', 'civ-3'],
+      },
+      state,
+      EMPTY_STORED_MAP_VOTE_STATE,
+    )
     const runtime = new TestSessionDraftRuntime(new TestStorage(room), { ENABLE_DEBUG_LOBBY_FILL: '1' })
 
-    await (runtime as unknown as { runDebugActiveBotAction: (stepIndex: number, seatIndex: number, blindBans: boolean) => Promise<void> })
-      .runDebugActiveBotAction(1, 2, format.blindBans)
+    await (
+      runtime as unknown as {
+        runDebugActiveBotAction: (stepIndex: number, seatIndex: number, blindBans: boolean) => Promise<void>
+      }
+    ).runDebugActiveBotAction(1, 2, format.blindBans)
 
     const nextRoom = await runtime.readRoom()
     expect(nextRoom?.state.submissions[2]).toEqual(['civ-2'])
@@ -331,7 +598,9 @@ describe('draft runtime alarm recovery', () => {
     expect(format).toBeDefined()
     if (!format) return
 
-    const started = processDraftInput(createDraft('match-red-death-timeout', format, seats, ['civ-1']), { type: 'START' })
+    const started = processDraftInput(createDraft('match-red-death-timeout', format, seats, ['civ-1']), {
+      type: 'START',
+    })
     expect(isDraftError(started)).toBe(false)
     if (isDraftError(started)) return
 
@@ -340,22 +609,29 @@ describe('draft runtime alarm recovery', () => {
       availableCivIds: [],
       dealtCivIds: ['civ-1'],
     }
-    const room = createRoomRecord({
-      matchId: 'match-red-death-timeout',
-      hostId: 'p1',
-      formatId: 'red-death-1v1',
-      seats,
-      civPool: ['civ-1'],
-    }, state, EMPTY_STORED_MAP_VOTE_STATE, {
-      timerEndsAt: 100,
-      alarmStepIndex: state.currentStepIndex,
-    })
+    const room = createRoomRecord(
+      {
+        matchId: 'match-red-death-timeout',
+        hostId: 'p1',
+        formatId: 'red-death-1v1',
+        seats,
+        civPool: ['civ-1'],
+      },
+      state,
+      EMPTY_STORED_MAP_VOTE_STATE,
+      {
+        timerEndsAt: 100,
+        alarmStepIndex: state.currentStepIndex,
+      },
+    )
     const storage = new TestStorage(room)
     const runtime = new TestSessionDraftRuntime(storage)
     const errors: unknown[][] = []
     const originalConsoleError = console.error
     const originalConsoleLog = console.log
-    console.error = (...args: unknown[]) => { errors.push(args) }
+    console.error = (...args: unknown[]) => {
+      errors.push(args)
+    }
     console.log = () => {}
 
     try {
@@ -369,8 +645,7 @@ describe('draft runtime alarm recovery', () => {
       expect(nextRoom?.alarmStepIndex).toBe(-1)
       expect(storage.alarm).toBeNull()
       expect(errors.some(args => String(args[0]).includes('timeout resolution failed'))).toBe(true)
-    }
-    finally {
+    } finally {
       console.error = originalConsoleError
       console.log = originalConsoleLog
     }

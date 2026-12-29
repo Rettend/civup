@@ -1,6 +1,6 @@
 import type { Database } from '@civup/db'
-import { matches, sessionDirectory } from '@civup/db'
-import { and, asc, desc, eq, inArray, or } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, notExists, or } from 'drizzle-orm'
+import { heldMatchReports, matches, sessionDirectory } from '@civup/db'
 import { createChannelMessage, createDmChannel } from '../discord/index.ts'
 import { kvMget } from '../kv/batch.ts'
 import { getCompletedAtFromDraftData, getHostIdFromDraftData, getStoredGameModeContext } from './draft-data.ts'
@@ -42,7 +42,12 @@ export async function sendOverdueHostReportReminders(
       draftData: matches.draftData,
     })
     .from(matches)
-    .where(eq(matches.status, 'active'))
+    .where(
+      and(
+        eq(matches.status, 'active'),
+        notExists(db.select().from(heldMatchReports).where(eq(heldMatchReports.matchId, matches.id))),
+      ),
+    )
     .orderBy(asc(matches.createdAt), asc(matches.id))
 
   let attemptedCount = 0
@@ -68,8 +73,7 @@ export async function sendOverdueHostReportReminders(
       await sendReminderDm(token, hostId, buildReminderContent(pendingStage.introPrefix, gameContext.label, reportLink))
       await markReminderStagesThrough(kv, match.id, pendingStage.key)
       sentCount += 1
-    }
-    catch (error) {
+    } catch (error) {
       console.error(`[cron] Failed to send host report reminder for match ${match.id}:`, error)
     }
   }
@@ -82,9 +86,12 @@ async function resolvePendingReminderStage(
   matchId: string,
   elapsedMs: number,
 ): Promise<(typeof REPORT_REMINDER_STAGES)[number] | null> {
-  const reminderStates = await kvMget(kv, REPORT_REMINDER_STAGES.map(stage => ({
-    key: reminderKey(matchId, stage.key),
-  })))
+  const reminderStates = await kvMget(
+    kv,
+    REPORT_REMINDER_STAGES.map(stage => ({
+      key: reminderKey(matchId, stage.key),
+    })),
+  )
   let pendingStage: (typeof REPORT_REMINDER_STAGES)[number] | null = null
 
   for (let index = 0; index < REPORT_REMINDER_STAGES.length; index++) {
@@ -122,19 +129,19 @@ async function sendReminderDm(token: string, hostId: string, content: string): P
 }
 
 async function getMatchReportLink(db: Database, matchId: string): Promise<string | null> {
-  const [session] = await db.select({
-    guildId: sessionDirectory.guildId,
-    channelId: sessionDirectory.channelId,
-    messageId: sessionDirectory.messageId,
-  })
+  const [session] = await db
+    .select({
+      guildId: sessionDirectory.guildId,
+      channelId: sessionDirectory.channelId,
+      messageId: sessionDirectory.messageId,
+    })
     .from(sessionDirectory)
-    .where(and(
-      or(
-        eq(sessionDirectory.matchId, matchId),
-        eq(sessionDirectory.sessionId, matchId),
+    .where(
+      and(
+        or(eq(sessionDirectory.matchId, matchId), eq(sessionDirectory.sessionId, matchId)),
+        inArray(sessionDirectory.phase, ['draft', 'swap', 'active']),
       ),
-      inArray(sessionDirectory.phase, ['draft', 'swap', 'active']),
-    ))
+    )
     .orderBy(desc(sessionDirectory.updatedAt))
     .limit(1)
 

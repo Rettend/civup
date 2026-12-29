@@ -5,6 +5,7 @@ node_modules
 out
 dist
 *.tgz
+!/vendor/gau/dist/
 
 # code coverage
 coverage
@@ -26,9 +27,6 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 .dev.vars
 .prod.vars
 .prod.secrets
-.alternate.env
-.alternate.secrets
-.alternate.vars
 .*.vars
 .*.secrets
 !.env.example
@@ -36,7 +34,6 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 !.*.vars.example
 !.*.secrets.example
 /config/cloudflare-targets.local.json
-**/wrangler.alternate.*
 
 # Cloudflare Workers local secrets
 .dev.vars
@@ -51,6 +48,7 @@ cloudflared.dev.yml
 .eslintcache
 .cache
 *.tsbuildinfo
+/packages/i18n/project.inlang/cache/
 
 # IntelliJ based IDEs
 .idea
@@ -60,7 +58,7 @@ cloudflared.dev.yml
 
 # Internal documents and deployment-specific tools stay local.
 /docs/
-/alternate/
+/.local/
 /*.md
 !/AGENTS.md
 !/README.md
@@ -78,3 +76,9 @@ mods/installer/*.wixpdb
 # TEMP
 mods/preset_loader
 tmp/
+
+# Native build output and generated platform schemas
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+apps/desktop/desktop.local.json
+/packages/civup-native/target/

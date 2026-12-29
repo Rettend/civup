@@ -1,42 +1,217 @@
-import type { GameMode } from '@civup/game'
-import { divisionRankPolicies, divisionRankStates, matches, matchParticipants, playerRatingEvents, playerRatings, players, seasonPeakModeRanks, seasonPeakRanks, seasonRatingStates, seasons, tournamentMatches, tournaments } from '@civup/db'
-import { describe, expect, test } from 'bun:test'
-import { leaderStatsEmbed } from '../../src/embeds/leader-card.ts'
-import { formatModeStats, playerCardEmbed } from '../../src/embeds/player-card.ts'
 import type { PlayerRatingSummary, PlayerRankModeSummary } from '../../src/services/player/rank.ts'
+import type { GameMode } from '@civup/game'
+import { describe, expect, test } from 'bun:test'
+import {
+  divisionRankPolicies,
+  divisionRankStates,
+  matches,
+  matchParticipants,
+  playerRatingEvents,
+  playerRatings,
+  players,
+  seasonPeakModeRanks,
+  seasonPeakRanks,
+  seasonRatingStates,
+  seasons,
+  tournamentMatches,
+  tournaments,
+} from '@civup/db'
+import { leaderStatsEmbed } from '../../src/embeds/leader-card.ts'
+import { countFfaRatingWins, formatModeStats, playerCardEmbed } from '../../src/embeds/player-card.ts'
 import { playerLeadersEmbed } from '../../src/embeds/player-leaders.ts'
-import { rankEmbed } from '../../src/embeds/rank.ts'
-import { backfillPlayerCivStatsFromHistory, listPlayerCivStats, loadPlayerCivRankingSummaries, reconcilePlayerCivStatMatchContribution, removePlayerCivStatMatchContribution } from '../../src/services/leaderboard/player-civ-stats.ts'
-import { getPlayerRankProfile, getPlayerStatsRankProfile } from '../../src/services/player/rank.ts'
+import {
+  listPlayerCivStats,
+  loadPlayerCivRankingSummaries,
+  reconcilePlayerCivStatMatchContribution,
+  removePlayerCivStatMatchContribution,
+} from '../../src/services/leaderboard/player-civ-stats.ts'
 import { leaderboardModeSnapshotKey } from '../../src/services/leaderboard/snapshot.ts'
-import { setRankedRoleCurrentRoles } from '../../src/services/ranked/roles.ts'
+import { getPlayerRankProfile, getPlayerStatsRankProfile } from '../../src/services/player/rank.ts'
+import { loadPublicModeRanksWithLabels } from '../../src/services/public-statistics/players.ts'
 import { currentRankAssignmentsKey } from '../../src/services/ranked/role-sync.ts'
-import { listPlayerSeasonSnapshotHistory } from '../../src/services/season/snapshot-roles.ts'
+import { setRankedRoleCurrentRoles } from '../../src/services/ranked/roles.ts'
+import { resolveSeasonSelection } from '../../src/services/season/selection.ts'
+import { refreshHistoricalStandings } from '../../src/services/season/standings.ts'
+import { useCombinedRating } from '../helpers/combined-season.ts'
+import { usePlacementRating } from '../helpers/placement-rating.ts'
 import { createTestDatabase, createTestKv } from '../helpers/test-env.ts'
 
 const NOW = 1_700_000_000_000
 const HERO_ID = '100010000000000099'
-const TIER_1 = 'tier1'
-const TIER_2 = 'tier2'
-const TIER_4 = 'tier4'
 const TIER_5 = 'tier5'
 
 describe('player rank views', () => {
+  test('Placement shows provisional RP by mode, and carried ratings need four effective games in the mode this season', async () => {
+    const { db, sqlite } = await createTestDatabase()
+    const kv = createTestKv()
+    try {
+      await seedPlayerIdentity(db, HERO_ID)
+      await db.insert(seasons).values({
+        id: 's1',
+        seasonNumber: 1,
+        name: 'Season 1',
+        startsAt: NOW,
+        active: true,
+        ratingSystem: 'rp',
+        publicReadsEnabled: true,
+        isolatedRatingsEnabled: true,
+      })
+      await usePlacementRating(db, 's1', ['duel', 'duo', 'ffa', 'red-death'])
+      const rows = [
+        { mode: 'global', effectiveGames: 10, seasonGames: 2 },
+        { mode: 'duel', effectiveGames: 9.5, seasonGames: 1 },
+        { mode: 'duo', effectiveGames: 30, seasonGames: 0 },
+        { mode: 'ffa', effectiveGames: 10, seasonGames: 1 },
+        { mode: 'red-death', effectiveGames: 3, seasonGames: 3 },
+      ]
+      await db.insert(playerRatings).values(
+        rows.map(({ mode, effectiveGames }) => ({
+          playerId: HERO_ID,
+          mode,
+          effectiveGames,
+          gamesPlayed: 30,
+          publicRating: 950,
+        })),
+      )
+      await db.insert(seasonRatingStates).values(
+        rows.map(({ mode, effectiveGames, seasonGames }) => ({
+          playerId: HERO_ID,
+          seasonId: 's1',
+          mode,
+          seasonGames,
+          publicRating: 950,
+          mu: 0,
+          sigma: 1,
+          evidence: { effectiveGames },
+          updatedAt: NOW,
+        })),
+      )
+      sqlite.run("UPDATE season_rating_states SET engine_state = ? WHERE mode = 'global'", [
+        JSON.stringify({ m: (950 - 1275) / 210, v: 1, e: 10, k: 10, last: NOW }),
+      ])
+      const stats = await getPlayerStatsRankProfile(db, kv, 'guild', HERO_ID)
+      const card = (await playerCardEmbed(db, HERO_ID, 'all', stats)).toJSON()
+      expect(card.description).toContain('950 RP')
+      expect(card.description).not.toContain('Provisional')
+      expect(card.fields?.find(field => field.name === 'Duel')?.value).toStartWith('Unranked 950 RP\nGames:')
+      expect(card.fields?.find(field => field.name === 'Duo')?.value).toStartWith('Unranked 950 RP\nGames:')
+      expect(stats.rankProfile.modes.duo).toMatchObject({ eligible: false, tier: null, rank: null, rating: null })
+      const selected = await resolveSeasonSelection(db, 'current')
+      const read = async () =>
+        (
+          await loadPublicModeRanksWithLabels(
+            db,
+            kv,
+            undefined,
+            selected,
+            [HERO_ID],
+            ['duel', 'duo', 'ffa', 'red-death'],
+            [],
+          )
+        ).ranks.get(HERO_ID)!
+      const profile = await read()
+      expect(profile.overall).toMatchObject({ rating: 950, provisional: false })
+      expect(profile.ratings[0]).toMatchObject({
+        rating: 950,
+        provisional: true,
+        tier: null,
+        games: 1,
+        needsModeRank: true,
+        rank: null,
+      })
+      expect(profile.ratings[1]).toMatchObject({ unplayed: true, tier: null, rank: null, games: 0, rating: null })
+      expect(profile.ratings[2]?.provisional).toBe(false)
+      expect(profile.ratings[3]?.provisional).toBeUndefined()
+      sqlite.run("UPDATE season_rating_states SET season_games = 1 WHERE mode = 'duo'")
+      expect((await read()).ratings[1]).toMatchObject({ tier: null, games: 1, rating: 950, needsModeRank: true })
+      expect((await getPlayerRankProfile(db, kv, 'guild', HERO_ID)).modes.duo).toMatchObject({
+        tier: null,
+        gamesPlayed: 1,
+        eligible: false,
+        rating: 950,
+      })
+      sqlite.run("UPDATE season_rating_states SET season_games = 4 WHERE mode = 'duo'")
+      expect((await read()).ratings[1]).toMatchObject({ tier: 'tier4', games: 4, rank: null, provisional: false })
+      sqlite.run("UPDATE season_rating_states SET season_games = 6 WHERE mode = 'duo'")
+      expect((await getPlayerRankProfile(db, kv, 'guild', HERO_ID)).modes.duo).toMatchObject({
+        tier: 'tier3',
+        eligible: true,
+      })
+      sqlite.run("UPDATE season_rating_states SET evidence = ? WHERE mode = 'global'", [
+        JSON.stringify({ effectiveGames: 9.5 }),
+      ])
+      expect((await read()).overall.provisional).toBe(true)
+    } finally {
+      sqlite.close()
+    }
+  })
+
   test('top-tier mode rows show surplus RP using the qualified displayed rank', () => {
-    const rating: PlayerRatingSummary = { playerId: HERO_ID, mode: 'duel', mu: 40, sigma: 3, gamesPlayed: 30, wins: 20,
-      importedGames: 0, effectiveGames: 30, winsVsTier1: 5, winsVsTier2Plus: 15, effectiveWinsVsTier1: 5, effectiveWinsVsTier2Plus: 15,
-      lastPlayedAt: NOW, publicRating: 1600 }
-    const summary: PlayerRankModeSummary = { mode: 'duel', tier: 'tier1', tierLabel: 'Champion', tierRoleId: 'top-role', divisionMinimum: 1500,
-      rating: 1600, gamesPlayed: 30, wins: 20, rank: 3, eligible: true }
+    const rating: PlayerRatingSummary = {
+      playerId: HERO_ID,
+      mode: 'duel',
+      mu: 40,
+      sigma: 3,
+      gamesPlayed: 30,
+      wins: 20,
+      importedGames: 0,
+      effectiveGames: 30,
+      winsVsTier1: 5,
+      winsVsTier2Plus: 15,
+      effectiveWinsVsTier1: 5,
+      effectiveWinsVsTier2Plus: 15,
+      lastPlayedAt: NOW,
+      publicRating: 1600,
+    }
+    const summary: PlayerRankModeSummary = {
+      mode: 'duel',
+      tier: 'tier1',
+      tierLabel: 'Champion',
+      tierRoleId: 'top-role',
+      divisionMinimum: 1500,
+      rating: 1600,
+      gamesPlayed: 30,
+      wins: 20,
+      rank: 3,
+      eligible: true,
+    }
     const stats = { publicEra: true, ffaRatingWins: 0 }
-    expect(formatModeStats(summary, rating, 'duel', stats).split('\n').slice(0, 2)).toEqual(['<@&top-role> · +100 RP', 'Rank: #3'])
-    expect(formatModeStats(summary, { ...rating, publicRating: 1500 }, 'duel', stats)).toStartWith('<@&top-role> · +0 RP')
-    expect(formatModeStats(summary, { ...rating, publicRating: 1599.5 }, 'duel', stats)).toStartWith('<@&top-role> · +100 RP')
-    expect(formatModeStats(summary, { ...rating, publicRating: 1490, publicBadge: 1500 }, 'duel', stats)).toStartWith('<@&top-role> · 1490 RP')
+    const current = { ...summary, gamesPlayed: 2, wins: 1, provisional: false }
+    expect(formatModeStats(current, rating, 'duel', stats)).toContain('Games: 2\nWins: 1 (50%)')
+    expect(formatModeStats(current, rating, 'duel', { ...stats, currentRatingLabel: true })).toContain(
+      'Games: 30\nWins: 20 (67%)',
+    )
+    expect(
+      formatModeStats(undefined, rating, 'ffa', {
+        ...stats,
+        ffaRatingWins: 2,
+        placement: { seasonGames: 4, seasonEffectiveGames: 4, seasonWins: 1, effectiveGames: 30, publicRating: 1600 },
+      }),
+    ).toContain('Games: 4\n1st Place: 1 (25%)\nWin: 2 (50%)')
+    expect(formatModeStats(summary, rating, 'duel', stats).split('\n').slice(0, 2)).toEqual([
+      '<@&top-role> +100 RP',
+      'Rank: #3',
+    ])
+    expect(formatModeStats(summary, { ...rating, publicRating: 1500 }, 'duel', stats)).toStartWith(
+      '<@&top-role> +0 RP',
+    )
+    expect(formatModeStats(summary, { ...rating, publicRating: 1599.5 }, 'duel', stats)).toStartWith(
+      '<@&top-role> +100 RP',
+    )
+    expect(formatModeStats(summary, { ...rating, publicRating: 1490 }, 'duel', stats)).toStartWith(
+      '<@&top-role> 1490 RP',
+    )
     const gated = { ...summary, tier: 'tier2' as const, tierRoleId: 'second-role', divisionMinimum: 1400 }
-    expect(formatModeStats(gated, rating, 'duel', stats)).toStartWith('<@&second-role> · 1600 RP')
-    expect(formatModeStats({ ...summary, eligible: false, divisionMinimum: null }, rating, 'duel', stats)).toStartWith('Unranked · 1600 RP')
-    expect(formatModeStats(summary, rating, 'duel', { ...stats, historicalRankLabel: 'Saved historical rank' })).toStartWith('Saved historical rank · 1600 RP')
+    expect(formatModeStats(gated, rating, 'duel', stats)).toStartWith('<@&second-role> 1600 RP')
+    expect(formatModeStats({ ...summary, eligible: false, divisionMinimum: null }, rating, 'duel', stats)).toStartWith(
+      'Unranked 1600 RP',
+    )
+    expect(
+      formatModeStats(summary, rating, 'duel', { ...stats, historicalRankLabel: 'Saved historical rank' }),
+    ).toStartWith('Saved historical rank 1600 RP')
+    expect(formatModeStats(summary, rating, 'duel', { ...stats, historicalRankLabel: 'S8 Role 2' })).toStartWith(
+      'S8 Role 2, 1600 RP',
+    )
     expect(rating.publicRating).toBe(1600)
   })
 
@@ -45,17 +220,74 @@ describe('player rank views', () => {
     try {
       await db.insert(seasons).values([
         { id: 's8', seasonNumber: 8, name: 'Season 8', startsAt: 0, endsAt: NOW },
-        { id: 's9', seasonNumber: 9, name: 'Season 9', startsAt: NOW, active: true, ratingSystem: 'rp', publicReadsEnabled: true },
+        {
+          id: 's9',
+          seasonNumber: 9,
+          name: 'Season 9',
+          startsAt: NOW,
+          active: true,
+          ratingSystem: 'rp',
+          publicReadsEnabled: true,
+        },
       ])
-      await db.insert(players).values([HERO_ID, 'higher', 'ineligible'].map(id => ({ id, displayName: id, createdAt: 0 })))
+      await db
+        .insert(players)
+        .values([HERO_ID, 'higher', 'ineligible'].map(id => ({ id, displayName: id, createdAt: 0 })))
       await db.insert(seasonRatingStates).values([
-        { seasonId: 's8', playerId: HERO_ID, mode: 'duel', mu: 30, sigma: 3, seasonGames: 0, evidence: { gamesPlayed: 18, effectiveGames: 18 }, updatedAt: NOW },
-        { seasonId: 's8', playerId: 'higher', mode: 'duel', mu: 35, sigma: 8, seasonGames: 10, evidence: { gamesPlayed: 10 }, updatedAt: NOW },
-        { seasonId: 's8', playerId: 'ineligible', mode: 'duel', mu: 40, sigma: 3, seasonGames: 1, evidence: { gamesPlayed: 1 }, updatedAt: NOW },
-        { seasonId: 's8', playerId: HERO_ID, mode: 'duo', mu: 30, sigma: 3, seasonGames: 10, evidence: { gamesPlayed: 10, effectiveGames: 10 }, updatedAt: NOW },
-        { seasonId: 's8', playerId: HERO_ID, mode: 'squad', mu: 30, sigma: 3, seasonGames: 1, evidence: { gamesPlayed: 1, effectiveGames: 1 }, updatedAt: NOW },
+        {
+          seasonId: 's8',
+          playerId: HERO_ID,
+          mode: 'duel',
+          mu: 30,
+          sigma: 3,
+          seasonGames: 0,
+          evidence: { gamesPlayed: 18, effectiveGames: 18 },
+          updatedAt: NOW,
+        },
+        {
+          seasonId: 's8',
+          playerId: 'higher',
+          mode: 'duel',
+          mu: 35,
+          sigma: 8,
+          seasonGames: 10,
+          evidence: { gamesPlayed: 10 },
+          updatedAt: NOW,
+        },
+        {
+          seasonId: 's8',
+          playerId: 'ineligible',
+          mode: 'duel',
+          mu: 40,
+          sigma: 3,
+          seasonGames: 1,
+          evidence: { gamesPlayed: 1 },
+          updatedAt: NOW,
+        },
+        {
+          seasonId: 's8',
+          playerId: HERO_ID,
+          mode: 'duo',
+          mu: 30,
+          sigma: 3,
+          seasonGames: 10,
+          evidence: { gamesPlayed: 10, effectiveGames: 10 },
+          updatedAt: NOW,
+        },
+        {
+          seasonId: 's8',
+          playerId: HERO_ID,
+          mode: 'squad',
+          mu: 30,
+          sigma: 3,
+          seasonGames: 1,
+          evidence: { gamesPlayed: 1, effectiveGames: 1 },
+          updatedAt: NOW,
+        },
       ])
-      await db.insert(playerRatings).values({ playerId: HERO_ID, mode: 'duel', mu: 60, sigma: 3, gamesPlayed: 50, publicRating: 1800 })
+      await db
+        .insert(playerRatings)
+        .values({ playerId: HERO_ID, mode: 'duel', mu: 60, sigma: 3, gamesPlayed: 50, publicRating: 1800 })
       await db.insert(seasonPeakRanks).values({ seasonId: 's8', playerId: HERO_ID, tier: 'tier2', achievedAt: NOW - 1 })
       await db.insert(seasonPeakModeRanks).values([
         { seasonId: 's8', playerId: HERO_ID, mode: 'duel', tier: 'tier3', rating: 1300, achievedAt: NOW - 1 },
@@ -64,10 +296,18 @@ describe('player rank views', () => {
       ])
       await refreshHistoricalStandings(db)
       for (const embed of [playerCardEmbed, playerLeadersEmbed]) {
-        const card = (await embed(db, HERO_ID, 'all', { season: 8, historicalRoleIds: { tier3: 's8-gladiator', tier4: 's8-squire' }, unrankedRoleId: 'regular-unranked' })).toJSON()
-        expect(card.fields?.find(field => field.name === 'Duel')?.value.split('\n')[0]).toBe('<@&s8-gladiator> · 1180')
-        expect(card.fields?.find(field => field.name === 'Duo')?.value.split('\n')[0]).toBe('<@&s8-squire> · 1180')
-        expect(card.fields?.find(field => field.name === 'Squad')?.value.split('\n')[0]).toBe('<@&regular-unranked> · 1180')
+        const card = (
+          await embed(db, HERO_ID, 'all', {
+            season: 8,
+            historicalRoleIds: { tier3: 's8-gladiator', tier4: 's8-squire' },
+            unrankedRoleId: 'regular-unranked',
+          })
+        ).toJSON()
+        expect(card.fields?.find(field => field.name === 'Duel')?.value.split('\n')[0]).toBe('<@&s8-gladiator> 1180')
+        expect(card.fields?.find(field => field.name === 'Duo')?.value.split('\n')[0]).toBe('<@&s8-squire> 1180')
+        expect(card.fields?.find(field => field.name === 'Squad')?.value.split('\n')[0]).toBe(
+          '<@&regular-unranked> 1180',
+        )
         expect(card.fields?.find(field => field.name === 'Duel')?.value).toContain('Rank: #2')
         expect(card.fields?.find(field => field.name === 'Duo')?.value).toContain('Rank: #1')
         expect(card.fields?.find(field => field.name === 'Squad')?.value).not.toContain('Rank:')
@@ -76,11 +316,17 @@ describe('player rank views', () => {
         expect(JSON.stringify(card.fields)).not.toContain(' RP')
         expect(JSON.stringify(card.fields)).not.toContain('Legion')
       }
-      const card = (await playerCardEmbed(db, HERO_ID, 'all', { season: 8, historicalRoleLabels: { tier2: 'S8 Diamond', tier3: 'S8 Gold' } })).toJSON()
+      const card = (
+        await playerCardEmbed(db, HERO_ID, 'all', {
+          season: 8,
+          historicalRoleLabels: { tier2: 'S8 Diamond', tier3: 'S8 Gold' },
+        })
+      ).toJSON()
       expect(card.description).toContain('S8 Diamond')
-      expect(card.fields?.find(field => field.name === 'Duel')?.value).toContain('S8 Gold · 1180')
+      expect(card.fields?.find(field => field.name === 'Duel')?.value).toContain('S8 Gold 1180')
+    } finally {
+      sqlite.close()
     }
-    finally { sqlite.close() }
   })
 
   test('RP stats show cached mode positions after division activation, independent of current-season game counts', async () => {
@@ -88,34 +334,85 @@ describe('player rank views', () => {
     const kv = createTestKv()
     try {
       await seedPlayerIdentity(db, HERO_ID)
-      await db.insert(seasons).values({ id: 's9', seasonNumber: 9, name: 'Season 9', startsAt: NOW, active: true, ratingSystem: 'rp', publicReadsEnabled: true })
-      await kv.put('ranked-roles:config:guild-1', JSON.stringify({
-        tiers: ['Champion', 'Diamond', 'Gold', 'Silver', 'Bronze'].map(label => ({ roleId: null, label })),
-        divisionPolicy: { version: 'best-mode-quality-v1', roleIdsByMinimum: { 1300: 'legion-ii' } },
-      }))
+      await db.insert(seasons).values({
+        id: 's9',
+        seasonNumber: 9,
+        name: 'Season 9',
+        startsAt: NOW,
+        active: true,
+        ratingSystem: 'rp',
+        publicReadsEnabled: true,
+      })
+      await kv.put(
+        'ranked-roles:config:guild-1',
+        JSON.stringify({
+          tiers: ['Champion', 'Diamond', 'Gold', 'Silver', 'Bronze'].map(label => ({ roleId: null, label })),
+          divisionPolicy: { version: 'best-mode-quality-v1', roleIdsByMinimum: { 1300: 'legion-ii' } },
+        }),
+      )
       await db.insert(playerRatings).values([
         { playerId: HERO_ID, mode: 'duel', gamesPlayed: 40, effectiveGames: 40, publicRating: 1342 },
         { playerId: HERO_ID, mode: 'duo', gamesPlayed: 1, effectiveGames: 1, publicRating: 1500 },
       ])
       const snapshot = {
-        version: 4, updatedAt: NOW, ratingSystem: 'rp', publicReadsEnabled: true, seasonNumber: 9,
+        version: 6,
+        updatedAt: NOW,
+        ratingSystem: 'rp',
+        publicReadsEnabled: true,
+        seasonNumber: 9,
+        seasonGamesMinimum: 0,
         rows: [
-          { playerId: HERO_ID, mu: 50, sigma: 3, gamesPlayed: 40, wins: 20, publicRating: 1342, seasonGames: 0, seasonWins: 0, lastPlayedAt: NOW },
-          { playerId: '100010000000000088', mu: 20, sigma: 3, gamesPlayed: 40, wins: 20, publicRating: 1342, lastPlayedAt: NOW },
+          {
+            playerId: HERO_ID,
+            mu: 50,
+            sigma: 3,
+            gamesPlayed: 40,
+            wins: 20,
+            publicRating: 1342,
+            seasonGames: 0,
+            seasonWins: 0,
+            lastPlayedAt: NOW,
+          },
+          {
+            playerId: '100010000000000088',
+            mu: 20,
+            sigma: 3,
+            gamesPlayed: 40,
+            wins: 20,
+            publicRating: 1342,
+            lastPlayedAt: NOW,
+          },
           { playerId: 'newcomer', mu: 60, sigma: 3, gamesPlayed: 1, wins: 1, publicRating: 1600, lastPlayedAt: NOW },
         ],
       }
       await kv.put(leaderboardModeSnapshotKey('duel'), JSON.stringify(snapshot))
-      const oldResult = JSON.stringify({ band: { tier: 'tier2', minimum: 1300, label: 'Old deployment label' }, sourceMode: 'duel' })
-      await db.insert(divisionRankPolicies).values({ guildId: 'guild-1', seasonId: 's9', version: 'best-mode-quality-v1', phase: 'active', configJson: '{}', updatedAt: NOW })
-      await db.insert(divisionRankStates).values({ guildId: 'guild-1', playerId: HERO_ID, resultJson: oldResult, desiredRoleId: 'legion-ii', appliedRoleId: 'legion-ii', pending: false })
+      const oldResult = JSON.stringify({
+        band: { tier: 'tier2', minimum: 1300, label: 'Old deployment label' },
+        sourceMode: 'duel',
+      })
+      await db.insert(divisionRankPolicies).values({
+        guildId: 'guild-1',
+        seasonId: 's9',
+        version: 'best-mode-quality-v1',
+        phase: 'active',
+        configJson: '{}',
+        updatedAt: NOW,
+      })
+      await db.insert(divisionRankStates).values({
+        guildId: 'guild-1',
+        playerId: HERO_ID,
+        resultJson: oldResult,
+        desiredRoleId: 'legion-ii',
+        appliedRoleId: 'legion-ii',
+        pending: false,
+      })
       const get = kv.get.bind(kv)
       kv.get = (async (...args: Parameters<typeof get>) => {
-        if (args[0] === currentRankAssignmentsKey('guild-1')) throw new Error('Single-player division views must not download the guild assignment map')
+        if (args[0] === currentRankAssignmentsKey('guild-1'))
+          throw new Error('Single-player division views must not download the guild assignment map')
         return get(...args)
       }) as typeof kv.get
       const result = await getPlayerStatsRankProfile(db, kv, 'guild-1', HERO_ID, NOW)
-      expect(result.rankedRoleRepair).toBeNull()
       expect(result.rankProfile.overallLabel).toBe('Diamond II')
       expect(result.rankProfile.overallRoleId).toBe('legion-ii')
       expect((await db.select().from(divisionRankStates))[0]?.resultJson).toBe(oldResult)
@@ -137,13 +434,91 @@ describe('player rank views', () => {
         { ...snapshot, rows: snapshot.rows.map(row => ({ ...row, publicRating: undefined })) },
       ]) {
         await kv.put(leaderboardModeSnapshotKey('duel'), JSON.stringify(invalid))
-        expect((await getPlayerStatsRankProfile(db, kv, 'guild-1', HERO_ID, NOW)).rankProfile.modes.duel.rank).toBeNull()
+        expect(
+          (await getPlayerStatsRankProfile(db, kv, 'guild-1', HERO_ID, NOW)).rankProfile.modes.duel.rank,
+        ).toBeNull()
       }
       await kv.delete(leaderboardModeSnapshotKey('duel'))
       expect((await getPlayerStatsRankProfile(db, kv, 'guild-1', HERO_ID, NOW)).rankProfile.modes.duel.rank).toBeNull()
       expect(await kv.get(leaderboardModeSnapshotKey('duel'))).toBeNull()
+    } finally {
+      sqlite.close()
     }
-    finally { sqlite.close() }
+  })
+
+  test('the stats header shows combined RP next to the overall role once the player has a game this season', async () => {
+    const { db, sqlite } = await createTestDatabase()
+    const kv = createTestKv()
+    try {
+      await seedPlayerIdentity(db, HERO_ID)
+      await db.insert(seasons).values({
+        id: 's9',
+        seasonNumber: 9,
+        name: 'Season 9',
+        startsAt: NOW,
+        active: true,
+        ratingSystem: 'rp',
+        publicReadsEnabled: true,
+      })
+      await kv.put(
+        'ranked-roles:config:guild-1',
+        JSON.stringify({
+          tiers: ['Elite', 'Legion', 'Gladiator', 'Silver', 'Bronze'].map(label => ({ roleId: null, label })),
+          divisionPolicy: { version: 'recent-wins-v4', roleIdsByMinimum: { 1100: 'gladiator-i' } },
+        }),
+      )
+      await db.insert(divisionRankPolicies).values({
+        guildId: 'guild-1',
+        seasonId: 's9',
+        version: 'recent-wins-v4',
+        phase: 'active',
+        configJson: '{}',
+        updatedAt: NOW,
+      })
+      await db.insert(divisionRankStates).values({
+        guildId: 'guild-1',
+        playerId: HERO_ID,
+        resultJson: JSON.stringify({
+          policyVersion: 'recent-wins-v4',
+          band: { tier: 'tier3', minimum: 1100, label: 'Gladiator I' },
+          sourceMode: 'duel',
+          overallRating: 1500,
+        }),
+        desiredRoleId: 'gladiator-i',
+        appliedRoleId: 'gladiator-i',
+        pending: false,
+      })
+      await db
+        .insert(playerRatings)
+        .values({ playerId: HERO_ID, mode: 'duel', gamesPlayed: 40, effectiveGames: 40, publicRating: 1342 })
+      await db.insert(seasonRatingStates).values({
+        seasonId: 's9',
+        playerId: HERO_ID,
+        mode: 'global',
+        mu: 0,
+        sigma: 1,
+        publicRating: 1186.2,
+        seasonGames: 0,
+        evidence: {},
+        updatedAt: NOW,
+      })
+      const card = async () => {
+        const result = await getPlayerStatsRankProfile(db, kv, 'guild-1', HERO_ID, NOW)
+        return (await playerCardEmbed(db, HERO_ID, 'all', result)).toJSON()
+      }
+
+      await db.update(seasonRatingStates).set({ seasonGames: 1 })
+      expect((await card()).description).toBe(`<@${HERO_ID}> - <@&gladiator-i>`)
+      await useCombinedRating(db, 's9')
+      const played = await card()
+      expect(played.description).toBe(`<@${HERO_ID}> - <@&gladiator-i> 1186 RP`)
+      expect(played.fields?.map(field => field.name)).not.toContain('\u200B')
+
+      await db.update(seasonRatingStates).set({ seasonGames: 0 })
+      expect((await card()).description).toBe(`<@${HERO_ID}> - <@&gladiator-i>`)
+    } finally {
+      sqlite.close()
+    }
   })
 
   test('historical stats put the saved season role beside the player, not the current role or a peak caption', async () => {
@@ -153,23 +528,41 @@ describe('player rank views', () => {
       await db.insert(seasons).values({ id: 's8', seasonNumber: 8, name: 'Season 8', startsAt: 0, endsAt: NOW })
       await db.insert(seasonPeakRanks).values({ seasonId: 's8', playerId: HERO_ID, tier: 'tier1', achievedAt: NOW - 1 })
       await refreshHistoricalStandings(db)
-      const embed = (await playerCardEmbed(db, HERO_ID, 'all', { season: 8, historicalRoleIds: { tier1: 'saved-elite' } })).toJSON()
+      const embed = (
+        await playerCardEmbed(db, HERO_ID, 'all', { season: 8, historicalRoleIds: { tier1: 'saved-elite' } })
+      ).toJSON()
       expect(embed.description).toBe(`<@${HERO_ID}> - <@&saved-elite>`)
+    } finally {
+      sqlite.close()
     }
-    finally { sqlite.close() }
   })
   test('RP stats hide untouched mode seeds but retain current and past-season participation', async () => {
     const { db, sqlite } = await createTestDatabase()
     try {
       await seedPlayerIdentity(db, HERO_ID)
-      await db.insert(seasons).values({ id: 's9', seasonNumber: 9, name: 'Season 9', startsAt: NOW, active: true, ratingSystem: 'rp', publicReadsEnabled: true })
+      await db.insert(seasons).values({
+        id: 's9',
+        seasonNumber: 9,
+        name: 'Season 9',
+        startsAt: NOW,
+        active: true,
+        ratingSystem: 'rp',
+        publicReadsEnabled: true,
+      })
       await db.insert(playerRatings).values([
         { playerId: HERO_ID, mode: 'duel', gamesPlayed: 1, effectiveGames: 1, publicRating: 750 },
         { playerId: HERO_ID, mode: 'duo', gamesPlayed: 2, effectiveGames: 0, publicRating: 750 },
         { playerId: HERO_ID, mode: 'squad', gamesPlayed: 0, effectiveGames: 0, publicRating: 750 },
         { playerId: HERO_ID, mode: 'ffa', gamesPlayed: 0, effectiveGames: 0, publicRating: 750 },
       ])
-      await db.insert(matches).values({ id: 'played-s9', gameMode: '1v1', status: 'completed', seasonId: 's9', createdAt: NOW + 1, completedAt: NOW + 2 })
+      await db.insert(matches).values({
+        id: 'played-s9',
+        gameMode: '1v1',
+        status: 'completed',
+        seasonId: 's9',
+        createdAt: NOW + 1,
+        completedAt: NOW + 2,
+      })
       await db.insert(matchParticipants).values({ matchId: 'played-s9', playerId: HERO_ID, team: 0, placement: 1 })
       const embed = (await playerCardEmbed(db, HERO_ID)).toJSON()
       const names = embed.fields?.map(field => field.name) ?? []
@@ -177,176 +570,10 @@ describe('player rank views', () => {
       expect(names).toContain('Duo')
       expect(names).not.toContain('Squad')
       expect(names).not.toContain('FFA')
+    } finally {
+      sqlite.close()
     }
-    finally { sqlite.close() }
   })
-  test('builds overall and per-mode ranked data for a player', async () => {
-    const { db, sqlite } = await createTestDatabase()
-    const kv = createTestKv()
-
-    await setRankedRoleCurrentRoles(kv, 'guild-1', {
-      tier5: '11111111111111111',
-      tier4: '22222222222222222',
-      tier3: '33333333333333333',
-      tier2: '44444444444444444',
-      tier1: '55555555555555555',
-    })
-
-    await seedPlayers(db, 'ffa', 8, { prefix: 'ffa' })
-    await seedPlayers(db, 'duel', 8, { prefix: 'duel' })
-    await seedPlayerIdentity(db, HERO_ID)
-    await seedRating(db, { playerId: HERO_ID, mode: 'ffa', mu: 24, sigma: 8.333, gamesPlayed: 10, lastPlayedAt: NOW })
-    await seedRating(db, { playerId: HERO_ID, mode: 'duel', mu: 40, sigma: 6, gamesPlayed: 10, lastPlayedAt: NOW })
-    await seedRating(db, { playerId: HERO_ID, mode: 'global', mu: 40, sigma: 6, gamesPlayed: 25, winsVsTier1: 1, winsVsTier2Plus: 4, lastPlayedAt: NOW })
-
-    const profile = await getPlayerRankProfile(db, kv, 'guild-1', HERO_ID, NOW)
-
-    expect(profile.overallTier).toBe(TIER_1)
-    expect(profile.overallRoleId).toBe('55555555555555555')
-    expect(profile.modes.ffa.tier).toBe(TIER_4)
-    expect(profile.modes.ffa.tierLabel).toBe('Role 4')
-    expect(profile.modes.ffa.tierRoleId).toBe('22222222222222222')
-    expect(profile.modes.duel.tier).toBe(TIER_1)
-    expect(profile.modes.duel.tierLabel).toBe('Role 1')
-    expect(profile.modes.duel.tierRoleId).toBe('55555555555555555')
-    expect(profile.modes.duo.rating).toBeNull()
-    expect(profile.modes.squad.rating).toBeNull()
-
-    sqlite.close()
-  })
-
-  test('stats repair metadata uses the persisted assignment rather than the live preview', async () => {
-    const { db, sqlite } = await createTestDatabase()
-    const kv = createTestKv()
-
-    await setRankedRoleCurrentRoles(kv, 'guild-1', {
-      tier5: '11111111111111111',
-      tier4: '22222222222222222',
-      tier3: '33333333333333333',
-      tier2: '44444444444444444',
-      tier1: '55555555555555555',
-    })
-    await kv.put('ranked-roles:current-assignments:guild-1', JSON.stringify({
-      byPlayerId: {
-        [HERO_ID]: { tier: TIER_2, sourceMode: null, appliedRoleId: '66666666666666666' },
-      },
-    }))
-
-    await seedPlayers(db, 'duel', 8, { prefix: 'duel' })
-    await seedPlayerIdentity(db, HERO_ID)
-    await seedRating(db, { playerId: HERO_ID, mode: 'duel', mu: 40, sigma: 6, gamesPlayed: 10, lastPlayedAt: NOW })
-    await seedRating(db, { playerId: HERO_ID, mode: 'global', mu: 40, sigma: 6, gamesPlayed: 25, winsVsTier1: 1, winsVsTier2Plus: 4, lastPlayedAt: NOW })
-
-    const result = await getPlayerStatsRankProfile(db, kv, 'guild-1', HERO_ID, NOW)
-
-    expect(result.rankProfile.overallTier).toBe(TIER_1)
-    expect(result.rankedRoleRepair?.desiredRoleId).toBe('44444444444444444')
-    expect(result.rankedRoleRepair?.managedRoleIds).toEqual([
-      '55555555555555555',
-      '44444444444444444',
-      '33333333333333333',
-      '22222222222222222',
-      '11111111111111111',
-      '66666666666666666',
-    ])
-
-    sqlite.close()
-  })
-
-  test('renders ranked role data in stats and rank embeds', async () => {
-    const { db, sqlite } = await createTestDatabase()
-    const kv = createTestKv()
-
-    await setRankedRoleCurrentRoles(kv, 'guild-1', {
-      tier5: '11111111111111111',
-      tier4: '22222222222222222',
-      tier3: '33333333333333333',
-      tier2: '44444444444444444',
-      tier1: '55555555555555555',
-    })
-
-    await seedPlayers(db, 'ffa', 8, { prefix: 'ffa' })
-    await seedPlayers(db, 'duel', 8, { prefix: 'duel' })
-    await seedPlayerIdentity(db, HERO_ID)
-    await seedRating(db, { playerId: HERO_ID, mode: 'ffa', mu: 24, sigma: 8.333, gamesPlayed: 10, lastPlayedAt: NOW })
-    await seedRating(db, { playerId: HERO_ID, mode: 'duel', mu: 40, sigma: 6, gamesPlayed: 10, lastPlayedAt: NOW })
-    await seedRating(db, { playerId: HERO_ID, mode: 'global', mu: 40, sigma: 6, gamesPlayed: 25, winsVsTier1: 1, winsVsTier2Plus: 4, lastPlayedAt: NOW })
-    await seedSeason(db, { id: 'season-2', seasonNumber: 2, name: 'Season 2', startsAt: NOW - 2 * 86_400_000, endsAt: null, active: true })
-    await seedSeason(db, { id: 'season-1', seasonNumber: 1, name: 'Season 1', startsAt: NOW - 20 * 86_400_000, endsAt: NOW - 10 * 86_400_000, active: false })
-    await db.insert(seasonPeakRanks).values({ seasonId: 'season-1', playerId: HERO_ID, tier: TIER_2, sourceMode: 'duel', achievedAt: NOW - 15_000 })
-    await db.insert(seasonPeakModeRanks).values([
-      { seasonId: 'season-1', playerId: HERO_ID, mode: 'ffa', tier: TIER_5, rating: 631, achievedAt: NOW - 20_000 },
-      { seasonId: 'season-1', playerId: HERO_ID, mode: 'duel', tier: TIER_2, rating: 711, achievedAt: NOW - 15_000 },
-    ])
-    await seedCompletedSeasonMatch(db, {
-      matchId: 'season-1-ffa-1',
-      seasonId: 'season-1',
-      gameMode: 'ffa',
-      playerId: HERO_ID,
-      placement: 1,
-      completedAt: NOW - 30_000,
-    })
-    await seedCompletedSeasonMatch(db, {
-      matchId: 'season-1-duel-1',
-      seasonId: 'season-1',
-      gameMode: '1v1',
-      playerId: HERO_ID,
-      placement: 1,
-      completedAt: NOW - 25_000,
-    })
-    await seedCompletedSeasonMatch(db, {
-      matchId: 'season-1-duel-2',
-      seasonId: 'season-1',
-      gameMode: '1v1',
-      playerId: HERO_ID,
-      placement: 2,
-      completedAt: NOW - 24_000,
-    })
-    await kv.put('ranked-roles:season-snapshots:guild-1', JSON.stringify({
-      bySeasonId: {
-        'season-1': {
-          seasonNumber: 1,
-          seasonName: 'Season 1',
-          roles: {
-            tier5: '61111111111111111',
-            tier4: '62222222222222222',
-            tier3: '63333333333333333',
-            tier2: '64444444444444444',
-            tier1: '65555555555555555',
-          },
-        },
-      },
-    }))
-
-    const profile = await getPlayerRankProfile(db, kv, 'guild-1', HERO_ID, NOW)
-    const history = await listPlayerSeasonSnapshotHistory(db, kv, 'guild-1', HERO_ID)
-    const stats = (await playerCardEmbed(db, HERO_ID, 'all', { rankProfile: profile })).toJSON()
-    const rank = (await rankEmbed(db, HERO_ID, profile, {
-      activeSeason: { id: 'season-2', seasonNumber: 2, name: 'Season 2' },
-      seasonHistory: history,
-    })).toJSON()
-
-    expect(stats.description).toContain('<@100010000000000099> - <@&55555555555555555>')
-    expect(JSON.stringify(stats.fields)).toContain('<@&22222222222222222> · 964')
-    expect(JSON.stringify(stats.fields)).toContain('<@&55555555555555555> · 1540')
-    expect(JSON.stringify(stats.fields)).toContain('Rank: #1')
-
-    expect(rank.description).toContain('<@100010000000000099> - <@&55555555555555555>')
-    expect(rank.fields?.[0]?.name).toBe('S2')
-    expect(JSON.stringify(rank.fields)).toContain('S2')
-    expect(JSON.stringify(rank.fields)).toContain('FFA')
-    expect(JSON.stringify(rank.fields)).toContain('Duel')
-    expect(JSON.stringify(rank.fields)).toContain('Rating: <@&22222222222222222> (964)')
-    expect(JSON.stringify(rank.fields)).toContain('Rating: <@&55555555555555555> (1540)')
-    expect(JSON.stringify(rank.fields)).toContain('S1')
-    expect(JSON.stringify(rank.fields)).toContain('Rating: <@&11111111111111111> (631)')
-    expect(JSON.stringify(rank.fields)).toContain('Rating: <@&44444444444444444> (711)')
-    expect(JSON.stringify(rank.fields)).not.toContain('Duo')
-    expect(JSON.stringify(rank.fields)).not.toContain('Squad')
-
-    sqlite.close()
-  })
-
   test('renders FFA first-place and rating-gain wins separately', async () => {
     const { db, sqlite } = await createTestDatabase()
     const kv = createTestKv()
@@ -362,9 +589,36 @@ describe('player rank views', () => {
     await seedPlayerIdentity(db, HERO_ID, 'Hero')
     await seedPlayerIdentity(db, '100010000000000088', 'Higher FFA')
     await seedPlayerIdentity(db, '100010000000000087', 'Lower FFA')
-    await seedRating(db, { playerId: '100010000000000088', mode: 'ffa', mu: 32, sigma: 6, gamesPlayed: 5, wins: 3, lastPlayedAt: NOW })
-    await seedRating(db, { playerId: HERO_ID, mode: 'ffa', mu: 30, sigma: 6, gamesPlayed: 5, wins: 2, lastPlayedAt: NOW })
-    await seedRating(db, { playerId: '100010000000000087', mode: 'ffa', mu: 28, sigma: 6, gamesPlayed: 5, wins: 1, lastPlayedAt: NOW })
+    await seedRating(db, {
+      playerId: '100010000000000088',
+      mode: 'ffa',
+      mu: 32,
+      sigma: 6,
+      gamesPlayed: 5,
+      wins: 3,
+      lastPlayedAt: NOW,
+      publicRating: 1200,
+    })
+    await seedRating(db, {
+      playerId: HERO_ID,
+      mode: 'ffa',
+      mu: 30,
+      sigma: 6,
+      gamesPlayed: 5,
+      wins: 2,
+      lastPlayedAt: NOW,
+      publicRating: 1100,
+    })
+    await seedRating(db, {
+      playerId: '100010000000000087',
+      mode: 'ffa',
+      mu: 28,
+      sigma: 6,
+      gamesPlayed: 5,
+      wins: 1,
+      lastPlayedAt: NOW,
+      publicRating: 1000,
+    })
 
     const ffaMatches = [
       { id: 'ffa-rating-win-1', placement: 1, before: 1000, after: 1010 },
@@ -379,30 +633,33 @@ describe('player rank views', () => {
       await seedCompletedMatch(db, {
         matchId: match.id,
         gameMode: 'ffa',
-        completedAt: NOW - ((ffaMatches.length - index) * 1_000),
-        participants: [
-          { playerId: HERO_ID, team: null, placement: match.placement, civId: 'japan-hojo-tokimune' },
-        ],
+        completedAt: NOW - (ffaMatches.length - index) * 1_000,
+        participants: [{ playerId: HERO_ID, team: null, placement: match.placement, civId: 'japan-hojo-tokimune' }],
       })
     }
-    await db.insert(playerRatingEvents).values(ffaMatches.map((match, index) => ratingEvent({
-      matchId: match.id,
-      mode: 'ffa',
-      gameMode: 'ffa',
-      before: match.before,
-      after: match.after,
-      createdAt: NOW - ((ffaMatches.length - index) * 1_000) - 10_000,
-      completedAt: NOW - ((ffaMatches.length - index) * 1_000),
-    })))
+    await db.insert(playerRatingEvents).values(
+      ffaMatches.map((match, index) =>
+        ratingEvent({
+          matchId: match.id,
+          mode: 'ffa',
+          gameMode: 'ffa',
+          before: match.before,
+          after: match.after,
+          createdAt: NOW - (ffaMatches.length - index) * 1_000 - 10_000,
+          completedAt: NOW - (ffaMatches.length - index) * 1_000,
+        }),
+      ),
+    )
 
     const statsProfile = await getPlayerStatsRankProfile(db, kv, 'guild-1', HERO_ID)
-    const stats = (await playerCardEmbed(db, HERO_ID, 'all', {
-      rankProfile: statsProfile.rankProfile,
-      ratingRows: statsProfile.ratingRows,
-    })).toJSON()
+    const stats = (
+      await playerCardEmbed(db, HERO_ID, 'all', {
+        rankProfile: statsProfile.rankProfile,
+        ratingRows: statsProfile.ratingRows,
+      })
+    ).toJSON()
     const ffaField = stats.fields?.find(field => field.name === 'FFA')
 
-    expect(ffaField?.value).toContain('Rank: #2')
     expect(ffaField?.value).toContain('1st Place: 2 (40%)')
     expect(ffaField?.value).toContain('Win: 3 (60%)')
     expect(ffaField?.value).not.toContain('Wins:')
@@ -415,16 +672,27 @@ describe('player rank views', () => {
     const kv = createTestKv()
 
     await seedPlayerIdentity(db, HERO_ID, 'Hero')
-    await seedRating(db, { playerId: HERO_ID, mode: 'duel', mu: 40, sigma: 6, gamesPlayed: 1, wins: 0, lastPlayedAt: NOW })
+    await seedRating(db, {
+      playerId: HERO_ID,
+      mode: 'duel',
+      mu: 40,
+      sigma: 6,
+      gamesPlayed: 1,
+      wins: 0,
+      lastPlayedAt: NOW,
+      publicRating: 1540,
+    })
 
     const statsProfile = await getPlayerStatsRankProfile(db, kv, 'guild-1', HERO_ID)
-    const stats = (await playerCardEmbed(db, HERO_ID, 'all', {
-      rankProfile: statsProfile.rankProfile,
-      ratingRows: statsProfile.ratingRows,
-    })).toJSON()
+    const stats = (
+      await playerCardEmbed(db, HERO_ID, 'all', {
+        rankProfile: statsProfile.rankProfile,
+        ratingRows: statsProfile.ratingRows,
+      })
+    ).toJSON()
     const duelField = stats.fields?.find(field => field.name === 'Duel')
 
-    expect(duelField?.value).toContain('Unranked · 1540')
+    expect(duelField?.value).toContain('Unranked 1540')
     expect(duelField?.value).not.toContain('Rank:')
 
     sqlite.close()
@@ -443,9 +711,25 @@ describe('player rank views', () => {
     })
 
     await seedPlayerIdentity(db, HERO_ID)
-    await seedSeason(db, { id: 'season-2', seasonNumber: 2, name: 'Season 2', startsAt: NOW - 1_000, endsAt: null, active: true })
-    await seedSeason(db, { id: 'season-1', seasonNumber: 1, name: 'Season 1', startsAt: NOW - 20_000, endsAt: NOW - 10_000, active: false })
-    await db.insert(seasonPeakRanks).values({ seasonId: 'season-1', playerId: HERO_ID, tier: TIER_5, sourceMode: 'duel', achievedAt: NOW - 15_000 })
+    await seedSeason(db, {
+      id: 'season-2',
+      seasonNumber: 2,
+      name: 'Season 2',
+      startsAt: NOW - 1_000,
+      endsAt: null,
+      active: true,
+    })
+    await seedSeason(db, {
+      id: 'season-1',
+      seasonNumber: 1,
+      name: 'Season 1',
+      startsAt: NOW - 20_000,
+      endsAt: NOW - 10_000,
+      active: false,
+    })
+    await db
+      .insert(seasonPeakRanks)
+      .values({ seasonId: 'season-1', playerId: HERO_ID, tier: TIER_5, sourceMode: 'duel', achievedAt: NOW - 15_000 })
     await db.insert(seasonPeakModeRanks).values({
       seasonId: 'season-1',
       playerId: HERO_ID,
@@ -462,45 +746,19 @@ describe('player rank views', () => {
       placement: 1,
       completedAt: NOW - 12_000,
     })
-    await kv.put('ranked-roles:season-snapshots:guild-1', JSON.stringify({
-      bySeasonId: {
-        'season-1': {
-          seasonNumber: 1,
-          seasonName: 'Season 1',
-          roles: {
-            tier5: '61111111111111111',
-            tier4: '62222222222222222',
-            tier3: '63333333333333333',
-            tier2: '64444444444444444',
-            tier1: '65555555555555555',
-          },
-        },
-      },
-    }))
 
     const profile = await getPlayerRankProfile(db, kv, 'guild-1', HERO_ID, NOW)
-    const history = await listPlayerSeasonSnapshotHistory(db, kv, 'guild-1', HERO_ID)
     const stats = (await playerCardEmbed(db, HERO_ID, 'all', { rankProfile: profile })).toJSON()
-    const rank = (await rankEmbed(db, HERO_ID, profile, {
-      activeSeason: { id: 'season-2', seasonNumber: 2, name: 'Season 2' },
-      seasonHistory: history,
-    })).toJSON()
 
     expect(stats.description).toContain('<@100010000000000099> - Unranked')
     expect(JSON.stringify(stats.fields)).toContain('No games played yet.')
     expect(JSON.stringify(stats.fields)).not.toContain('Recent Matches')
     expect(JSON.stringify(stats.fields)).not.toContain('Top Leaders')
 
-    expect(rank.fields?.[0]?.name).toBe('S2')
-    expect(JSON.stringify(rank.fields)).toContain('S2')
-    expect(JSON.stringify(rank.fields)).toContain('No ranked games yet.')
-    expect(JSON.stringify(rank.fields)).toContain('S1')
-    expect(JSON.stringify(rank.fields)).toContain('Rating: <@&11111111111111111> (683)')
-
     sqlite.close()
   })
 
-  test('hides zero-game seeded modes in current stats and rank', async () => {
+  test('hides zero-game seeded modes in current stats', async () => {
     const { db, sqlite } = await createTestDatabase()
     const kv = createTestKv()
 
@@ -513,27 +771,31 @@ describe('player rank views', () => {
     })
 
     await seedPlayerIdentity(db, HERO_ID)
-    await seedSeason(db, { id: 'season-2', seasonNumber: 2, name: 'Season 2', startsAt: NOW - 1_000, endsAt: null, active: true })
-    await seedRating(db, { playerId: HERO_ID, mode: 'duel', mu: 40, sigma: 6, gamesPlayed: 0, lastPlayedAt: NOW - 10_000 })
+    await seedSeason(db, {
+      id: 'season-2',
+      seasonNumber: 2,
+      name: 'Season 2',
+      startsAt: NOW - 1_000,
+      endsAt: null,
+      active: true,
+    })
+    await seedRating(db, {
+      playerId: HERO_ID,
+      mode: 'duel',
+      mu: 40,
+      sigma: 6,
+      gamesPlayed: 0,
+      lastPlayedAt: NOW - 10_000,
+    })
 
     const profile = await getPlayerRankProfile(db, kv, 'guild-1', HERO_ID, NOW)
-    const history = await listPlayerSeasonSnapshotHistory(db, kv, 'guild-1', HERO_ID)
     const stats = (await playerCardEmbed(db, HERO_ID, 'all', { rankProfile: profile })).toJSON()
-    const rank = (await rankEmbed(db, HERO_ID, profile, {
-      activeSeason: { id: 'season-2', seasonNumber: 2, name: 'Season 2' },
-      seasonHistory: history,
-    })).toJSON()
 
     expect(JSON.stringify(stats.fields)).toContain('No games played yet.')
     expect(JSON.stringify(stats.fields)).not.toContain('Duel')
-    expect(JSON.stringify(stats.fields)).not.toContain('Unranked · 1540')
+    expect(JSON.stringify(stats.fields)).not.toContain('Unranked 1540')
     expect(JSON.stringify(stats.fields)).not.toContain('Recent Matches')
     expect(JSON.stringify(stats.fields)).not.toContain('Top Leaders')
-
-    expect(rank.fields?.[0]?.name).toBe('S2')
-    expect(JSON.stringify(rank.fields)).not.toContain('Duel')
-    expect(JSON.stringify(rank.fields)).not.toContain('Rating: Unranked (1540)')
-    expect(JSON.stringify(rank.fields)).toContain('No ranked games yet.')
 
     sqlite.close()
   })
@@ -774,9 +1036,27 @@ describe('player rank views', () => {
       ],
     })
     await db.insert(playerRatingEvents).values([
-      ratingEvent({ matchId: 'rating-order-oldest', before: 1000, after: 1015, createdAt: NOW - 30_000, completedAt: NOW - 1_000 }),
-      ratingEvent({ matchId: 'rating-order-middle', before: 1015, after: 1057, createdAt: NOW - 20_000, completedAt: NOW - 3_000 }),
-      ratingEvent({ matchId: 'rating-order-newest', before: 1057, after: 1064, createdAt: NOW - 10_000, completedAt: NOW - 2_000 }),
+      ratingEvent({
+        matchId: 'rating-order-oldest',
+        before: 1000,
+        after: 1015,
+        createdAt: NOW - 30_000,
+        completedAt: NOW - 1_000,
+      }),
+      ratingEvent({
+        matchId: 'rating-order-middle',
+        before: 1015,
+        after: 1057,
+        createdAt: NOW - 20_000,
+        completedAt: NOW - 3_000,
+      }),
+      ratingEvent({
+        matchId: 'rating-order-newest',
+        before: 1057,
+        after: 1064,
+        createdAt: NOW - 10_000,
+        completedAt: NOW - 2_000,
+      }),
     ])
 
     const stats = (await playerCardEmbed(db, HERO_ID)).toJSON()
@@ -960,7 +1240,7 @@ describe('player rank views', () => {
         await seedCompletedMatch(db, {
           matchId: `leader-layout-${matchIndex}`,
           gameMode: '1v1',
-          completedAt: NOW - ((20 - matchIndex) * 1_000),
+          completedAt: NOW - (20 - matchIndex) * 1_000,
           participants: [
             { playerId: HERO_ID, team: 0, placement: didWin ? 1 : 2, civId: run.civId },
             { playerId: '100010000000000098', team: 1, placement: didWin ? 2 : 1, civId: 'rome-trajan' },
@@ -970,7 +1250,7 @@ describe('player rank views', () => {
       }
     }
 
-    await backfillPlayerCivStatsFromHistory(db)
+    await reconcileSeededCivStats(db)
 
     const embed = (await playerLeadersEmbed(db, HERO_ID)).toJSON()
     const fields = embed.fields ?? []
@@ -997,13 +1277,13 @@ describe('player rank views', () => {
     await seedPlayerIdentity(db, opponentId, 'Opponent')
 
     let matchIndex = 0
-    const seedLeaderSeries = async (input: { playerId: string, games: number, wins: number }) => {
+    const seedLeaderSeries = async (input: { playerId: string; games: number; wins: number }) => {
       for (let index = 0; index < input.games; index += 1) {
         const didWin = index < input.wins
         await seedCompletedMatch(db, {
           matchId: `leader-games-rank-${matchIndex}`,
           gameMode: '1v1',
-          completedAt: NOW - ((20 - matchIndex) * 1_000),
+          completedAt: NOW - (20 - matchIndex) * 1_000,
           participants: [
             { playerId: input.playerId, team: 0, placement: didWin ? 1 : 2, civId: 'china-yongle' },
             { playerId: opponentId, team: 1, placement: didWin ? 2 : 1, civId: 'rome-trajan' },
@@ -1016,7 +1296,7 @@ describe('player rank views', () => {
     await seedLeaderSeries({ playerId: aheadId, games: 3, wins: 0 })
     await seedLeaderSeries({ playerId: HERO_ID, games: 2, wins: 0 })
     await seedLeaderSeries({ playerId: tiedId, games: 2, wins: 2 })
-    await backfillPlayerCivStatsFromHistory(db)
+    await reconcileSeededCivStats(db)
 
     const rankings = await loadPlayerCivRankingSummaries(db, {}, HERO_ID, ['china-yongle'])
 
@@ -1029,7 +1309,16 @@ describe('player rank views', () => {
     const { db, sqlite } = await createTestDatabase()
 
     await seedPlayerIdentity(db, HERO_ID, 'Hero')
-    await seedRating(db, { playerId: HERO_ID, mode: 'duel', mu: 25, sigma: 8.333, gamesPlayed: 5, wins: 3, lastPlayedAt: NOW })
+    await seedRating(db, {
+      playerId: HERO_ID,
+      mode: 'duel',
+      mu: 25,
+      sigma: 8.333,
+      gamesPlayed: 5,
+      wins: 3,
+      lastPlayedAt: NOW,
+      publicRating: 1000,
+    })
 
     const embed = (await playerLeadersEmbed(db, HERO_ID)).toJSON()
     const duelField = embed.fields?.find(field => field.name === 'Duel')
@@ -1037,7 +1326,7 @@ describe('player rank views', () => {
 
     expect(embed.fields?.some(field => field.name === 'Mode Summary')).toBe(false)
     expect(duelField?.inline).toBe(true)
-    expect(duelField?.value?.split('\n')[0]).toBe('1000')
+    expect(duelField?.value?.split('\n')[0]).toEndWith('1000 RP')
     expect(duelField?.value).toContain('Games: 5')
     expect(duelField?.value).toContain('Wins: 3 (60%)')
     expect(fieldsJson).toContain('Not enough leader data')
@@ -1067,7 +1356,7 @@ describe('player rank views', () => {
         await seedCompletedMatch(db, {
           matchId: `leader-sample-${matchIndex}`,
           gameMode: '1v1',
-          completedAt: NOW - ((70 - matchIndex) * 1_000),
+          completedAt: NOW - (70 - matchIndex) * 1_000,
           participants: [
             { playerId: HERO_ID, team: 0, placement: didWin ? 1 : 2, civId: run.civId },
             { playerId: '100010000000000098', team: 1, placement: didWin ? 2 : 1, civId: 'rome-trajan' },
@@ -1077,7 +1366,7 @@ describe('player rank views', () => {
       }
     }
 
-    await backfillPlayerCivStatsFromHistory(db)
+    await reconcileSeededCivStats(db)
 
     const embed = (await playerLeadersEmbed(db, HERO_ID)).toJSON()
     const bestField = embed.fields?.find(field => field.name === 'Best Leaders')
@@ -1097,13 +1386,13 @@ describe('player rank views', () => {
     await seedPlayerIdentity(db, '100010000000000096', 'Baseline')
 
     let matchIndex = 0
-    const seedLeaderSeries = async (input: { playerId: string, civId: string, games: number, wins: number }) => {
+    const seedLeaderSeries = async (input: { playerId: string; civId: string; games: number; wins: number }) => {
       for (let index = 0; index < input.games; index += 1) {
         const didWin = index < input.wins
         await seedCompletedMatch(db, {
           matchId: `leader-compare-${matchIndex}`,
           gameMode: '1v1',
-          completedAt: NOW - ((60 - matchIndex) * 1_000),
+          completedAt: NOW - (60 - matchIndex) * 1_000,
           participants: [
             { playerId: input.playerId, team: 0, placement: didWin ? 1 : 2, civId: input.civId },
             { playerId: '100010000000000098', team: 1, placement: didWin ? 2 : 1, civId: 'rome-trajan' },
@@ -1118,7 +1407,7 @@ describe('player rank views', () => {
     await seedLeaderSeries({ playerId: '100010000000000096', civId: 'china-yongle', games: 30, wins: 0 })
     await seedLeaderSeries({ playerId: HERO_ID, civId: 'babylon-hammurabi', games: 5, wins: 5 })
     await seedLeaderSeries({ playerId: '100010000000000097', civId: 'babylon-hammurabi', games: 10, wins: 4 })
-    await backfillPlayerCivStatsFromHistory(db)
+    await reconcileSeededCivStats(db)
 
     const embed = (await playerLeadersEmbed(db, HERO_ID)).toJSON()
     const bestField = embed.fields?.find(field => field.name === 'Best Leaders')
@@ -1148,11 +1437,14 @@ describe('player rank views', () => {
     await seedPlayerIdentity(db, '100010000000000096', 'Other')
 
     let matchIndex = 0
-    const seedLeaderMatch = async (input: { gameMode: GameMode, participants: Array<{ playerId: string, team: number | null, placement: number, civId: string }> }) => {
+    const seedLeaderMatch = async (input: {
+      gameMode: GameMode
+      participants: Array<{ playerId: string; team: number | null; placement: number; civId: string }>
+    }) => {
       await seedCompletedMatch(db, {
         matchId: `leader-card-${matchIndex}`,
         gameMode: input.gameMode,
-        completedAt: NOW - ((20 - matchIndex) * 1_000),
+        completedAt: NOW - (20 - matchIndex) * 1_000,
         participants: input.participants,
       })
       matchIndex += 1
@@ -1222,7 +1514,14 @@ describe('player rank views', () => {
 
     await seedPlayerIdentity(db, HERO_ID, 'Hero')
     await seedPlayerIdentity(db, '100010000000000098', 'Opponent')
-    await seedSeason(db, { id: 'season-1', seasonNumber: 1, name: 'Season 1', startsAt: NOW - 50_000, endsAt: null, active: true })
+    await seedSeason(db, {
+      id: 'season-1',
+      seasonNumber: 1,
+      name: 'Season 1',
+      startsAt: NOW - 50_000,
+      endsAt: null,
+      active: true,
+    })
     await seedCompletedMatch(db, {
       matchId: 'leader-scope-1',
       gameMode: '1v1',
@@ -1236,13 +1535,10 @@ describe('player rank views', () => {
 
     await reconcilePlayerCivStatMatchContribution(db, 'leader-scope-1', NOW)
 
-    for (const filter of [
-      {},
-      { mode: '1v1' },
-      { seasonId: 'season-1' },
-      { seasonId: 'season-1', mode: '1v1' },
-    ]) {
-      expect(await listPlayerCivStats(db, filter, HERO_ID)).toEqual([{ playerId: HERO_ID, civId: 'china-yongle', picks: 1, wins: 1 }])
+    for (const filter of [{}, { mode: '1v1' }, { seasonId: 'season-1' }, { seasonId: 'season-1', mode: '1v1' }]) {
+      expect(await listPlayerCivStats(db, filter, HERO_ID)).toEqual([
+        { playerId: HERO_ID, civId: 'china-yongle', picks: 1, wins: 1 },
+      ])
     }
 
     await removePlayerCivStatMatchContribution(db, 'leader-scope-1', NOW + 1)
@@ -1292,7 +1588,6 @@ describe('player rank views', () => {
     ])
 
     await reconcilePlayerCivStatMatchContribution(db, 'leader-civblitz-1', NOW)
-    await backfillPlayerCivStatsFromHistory(db, NOW + 1)
 
     expect(await listPlayerCivStats(db, {}, HERO_ID)).toEqual([])
 
@@ -1309,7 +1604,7 @@ describe('player rank views', () => {
       await seedCompletedMatch(db, {
         matchId: `leader-no-best-${index}`,
         gameMode: '1v1',
-        completedAt: NOW - ((4 - index) * 1_000),
+        completedAt: NOW - (4 - index) * 1_000,
         participants: [
           { playerId: HERO_ID, team: 0, placement: 1, civId: 'france-catherine-de-medici-magnificence' },
           { playerId: '100010000000000098', team: 1, placement: 2, civId: 'rome-trajan' },
@@ -1347,7 +1642,14 @@ describe('player rank views', () => {
     await seedPlayerIdentity(db, '100010000000000087', 'Opp')
     await seedRating(db, { playerId: HERO_ID, mode: 'duel', mu: 40, sigma: 6, gamesPlayed: 12, lastPlayedAt: NOW })
     await seedRating(db, { playerId: HERO_ID, mode: 'ffa', mu: 24, sigma: 8.333, gamesPlayed: 12, lastPlayedAt: NOW })
-    await seedSeason(db, { id: 'season-1', seasonNumber: 1, name: 'Season 1', startsAt: NOW - 50_000, endsAt: null, active: true })
+    await seedSeason(db, {
+      id: 'season-1',
+      seasonNumber: 1,
+      name: 'Season 1',
+      startsAt: NOW - 50_000,
+      endsAt: null,
+      active: true,
+    })
     await seedCompletedMatch(db, {
       matchId: 'stats-rank-helper-1',
       gameMode: '1v1',
@@ -1370,40 +1672,31 @@ describe('player rank views', () => {
     const previewProfile = await getPlayerRankProfile(db, kv, 'guild-1', HERO_ID, NOW)
     const statsProfile = await getPlayerStatsRankProfile(db, kv, 'guild-1', HERO_ID)
     const previewStatsEmbed = (await playerCardEmbed(db, HERO_ID, 'all', { rankProfile: previewProfile })).toJSON()
-    const statsEmbed = (await playerCardEmbed(db, HERO_ID, 'all', {
-      rankProfile: statsProfile.rankProfile,
-      ratingRows: statsProfile.ratingRows,
-    })).toJSON()
+    const statsEmbed = (
+      await playerCardEmbed(db, HERO_ID, 'all', {
+        rankProfile: statsProfile.rankProfile,
+        ratingRows: statsProfile.ratingRows,
+      })
+    ).toJSON()
 
     expect(statsProfile.rankProfile.overallRoleId).toBe(previewProfile.overallRoleId)
     expect(statsProfile.rankProfile.modes.duel.tierRoleId).toBe(previewProfile.modes.duel.tierRoleId)
     expect(statsProfile.rankProfile.modes.ffa.tierRoleId).toBe(previewProfile.modes.ffa.tierRoleId)
     expect(statsEmbed.description).toBe(previewStatsEmbed.description)
-    expect(JSON.stringify(statsEmbed.fields)).toContain(JSON.stringify(previewStatsEmbed.fields?.find(field => field.name === 'Duel')))
-    expect(JSON.stringify(statsEmbed.fields)).toContain(JSON.stringify(previewStatsEmbed.fields?.find(field => field.name === 'FFA')))
+    expect(JSON.stringify(statsEmbed.fields)).toContain(
+      JSON.stringify(previewStatsEmbed.fields?.find(field => field.name === 'Duel')),
+    )
+    expect(JSON.stringify(statsEmbed.fields)).toContain(
+      JSON.stringify(previewStatsEmbed.fields?.find(field => field.name === 'FFA')),
+    )
 
     sqlite.close()
   })
 })
 
-async function seedPlayers(
-  db: Awaited<ReturnType<typeof createTestDatabase>>['db'],
-  mode: 'duel' | 'duo' | 'squad' | 'ffa' | 'red-death',
-  count: number,
-  options: { prefix: string },
-): Promise<void> {
-  for (let index = 1; index <= count; index++) {
-    const playerId = playerIdFor(options.prefix, index)
-    await seedPlayerIdentity(db, playerId)
-    await seedRating(db, {
-      playerId,
-      mode,
-      mu: 40 - index,
-      sigma: 6,
-      gamesPlayed: 12,
-      lastPlayedAt: NOW,
-    })
-  }
+async function reconcileSeededCivStats(db: Awaited<ReturnType<typeof createTestDatabase>>['db']): Promise<void> {
+  for (const match of await db.select({ id: matches.id }).from(matches))
+    await reconcilePlayerCivStatMatchContribution(db, match.id)
 }
 
 async function seedSeason(
@@ -1425,12 +1718,15 @@ async function seedPlayerIdentity(
   playerId: string,
   displayName = playerId,
 ): Promise<void> {
-  await db.insert(players).values({
-    id: playerId,
-    displayName,
-    avatarUrl: null,
-    createdAt: NOW,
-  }).onConflictDoNothing()
+  await db
+    .insert(players)
+    .values({
+      id: playerId,
+      displayName,
+      avatarUrl: null,
+      createdAt: NOW,
+    })
+    .onConflictDoNothing()
 }
 
 async function seedRating(
@@ -1446,30 +1742,29 @@ async function seedRating(
     effectiveGames?: number
     winsVsTier1?: number
     winsVsTier2Plus?: number
+    publicRating?: number
   },
 ): Promise<void> {
   const wins = row.wins ?? Math.max(0, row.gamesPlayed - 2)
-  await db.insert(playerRatings).values({
-    ...row,
-    wins,
-    effectiveGames: row.effectiveGames ?? row.gamesPlayed,
-    winsVsTier1: row.winsVsTier1 ?? 0,
-    winsVsTier2Plus: row.winsVsTier2Plus ?? 0,
-  }).onConflictDoUpdate({
-    target: [playerRatings.playerId, playerRatings.mode],
-    set: {
+  await db
+    .insert(playerRatings)
+    .values({
       ...row,
       wins,
       effectiveGames: row.effectiveGames ?? row.gamesPlayed,
       winsVsTier1: row.winsVsTier1 ?? 0,
       winsVsTier2Plus: row.winsVsTier2Plus ?? 0,
-    },
-  })
-}
-
-function playerIdFor(prefix: string, index: number): string {
-  const prefixValue = [...prefix].reduce((total, char) => total + char.charCodeAt(0), 0)
-  return `1${String(prefixValue).padStart(4, '0')}${String(index).padStart(12, '0')}`
+    })
+    .onConflictDoUpdate({
+      target: [playerRatings.playerId, playerRatings.mode],
+      set: {
+        ...row,
+        wins,
+        effectiveGames: row.effectiveGames ?? row.gamesPlayed,
+        winsVsTier1: row.winsVsTier1 ?? 0,
+        winsVsTier2Plus: row.winsVsTier2Plus ?? 0,
+      },
+    })
 }
 
 async function seedCompletedSeasonMatch(
@@ -1534,17 +1829,19 @@ async function seedCompletedMatch(
     completedAt: row.completedAt,
   })
 
-  await db.insert(matchParticipants).values(row.participants.map(participant => ({
-    matchId: row.matchId,
-    playerId: participant.playerId,
-    team: participant.team,
-    civId: participant.civId,
-    placement: participant.placement,
-    ratingBeforeMu: null,
-    ratingBeforeSigma: null,
-    ratingAfterMu: null,
-    ratingAfterSigma: null,
-  })))
+  await db.insert(matchParticipants).values(
+    row.participants.map(participant => ({
+      matchId: row.matchId,
+      playerId: participant.playerId,
+      team: participant.team,
+      civId: participant.civId,
+      placement: participant.placement,
+      ratingBeforeMu: null,
+      ratingBeforeSigma: null,
+      ratingAfterMu: null,
+      ratingAfterSigma: null,
+    })),
+  )
 }
 
 function ratingEvent(input: {
@@ -1580,6 +1877,24 @@ function ratingEvent(input: {
 }
 
 function displayRatingToMu(rating: number): number {
-  return 25 + ((rating - 1000) / 36)
+  return 25 + (rating - 1000) / 36
 }
-import { refreshHistoricalStandings } from '../../src/services/season/standings.ts'
+
+test('FFA wins count games where the shown RP went up, not the hidden rating', () => {
+  const ffa = {
+    gameMode: 'ffa',
+    draftData: null,
+    ratingBeforeMu: 0,
+    ratingBeforeSigma: 1,
+    ratingAfterMu: 1,
+    ratingAfterSigma: 1,
+  }
+  expect(
+    countFfaRatingWins([
+      { ...ffa, publicRatingBefore: 900, publicRatingAfter: 880 },
+      { ...ffa, publicRatingBefore: 900, publicRatingAfter: 900 },
+      { ...ffa, publicRatingBefore: 880, publicRatingAfter: 905 },
+      ffa,
+    ]),
+  ).toBe(2)
+})

@@ -1,17 +1,32 @@
 import type { AdminVar } from './types.ts'
-import { LEADERBOARD_MODE_CHOICES } from '@civup/game'
 import { Command, Option, SubCommand, SubGroup } from 'discord-hono'
+import { LEADERBOARD_MODE_CHOICES } from '@civup/game'
 import { ADMIN_COMMAND_DEFAULT_MEMBER_PERMISSIONS, hasAdminPermission } from '../../services/permissions/index.ts'
 import { factory } from '../../setup.ts'
 import { component_admin_show_response } from './components.ts'
 import { handleConfig } from './config.ts'
 import { handleHealth } from './health.ts'
 import { handlePermissionAdd, handlePermissionList, handlePermissionRemove } from './permission.ts'
-import { handleRankedRoles, handleRankedRolesSet, handleRankedRolesUnset, handleRankedSync, handleReset } from './ranked.ts'
-import { component_admin_season_cancel, component_admin_season_confirm, handleSeasonEnd, handleSeasonStart } from './season.ts'
+import { handleRankedRoles, handleRankedRolesSet, handleRankedRolesUnset, handleReset } from './ranked.ts'
+import {
+  component_admin_season_cancel,
+  component_admin_season_confirm,
+  handleSeasonCancelStart,
+  handleSeasonEnd,
+  handleSeasonStart,
+} from './season.ts'
 import { handleSetup } from './setup.ts'
 import { sendTransientEphemeralResponse } from './shared.ts'
-import { handleTournamentCreate, handleTournamentCut, handleTournamentEdit, handleTournamentImport, handleTournamentStart, handleTournamentStatus, modal_admin_tournament_create, modal_admin_tournament_edit } from './tournament.ts'
+import {
+  handleTournamentCreate,
+  handleTournamentCut,
+  handleTournamentEdit,
+  handleTournamentImport,
+  handleTournamentStart,
+  handleTournamentStatus,
+  modal_admin_tournament_create,
+  modal_admin_tournament_edit,
+} from './tournament.ts'
 
 export const command_admin = factory.command<AdminVar>(
   new Command('admin', 'Admin commands')
@@ -29,12 +44,11 @@ export const command_admin = factory.command<AdminVar>(
       new SubGroup('season', 'Season management').options(
         new SubCommand('start', 'Start a new season').options(
           new Option('season_number', 'Optional starting season number'),
-          new Option('soft_reset', 'Apply a soft rating reset?').choices(
-            { name: 'Yes', value: 'yes' },
-            { name: 'No', value: 'no' },
-          ),
+          new Option('starts_at', 'When it begins, like 2026-12-20 18:00 (UTC). Leave empty to start now'),
+          new Option('reset_factor', 'How far ratings move back toward the start, from 0 to 1 (default 0.5)'),
         ),
         new SubCommand('end', 'End the current season'),
+        new SubCommand('cancel-start', 'Cancel a season start that is scheduled for later'),
       ),
       new SubGroup('ranked', 'Ranked commands').options(
         new SubCommand('roles', 'Show current ranked role mappings'),
@@ -52,20 +66,21 @@ export const command_admin = factory.command<AdminVar>(
           new Option('unranked', 'Starting role removed when a player qualifies', 'Role'),
         ),
         new SubCommand('unset', 'Unset one ranked role slot').options(
-          new Option('slot', 'Ranked role slot to clear').choices(
-            { name: '1', value: '1' },
-            { name: '2', value: '2' },
-            { name: '3', value: '3' },
-            { name: '4', value: '4' },
-            { name: '5', value: '5' },
-            { name: '6', value: '6' },
-            { name: '7', value: '7' },
-            { name: '8', value: '8' },
-            { name: '9', value: '9' },
-            { name: '10', value: '10' },
-          ).required(),
+          new Option('slot', 'Ranked role slot to clear')
+            .choices(
+              { name: '1', value: '1' },
+              { name: '2', value: '2' },
+              { name: '3', value: '3' },
+              { name: '4', value: '4' },
+              { name: '5', value: '5' },
+              { name: '6', value: '6' },
+              { name: '7', value: '7' },
+              { name: '8', value: '8' },
+              { name: '9', value: '9' },
+              { name: '10', value: '10' },
+            )
+            .required(),
         ),
-        new SubCommand('sync', 'Compute and apply current ranked role assignments'),
       ),
       new SubGroup('tournament', 'Tournament management').options(
         new SubCommand('create', 'Create a tournament'),
@@ -90,12 +105,15 @@ export const command_admin = factory.command<AdminVar>(
           { name: 'Tournament Draft', value: 'tournament-draft' },
           { name: 'Tournament Archive', value: 'tournament-archive' },
           { name: 'Tournament Leaderboard', value: 'tournament-leaderboard' },
+          { name: 'Mod Log', value: 'mod-log' },
+          { name: 'Match Voice', value: 'match-voice' },
           { name: 'Browser Access', value: 'browser' },
         ),
         new Option('value', 'Value for features that require one').choices(
           { name: 'On', value: 'on' },
           { name: 'Off', value: 'off' },
         ),
+        new Option('category', 'Category for Match Voice channels', 'Channel').channel_types(4),
       ),
       new SubCommand('config', 'View or update configuration').options(
         new Option('key', 'Config key').choices(
@@ -105,15 +123,19 @@ export const command_admin = factory.command<AdminVar>(
         new Option('value', 'New value'),
       ),
       new SubCommand('health', 'Check the installation'),
-      new SubCommand('reset', 'Reset a player\'s rating').options(
+      new SubCommand('reset', "Reset a player's rating").options(
         new Option('player', 'Player to reset', 'User').required(),
         new Option('mode', 'Rating mode to reset').choices(...LEADERBOARD_MODE_CHOICES).required(),
       ),
     ),
-  (c) => {
+  c => {
     if (!hasAdminPermission({ permissions: c.interaction.member?.permissions })) {
-      return c.flags('EPHEMERAL').resDefer(async (c) => {
-        await sendTransientEphemeralResponse(c, 'You need Administrator or Manage Server permission for /admin commands.', 'error')
+      return c.flags('EPHEMERAL').resDefer(async c => {
+        await sendTransientEphemeralResponse(
+          c,
+          'You need Administrator or Manage Server permission for /admin commands.',
+          'error',
+        )
       })
     }
 
@@ -122,10 +144,10 @@ export const command_admin = factory.command<AdminVar>(
     if (c.sub.string === 'permission remove') return handlePermissionRemove(c)
     if (c.sub.string === 'season start') return handleSeasonStart(c)
     if (c.sub.string === 'season end') return handleSeasonEnd(c)
+    if (c.sub.string === 'season cancel-start') return handleSeasonCancelStart(c)
     if (c.sub.string === 'ranked roles') return handleRankedRoles(c)
     if (c.sub.string === 'ranked set') return handleRankedRolesSet(c)
     if (c.sub.string === 'ranked unset') return handleRankedRolesUnset(c)
-    if (c.sub.string === 'ranked sync') return handleRankedSync(c)
     if (c.sub.string === 'tournament create') return handleTournamentCreate(c)
     if (c.sub.string === 'tournament import') return handleTournamentImport(c)
     if (c.sub.string === 'tournament start') return handleTournamentStart(c)
@@ -137,10 +159,16 @@ export const command_admin = factory.command<AdminVar>(
     if (c.sub.string === 'health') return handleHealth(c)
     if (c.sub.string === 'reset') return handleReset(c)
 
-    return c.flags('EPHEMERAL').resDefer(async (c) => {
+    return c.flags('EPHEMERAL').resDefer(async c => {
       await sendTransientEphemeralResponse(c, 'Unknown admin subcommand.', 'error')
     })
   },
 )
 
-export { component_admin_season_cancel, component_admin_season_confirm, component_admin_show_response, modal_admin_tournament_create, modal_admin_tournament_edit }
+export {
+  component_admin_season_cancel,
+  component_admin_season_confirm,
+  component_admin_show_response,
+  modal_admin_tournament_create,
+  modal_admin_tournament_edit,
+}

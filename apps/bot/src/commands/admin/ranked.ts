@@ -1,21 +1,14 @@
-import type { CompetitiveTier } from '@civup/game'
 import type { AdminCommandContext, AdminVar } from './types.ts'
 import { createDb } from '@civup/db'
 import { formatLeaderboardModeLabel, parseLeaderboardMode } from '@civup/game'
-import { getKvStore } from '../../services/kv/batch.ts'
-import { clearRankedRolesDirtyState, syncRankedRoles } from '../../services/ranked/role-sync.ts'
 import {
   createRankedRoleTierId,
   fetchGuildRoles,
-  formatRankedRoleSlotLabel,
   getConfiguredRankedRoleId,
-  getConfiguredRankedRoleLabel,
   getRankedRoleConfig,
   updateRankedRoleConfig,
 } from '../../services/ranked/roles.ts'
-import { buildResolvedRoleDisplayById, sendEphemeralResponse, sendTransientEphemeralResponse } from './shared.ts'
-
-const RANKED_ROLE_DISCORD_SYNC_BATCH_SIZE = 8
+import { buildResolvedRoleDisplayById, sendTransientEphemeralResponse } from './shared.ts'
 
 export function handleRankedRoles(c: AdminCommandContext) {
   const guildId = c.interaction.guild_id
@@ -27,8 +20,12 @@ export function handleRankedRoles(c: AdminCommandContext) {
 
   return c.flags('EPHEMERAL').resDefer(async (c: AdminCommandContext) => {
     const config = await getRankedRoleConfig(c.env.KV, guildId)
-    await sendTransientEphemeralResponse(c, `Current ranked roles:
-${formatRankedRoleConfig(config)}`, 'success')
+    await sendTransientEphemeralResponse(
+      c,
+      `Current ranked roles:
+${formatRankedRoleConfig(config)}`,
+      'success',
+    )
   })
 }
 
@@ -45,30 +42,37 @@ export function handleRankedRolesSet(c: AdminCommandContext) {
 
   return c.flags('EPHEMERAL').resDefer(async (c: AdminCommandContext) => {
     const hasConfigChanges = roleInputs.some(roleId => roleId !== undefined) || c.var.unranked !== undefined
-    let roleDisplayById: Map<string, { name: string, color: string | null }> | undefined = resolvedRoleDisplayById.size > 0
-      ? resolvedRoleDisplayById
-      : undefined
+    let roleDisplayById: Map<string, { name: string; color: string | null }> | undefined =
+      resolvedRoleDisplayById.size > 0 ? resolvedRoleDisplayById : undefined
     if (!roleDisplayById) {
       try {
         const roles = await fetchGuildRoles(c.env.DISCORD_TOKEN, guildId)
         roleDisplayById = new Map(roles.map(role => [role.id, { name: role.name, color: role.color }]))
-      }
-      catch (error) {
+      } catch (error) {
         console.error('Failed to fetch guild roles while saving ranked role config:', error)
       }
     }
 
     const currentConfig = await getRankedRoleConfig(c.env.KV, guildId)
     const config = hasConfigChanges
-      ? await updateRankedRoleConfig(c.env.KV, guildId, {
-          tierRoleIdsByRank: roleInputs,
-          unrankedRoleId: c.var.unranked,
-        }, roleDisplayById)
+      ? await updateRankedRoleConfig(
+          c.env.KV,
+          guildId,
+          {
+            tierRoleIdsByRank: roleInputs,
+            unrankedRoleId: c.var.unranked,
+          },
+          roleDisplayById,
+        )
       : currentConfig
 
     const actionPrefix = hasConfigChanges ? 'Updated current ranked roles:' : 'Current ranked roles:'
-    await sendTransientEphemeralResponse(c, `${actionPrefix}
-${formatRankedRoleConfig(config)}`, 'success')
+    await sendTransientEphemeralResponse(
+      c,
+      `${actionPrefix}
+${formatRankedRoleConfig(config)}`,
+      'success',
+    )
   })
 }
 
@@ -96,41 +100,15 @@ export function handleRankedRolesUnset(c: AdminCommandContext) {
         })
       : currentConfig
 
-    const actionPrefix = currentConfig.tiers[slot - 1]?.roleId ? 'Updated current ranked roles:' : 'Current ranked roles:'
-    await sendTransientEphemeralResponse(c, `${actionPrefix}
-${formatRankedRoleConfig(config)}`, 'success')
-  })
-}
-
-export function handleRankedSync(c: AdminCommandContext) {
-  const guildId = c.interaction.guild_id
-  if (!guildId) {
-    return c.flags('EPHEMERAL').resDefer(async (c: AdminCommandContext) => {
-      await sendTransientEphemeralResponse(c, 'This command can only be used in a server.', 'error')
-    })
-  }
-
-  return c.flags('EPHEMERAL').resDefer(async (c: AdminCommandContext) => {
-    const kv = getKvStore(c.env)
-    const db = createDb(c.env.DB)
-    try {
-      const result = await syncRankedRoles({
-        db,
-        kv,
-        guildId,
-        token: c.env.DISCORD_TOKEN,
-        applyDiscord: true,
-        maxDiscordRoleSyncPlayers: RANKED_ROLE_DISCORD_SYNC_BATCH_SIZE,
-      })
-      if (result.pendingDiscordChanges === 0) await clearRankedRolesDirtyState(kv)
-      const config = await getRankedRoleConfig(kv, guildId)
-      await sendEphemeralResponse(c, formatRankedRoleSyncResult(result, config), 'success')
-    }
-    catch (error) {
-      console.error('Failed to sync ranked roles:', error)
-      const message = error instanceof Error ? error.message : 'Failed to sync ranked roles.'
-      await sendTransientEphemeralResponse(c, message, 'error')
-    }
+    const actionPrefix = currentConfig.tiers[slot - 1]?.roleId
+      ? 'Updated current ranked roles:'
+      : 'Current ranked roles:'
+    await sendTransientEphemeralResponse(
+      c,
+      `${actionPrefix}
+${formatRankedRoleConfig(config)}`,
+      'success',
+    )
   })
 }
 
@@ -145,12 +123,27 @@ export function handleReset(c: AdminCommandContext) {
 
   return c.flags('EPHEMERAL').resDefer(async (c: AdminCommandContext) => {
     const _db = createDb(c.env.DB)
-    await sendTransientEphemeralResponse(c, `<@${playerId}>'s **${formatLeaderboardModeLabel(mode, mode)}** rating has been reset.`, 'success')
+    await sendTransientEphemeralResponse(
+      c,
+      `<@${playerId}>'s **${formatLeaderboardModeLabel(mode, mode)}** rating has been reset.`,
+      'success',
+    )
   })
 }
 
 function getRankedRoleInputs(vars: AdminVar): Array<string | null | undefined> {
-  return [vars.role1, vars.role2, vars.role3, vars.role4, vars.role5, vars.role6, vars.role7, vars.role8, vars.role9, vars.role10]
+  return [
+    vars.role1,
+    vars.role2,
+    vars.role3,
+    vars.role4,
+    vars.role5,
+    vars.role6,
+    vars.role7,
+    vars.role8,
+    vars.role9,
+    vars.role10,
+  ]
 }
 
 function parseUnsetSlot(value: string | undefined): number | null {
@@ -176,45 +169,4 @@ function formatRankedRoleConfig(config: Awaited<ReturnType<typeof getRankedRoleC
     lines.push(`${index + 1}. <@&${roleId}>`)
   }
   return lines.length > 0 ? lines.join('\n') : 'No ranked roles configured yet.'
-}
-
-function formatRankedRoleSyncResult(
-  result: Awaited<ReturnType<typeof syncRankedRoles>>,
-  config: Awaited<ReturnType<typeof getRankedRoleConfig>>,
-): string {
-  const lines = [
-    '**Ranked roles synced**',
-    `Attempted members: ${result.attemptedDiscordChanges}`,
-    `Updated members: ${result.appliedDiscordChanges}`,
-    result.pendingDiscordChanges > 0 ? `Pending members: ${result.pendingDiscordChanges}` : null,
-    formatRankedRoleDistribution(result.distribution, config),
-    `Unranked: ${result.unrankedCount}`,
-  ].filter((line): line is string => Boolean(line))
-
-  if (result.missingConfigTiers.length > 0) {
-    lines.push(`Missing current role mappings: ${result.missingConfigTiers.map(tier => formatRankedRoleSlotLabel(tier)).join(', ')}`)
-  }
-
-  return lines.join('\n')
-}
-
-function formatRankedRoleDistribution(
-  distribution: Awaited<ReturnType<typeof syncRankedRoles>>['distribution'],
-  config: Awaited<ReturnType<typeof getRankedRoleConfig>>,
-): string {
-  const parts: string[] = []
-  for (let index = 0; index < config.tiers.length; index++) {
-    const tier = createRankedRoleTierId(index + 1)
-    parts.push(`${formatRankedRoleReference(config, tier)} ${distribution[tier] ?? 0}`)
-  }
-  return parts.join(' / ')
-}
-
-function formatRankedRoleReference(
-  config: Awaited<ReturnType<typeof getRankedRoleConfig>>,
-  tier: CompetitiveTier,
-): string {
-  const roleId = getConfiguredRankedRoleId(config, tier)
-  if (roleId) return `<@&${roleId}>`
-  return getConfiguredRankedRoleLabel(config, tier) ?? formatRankedRoleSlotLabel(tier)
 }

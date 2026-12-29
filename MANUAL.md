@@ -126,7 +126,7 @@ The `/match` command group manages the lobby:
 - `/match join mode:...` joins the best open lobby for that mode
 - `/match status` lists active lobbies and IDs
 - `/match leave` leaves the active lobby
-- `/match bump` reposts the current lobby embed again
+- `/match bump` reposts the embed for your open lobby or draft
 - `/match cancel` host cancels their lobby
 
 > [!NOTE]
@@ -154,11 +154,12 @@ The host can:
 - shuffle players across the full slot order
 - shuffle teams while keeping current players and re-splitting them evenly
 - auto-balance teams, this uses players' ratings
-- set Matchmaking Min and Max Rank (only affects `/match join`, any player can directly join any lobby)
+- choose **Public lobby** or **Private lobby**. Private tells others the lobby is meant for the host's friends. Anyone can still join
+- set Matchmaking Min and Max Rank (only affects `/match join`, players can take a seat directly in either kind of lobby)
 - set the leader pool size
 - set ban and pick timers
 - set or update the Steam lobby link
-- toggle BBG live and beta, this will change the leader details inside the draft
+- turn on BBG Beta before starting the draft to use beta leader descriptions. New lobbies start on live BBG.
 - start, cancel, or later scrub the match
 
 Players can:
@@ -192,7 +193,9 @@ When the Steam lobby link is set, other players see a gold Steam button top left
 
 ### Draft format
 
-| Mode  | Bans                | Pick order                |
+Set **Bans** under **Leaders** in the lobby. Choose 0 to skip bans, or 1 to 5 bans per team (per player in 1v1 and FFA). The default is 2 in FFA and 3 in other modes.
+
+| Mode  | Default bans        | Pick order                |
 | ----- | ------------------- | ------------------------- |
 | `1v1` | 3 each              | 12                        |
 | `2v2` | captains ban 3 each | 1221                      |
@@ -210,8 +213,10 @@ When the Steam lobby link is set, other players see a gold Steam button top left
 ### Draft behavior
 
 - `Blind Bans` is ON by default: all teams ban at the same time and bans are only revealed when the ban phase is completed
-- with `Blind Bans` OFF, `1v1` uses `121212`, and team modes use `122112` for the ban phase
-- unsupported formats still force blind bans: `FFA`, `Red Death`, and expanded `2v2` formats with extra teams
+- with visible bans, players alternate in `1v1` and teams reverse the order each round. With three bans each, the orders are `121212` and `122112`, respectively
+- during your ban turn, click leaders to select your bans. At other times, click a leader to show what you’d pick until you lock it in. Captains can also select and confirm a teammate’s pick on that teammate’s turn
+- your teammates can see your preview. In 1v1 and FFA, only you can see it
+- expanded `2v2` with extra teams uses blind bans. Red Death and CivBlitz skip bans. In Red Death, you can preview only the factions dealt to you on your turn
 - if the time runs out, selected bans will be banned or random, and selected leaders will be picked or, when no valid queued pick remains, the draft auto-scrubs and reopens the lobby for everyone except the timed-out player
 
 #### Leader grid
@@ -239,7 +244,7 @@ Default leader pool sizes by average lobby rank:
 | `rank4` |  30 |  38 |  46 |  54 |  62 |  70 |     50 |
 | `rank5` |  32 |  40 |  48 |  56 |  64 |  72 |     52 |
 
-Min allowed override:
+The minimum leader pool is one leader per player plus all available bans. For example, eight FFA players with two bans each need at least 24 leaders. With the default ban counts and standard team sizes, the minimums are:
 
 - `1v1`: 8
 - `2v2`: 10
@@ -257,9 +262,11 @@ Tag categories:
 
 - **Economy** - `gold`, `faith`, `production`, `food`
 - **Win Path** - `domination`, `science`, `culture`
-- **Power Spike** - `early`, `mid`, `late`
+- **Power Spike** - `early` (until about turn 50), `mid` (turns 50-80), `late` (keeps paying off after turn 80); a leader with two strong windows has two
 - **Role** - `frontline`, `backline`, `flex`
-- **Other** - `cavalry`, `naval`, `defense`, `diplo`, `greatpeople`, `greatworks`
+- **Other** - `cavalry`, `naval`, `defense`, `diplo`, `citystates`, `banker`, `greatpeople`, `greatworks`, `greatwriters`, `greatadmirals`, `wonders`
+
+`citystates` leaders get extra envoys or suzerain bonuses. `banker` leaders can fund teammates with gold, including flexible picks that can open with Commercial Hubs or Harbors, not only fixed gold kits. `greatwriters` and `greatadmirals` mark leaders that compete for those Great People.
 
 Filter logic:
 
@@ -281,6 +288,8 @@ Two ways:
   - **Duel** and **Teamers**: `/match report winner:...`
   - **FFA**: `/match report winner:... second:... [third/fourth...]`
 
+If you have more than one unreported match, the bot lists them. Run `/match report` again with `match_id` for the one you want to report.
+
 ### What a successful report does
 
 - marks the lobby embed as completed, and posts it in the Archive channel too
@@ -296,8 +305,9 @@ Once a player has enough evidence, the bot assigns a ranked role.
 ### Commands
 
 - `/leaderboard`: sends leaderboard embeds
+- `/civleaderboard`: shows picks, bans and win rates for live BBG. Choose Beta to see games played on the current beta. Both versions count toward the same player ratings in Ranked.
 - `/stats`: shows player stats, ratings, top leaders, and recent games
-- `/rank`: shows player rank history, including past seasons
+- `/rank`: graphs rating history, including past seasons. All is the default and shows the graphs together in one message for modes with at least five completed games in the selected season: Duel, Duo, Squad, and FFA. Choose a mode to see only its graph, even with fewer games. Your own graphs are private, including when you choose a mode or season.
 - `/leaders`: shows a player's leader results and performance rankings
 - `/tiers`: shows legacy role cutoffs before RP activation; afterward it shows rank mentions, divisions, and RP ranges
 - Release leaderboards keep old Discord messages and publish new updating boards. Player boards switch at season activation. BBG leader boards start with up to 1,000 recent beta games; each eligible live game replaces one carried beta game, oldest first across all modes. This carryover affects leader statistics only, not player ratings.
@@ -316,13 +326,7 @@ The Activity player hover shows current RP and current-season results. Its role 
 
 #### RP inactivity
 
-Use `/decay [player]` to check activity banks for Overall, Duel, Duo, Squad, and FFA. The player defaults to you. A warning marks an empty bank; the daily loss appears only while RP is decaying.
-
-At **1,550 RP**, a rating scope starts with a **60-day activity reserve**. Each rated game adds **14 days**, up to 60. Modes have separate reserves; any rated mode also adds activity to the overall scope. Imports do not add activity, and cancelling a game removes its credit. Correcting an old result does not renew its date.
-
-When the reserve runs out, RP falls by **2 per day**, stopping at **1,500 RP**. Decay continues below the entry threshold until that floor; it never lowers hidden skill or creates an inactivity-only demotion into Legion. Actual match losses can still take RP below 1,500. Returning players use the normal RP catch-up calculation without increasing opponents' losses or reducing their gains.
-
-The inactivity clock starts no earlier than policy activation.
+RP does not decay this season.
 
 ### Rating modes
 
@@ -334,11 +338,11 @@ The bot keeps separate ratings for each game mode:
 - **FFA** = `ffa`
 - **Red Death** = any Red Death mode
 
-Every ranked game also updates the player's overall ranked rating which Discord ranked roles use.
+Every ranked Duel, Duo, Squad, and FFA game also updates your combined rating, which decides your Discord rank (see [Discord rank](#discord-rank)).
 
 ### Leader ranks
 
-Leader ranks use a smoothed win rate plus current global elo and a volume bonus:
+Leader ranks use a smoothed win rate plus your combined RP and a volume bonus:
 
 ```txt
 serverWinRate = serverWins / serverPicks
@@ -349,23 +353,23 @@ adjustedWinRate =
 
 confidence = playerPicks / (playerPicks + 20)
 
-globalEloBonus =
-  clamp(((globalElo - 1000) / 500) * 20pp, -20pp, 20pp)
+combinedRpBonus =
+  clamp(((combinedRP - 750) / 500) * 20pp, -20pp, 20pp)
   * confidence
 
 volumeBonus = min(log1p(playerPicks) / log1p(25), 1) * 2pp
 
-score = adjustedWinRate + globalEloBonus + volumeBonus
+score = adjustedWinRate + combinedRpBonus + volumeBonus
 ```
 
 - `20` is the smoothing strength, it acts like 20 virtual games at the leader's server win rate, so that someone with 100% win rate and few games does not automatically beat everyone else
-- the volume bonus is capped at 2 percentage points, grows slower as games go up, and reaches the cap at 25 games, it only helps break close cases, it does not let games played beat much better win rate or global Elo
+- the volume bonus is capped at 2 percentage points, grows slower as games go up, and reaches the cap at 25 games, it only helps break close cases, it does not let games played beat much better win rate or combined RP
 
 Players are ranked by:
 
 - total score, highest first
 - adjusted win rate
-- global Elo
+- combined RP
 - games on the leader
 - wins on the leader
 - player id as a stable tie-breaker
@@ -382,18 +386,37 @@ Example with 5 configured roles:
 | `tier4` | next 50%     |
 | `tier5` | bottom 10%   |
 
-Before RP activation, overall qualification requires **8 effective games**. With RP active, players remain `Unranked` below **4 effective games**, can qualify for Pleb/Squire at **4**, and unlock Gladiator eligibility at **6**. Legion stays at **16**, and Elite at **18** plus its quality-win requirements. RP bands and the existing rank protections still apply; enough games alone do not guarantee promotion. Imported games count half. Mode ranks qualify separately.
+Before RP activation, overall qualification requires **8 effective games**. For the older ranked roles, enough games alone do not guarantee promotion: the extra requirements below also apply. Imported games count half.
+
+### Discord rank
+
+With division roles, your Discord rank comes from all your Duel, Duo, Squad, and FFA games combined. Red Death does not count. `/stats` shows your combined RP next to your rank once you have played a game this season.
+
+Games played also limit how high your rank can be. Games from Season 8 onward count:
+
+- under **4 effective games**: `Unranked`
+- **4**: up to `tier4`
+- **16**: up to `tier3`
+- **30**: up to `tier2`
+- **50**: `tier1`
+
+Each mode also has its own RP and rank, shown in `/stats` and on the mode leaderboards. They do not decide your Discord rank. A game in one mode can move your RP in your other modes a little.
+
+A mode rank needs effective games in that mode: **4** to be ranked, **6** for `tier3`, **16** for `tier2`, and **18** for `tier1`. A mode leaderboard orders players by mode rank first and RP second.
+
+There is no demotion protection. If your RP drops below a rank line, your rank drops right away, and your Discord role follows at the next update.
 
 ### How ratings work
 
-- Ratings use **OpenSkill**, tuned for Civ 6.
-- New players start around `1000` display rating.
-- The first 10 games move the rating more due to uncertainty.
-- In team game modes, players are rated individually. A stronger teammate gains less for a win and loses more for a loss than a weaker teammate.
-- There is an anti-farming system, which reduces elo gains from expected wins when expected winrate is above 70%.
-- And there is an stablished protection system, veteran players can get partial protection from very large losses to highly uncertain lower rated players. This only reduces the losing player's loss, winner gains are unchanged.
+- New players start at 750 RP.
+- Beating a stronger side is worth more than beating a weaker one.
+- Luck counts for more in bigger games. One result in 4v4 or larger says less about each player than a Duel result, so RP moves less per game there.
+- Your first games move your rating more, because the bot knows less about you. The same happens to a smaller degree after a break.
+- In Duel and team games, a loss lowers your rating, although a small change can round to the same RP. In FFA, your change depends on where you placed and who you finished ahead of, so a middle finish can raise or lower it. A small bonus on each game softens losses and adds to wins; it shrinks as you play more.
 
 ### Extra requirements for high ranks
+
+This section and the next two apply to the older ranked roles, not to division roles.
 
 - Tier 1 needs at least 18 games.
 - Tier 1 also needs at least 1 win against a tier-1 opponent and at least 4 wins against tier-2-or-better opponents.
@@ -437,15 +460,30 @@ The bot uses a small keep-role buffer so players do not promote and demote const
 
 If a qualified player falls below the keep line, the demotion is delayed. They need to remain below the keep line for 7 days before the bot demotes them.
 
-Promotions can happen immediately with the daily sync.
-
 ### Sync
 
 Ranked roles and leaderboards are not updated after every single report. The bot periodically checks if it needs to make updates.
 
-- **Leaderboard embeds**: every 2 minutes
-- **Ranked roles**: every day at 0:00 UTC, or when `/admin ranked sync` is used
+- **Leaderboard embeds**: every 15 minutes
+- **Division ranked roles**: every hour
+- **Legacy ranked roles**: recalculated daily at 0:00 UTC; queued Discord changes are retried hourly
 - **Inactive lobby cleanup**: every hour
+
+Division role updates use each player's latest rank. If many players need updates, the bot continues in batches until it catches up rather than waiting another hour after each batch.
+
+### Preview role updates without changing roles
+
+For an active division-role setup, maintainers can compare current Discord roles with freshly calculated ranks:
+
+```sh
+bun --env-file=<cloudflare-env> --env-file=<bot-env> apps/bot/scripts/preview-rank-role-updates.ts --target <target> --remote --output .local/role-review.json
+```
+
+Use Node 24 for the Cloudflare CLI. Select a target from your private `config/cloudflare-targets.local.json`, and load its read-only Cloudflare credentials and `DISCORD_TOKEN` explicitly. The bot must be able to list server members and read roles.
+
+The report lists each player's current managed roles, intended role, additions, and removals, with calculation and capture times. Saved queue intentions are shown separately, with stale or uncalculated values marked. It also shows maintenance locks, backlog, incomplete reads, and roles the bot cannot manage. While locks block live maintenance, the differences are only a hypothetical recovery preview. Stored and effective policy versions are both included because an older stored version can use the current calculation rules.
+
+This tool only runs database `SELECT` queries and Discord `GET` requests. It has no apply mode and does not start maintenance. Reports contain private player data, must stay under ignored `.local/`, and cannot overwrite an existing review. The reads are not an atomic snapshot; treat blocked, stale, incomplete, or unavailable rows as unresolved and rerun before making changes. Legacy and only-prepared division setups do not receive a fresh update plan.
 
 ## Seasons
 
@@ -463,6 +501,8 @@ Starting a season with soft reset enabled resets ratings instead of wiping them:
 
 - `/mod match cancel match_id:...` cancels an open lobby, live match, or completed result; can be used to remove stuck lobbies
 - `/mod match resolve match_id:...` reports a result, corrects a completed result, or restores a cancelled match with the selected winner
+- `/mod match manual` reports a result without a draft. For BBG Beta games, choose a mode marked `(Beta)`. Enter the players and leaders in finishing order.
+- `/mod match remap match_id:...` reports a replay with the same players, teams, and leaders. Use the first game's match ID.
 - `/mod match sub match_id:... player:... sub:...` replaces a player recorded in a match
 
 Match changes are available only in the current season and up to 30 days after the match was created. Past-season matches and matches older than 30 days are blocked.

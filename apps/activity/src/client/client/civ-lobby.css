@@ -1,0 +1,316 @@
+.civ-lobby {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 1rem;
+  padding: 14px 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-subtle);
+}
+.civ-lobby-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-height: 30px;
+}
+.civ-lobby-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.civ-lobby-spacer {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+}
+.civ-lobby-spacer > button {
+  flex: none;
+}
+.civ-lobby-waiting {
+  overflow: hidden;
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--fg-muted);
+}
+.civ-lobby-apply {
+  position: relative;
+}
+.civ-lobby-apply[aria-busy] .civ-lobby-apply-label {
+  opacity: 0;
+}
+.civ-lobby-apply-progress {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  font-size: 16px;
+}
+.civ-lobby-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.civ-lobby-count[data-tone='good'],
+.civ-lobby-status[data-tone='good'] {
+  color: var(--win);
+}
+.civ-lobby-count[data-tone='warn'],
+.civ-lobby-status[data-tone='warn'],
+.civ-lobby-manual {
+  color: #e6b450;
+}
+.civ-lobby-absence {
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.civ-lobby-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.civ-lobby-seats {
+  display: flex;
+  flex-direction: column;
+}
+.civ-lobby-seat {
+  display: grid;
+  position: relative;
+  grid-template-columns: 22px 32px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding: 0 8px;
+  border-left: 3px solid transparent;
+}
+.civ-lobby-seat[data-team='1'] {
+  border-left-color: #4f8de6;
+}
+.civ-lobby-seat[data-team='2'] {
+  border-left-color: #e0606e;
+}
+.civ-lobby-seat + .civ-lobby-seat {
+  border-top: 1px solid var(--border-subtle);
+}
+.civ-lobby-seat[data-team='2']:first-child,
+.civ-lobby-seat[data-team='1'] + .civ-lobby-seat[data-team='2'] {
+  margin-top: 6px;
+  border-top: 0;
+}
+.civ-lobby-slot {
+  font-size: 12px;
+  color: var(--fg-subtle);
+  text-align: center;
+}
+.civ-lobby-portrait {
+  display: inline-flex;
+}
+.civ-lobby-who {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+.civ-lobby-who strong,
+.civ-lobby-who span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.civ-lobby-who strong {
+  font-size: 13px;
+}
+.civ-lobby-who span {
+  font-size: 11px;
+  color: var(--fg-subtle);
+}
+.civ-lobby-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.civ-lobby-status > span[class*='i-ph'] {
+  font-size: 18px;
+}
+.civ-lobby-seat[data-swap='cancel'] {
+  background: var(--bg-elevated);
+}
+.civ-lobby-seat[data-swap='finish']:hover,
+.civ-lobby-seat[data-swap='finish']:focus-within {
+  background: var(--bg-elevated);
+}
+.civ-lobby-seat[data-swap='finish'] .civ-lobby-swap {
+  color: var(--accent);
+}
+.civ-lobby-seat[data-swap='finish'] .civ-lobby-swap::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+}
+.civ-lobby-people {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.civ-lobby-person {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 8px;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.civ-lobby-place {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.civ-lobby-diffs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-flow: dense;
+  gap: 6px;
+}
+.civ-lobby-diff {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--bg-elevated);
+}
+.civ-lobby-diff[data-wide] {
+  grid-column: span 2;
+}
+.civ-lobby-diff[data-wide] strong {
+  white-space: normal;
+}
+.civ-lobby-diff-icon {
+  display: inline-flex;
+  position: relative;
+  flex: none;
+}
+.civ-lobby-diff-icon > :first-child {
+  transition: opacity 0.15s;
+}
+.civ-lobby-diff-check {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  font-size: 18px;
+  color: var(--win);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.civ-lobby-diff[data-done] .civ-lobby-diff-icon > :first-child {
+  opacity: 0;
+}
+.civ-lobby-diff[data-done] .civ-lobby-diff-check {
+  opacity: 1;
+}
+.civ-checklist .civ-lobby-seat[data-own] {
+  background: var(--bg-elevated);
+}
+.match-activity-checklist {
+  width: 100%;
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 0 16px;
+}
+.civ-lobby-field-icon {
+  flex: none;
+  font-size: 18px;
+  color: var(--fg-muted);
+}
+.civ-lobby-map {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  object-fit: cover;
+}
+.civ-lobby-diff-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--fg-subtle);
+}
+.civ-lobby-huts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+}
+.civ-lobby-hut-names {
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  gap: 4px 16px;
+}
+.civ-lobby-hut-names > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.civ-lobby-diff-text strong {
+  overflow: hidden;
+  font-size: 13px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--fg);
+}
+.civ-lobby-manual {
+  flex: none;
+  margin-left: auto;
+  font-size: 16px;
+}
+.civ-lobby-manual:focus-visible,
+.civ-lobby-huts:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+.civ-lobby-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.match-game-checklist .match-game-link {
+  margin-block: 8px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .civ-lobby-diff-icon > *,
+  .civ-lobby-diff-check {
+    transition: none;
+  }
+  .civ-lobby-apply-progress {
+    animation: none;
+  }
+}
+@media (max-width: 760px) {
+  .civ-lobby-diffs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

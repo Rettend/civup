@@ -1,8 +1,30 @@
 import type { CompetitiveTier, DraftState, GameMode, LeaderDataVersion } from '@civup/game'
-import type { PlayerRating } from '@civup/rating'
+import type { PlayerRating, RatingSkill } from '@civup/rating'
 import type { LobbyJoinEligibilitySnapshot, LobbySnapshot, RankedRoleOptionSnapshot } from '~/client/stores'
-import { getDefaultLeaderPoolSize, getMaxLeaderPoolSize, getMinimumLeaderPoolSize, inferGameMode, MAX_LEADER_POOL_SIZE, slotToTeamIndex, toBalanceLeaderboardMode } from '@civup/game'
-import { calculateRatings, createRating, predictWinProbabilities } from '@civup/rating'
+import {
+  getDefaultLeaderPoolSize,
+  getMaxLeaderPoolSize,
+  getMinimumLeaderPoolSize,
+  inferGameMode,
+  MAX_LEADER_POOL_SIZE,
+  slotToTeamIndex,
+  teamCount,
+  toBalanceLeaderboardMode,
+  toLeaderboardMode,
+} from '@civup/game'
+import {
+  calculatePublicRatingTransition,
+  calculateRatings,
+  createRating,
+  forecastPlacementTeams,
+  hybridTeamWinChances,
+  newcomerRating,
+  predictWinProbabilities,
+  publicRatingPresentation,
+  publicRatingTarget,
+  sharedSkill,
+} from '@civup/rating'
+import { t } from '~/client/client/i18n'
 
 export const MAX_TIMER_MINUTES = 30
 export const MAX_LEADER_POOL_INPUT = MAX_LEADER_POOL_SIZE
@@ -45,6 +67,8 @@ interface LobbyBalancePlayer {
   mu: number
   sigma: number
   gamesPlayed: number
+  seasonGames?: number
+  skill: RatingSkill
 }
 
 export interface LobbyBalanceTeamSummary {
@@ -52,67 +76,113 @@ export interface LobbyBalanceTeamSummary {
   playerCount: number
   probability: number
   uncertainty: number
-  projectedWinDelta: LobbyBalanceProjectedWinDelta | null
-}
-
-export interface LobbyBalanceProjectedWinDelta {
-  displayDelta: number
+  /** The viewer's RP change if this team wins. Only for a seated viewer in a two-team lobby while RP is visible. */
+  projectedWinDelta: number | null
 }
 
 export interface LobbyBalanceSummary {
   teams: LobbyBalanceTeamSummary[]
 }
 
-export type OptimisticLobbyAction
-  = | {
-    kind: 'place-self'
-    targetSlot: number
-    baseRevision: number
-    expiresAt: number
-  }
+export type OptimisticLobbyAction =
   | {
-    kind: 'remove-self'
-    baseRevision: number
-    expiresAt: number
-  }
+      kind: 'place-self'
+      targetSlot: number
+      baseRevision: number
+      expiresAt: number
+    }
   | {
-    kind: 'move-player'
-    playerId: string
-    targetSlot: number
-    baseRevision: number
-    expiresAt: number
-  }
+      kind: 'remove-self'
+      baseRevision: number
+      expiresAt: number
+    }
   | {
-    kind: 'remove-player'
-    playerId: string
-    baseRevision: number
-    expiresAt: number
-  }
+      kind: 'move-player'
+      playerId: string
+      targetSlot: number
+      baseRevision: number
+      expiresAt: number
+    }
+  | {
+      kind: 'remove-player'
+      playerId: string
+      baseRevision: number
+      expiresAt: number
+    }
 
-export type PendingOptimisticLobbyAction
-  = | {
-    kind: 'place-self'
-    targetSlot: number
-  }
+export type PendingOptimisticLobbyAction =
   | {
-    kind: 'remove-self'
-  }
+      kind: 'place-self'
+      targetSlot: number
+    }
   | {
-    kind: 'move-player'
-    playerId: string
-    targetSlot: number
-  }
+      kind: 'remove-self'
+    }
   | {
-    kind: 'remove-player'
-    playerId: string
-  }
+      kind: 'move-player'
+      playerId: string
+      targetSlot: number
+    }
+  | {
+      kind: 'remove-player'
+      playerId: string
+    }
 
-export function buildLobbyBalanceSummary(lobby: LobbySnapshot | null, currentUserId: string | null = null): LobbyBalanceSummary | null {
+export function hasViewerPlacement(lobby: LobbySnapshot, id: string) {
+  const placement = lobby.placement
+  return (
+    !!placement &&
+    (placement.viewerIncluded ||
+      placement.statesByPlayerId[id] != null ||
+      placement.modeStatesByPlayerId?.[id] != null ||
+      lobby.entries.some(entry => entry?.playerId === id))
+  )
+}
+
+export function buildLobbyBalanceSummary(
+  lobby: LobbySnapshot | null,
+  currentUserId: string | null = null,
+  previewSlot: number | null = null,
+): LobbyBalanceSummary | null {
   if (!lobby) return null
 
   const mode = inferGameMode(lobby.mode)
-  if (mode === 'ffa' || !toBalanceLeaderboardMode(mode, { redDeath: lobby.draftConfig.redDeath })) return null
+  const ratingScope = toBalanceLeaderboardMode(mode, { redDeath: lobby.draftConfig.redDeath })
+  if (mode === 'ffa' || !ratingScope) return null
+  const redDeath = ratingScope === 'red-death'
 
+  const placement = redDeath ? undefined : lobby.placement
+  // The report treats legacy lobbies without a settings agreement as ranked.
+  const playType = lobby.draftConfig.gameSettings?.playType ?? 'ranked'
+  const ratedScope =
+    playType === 'ranked' && !lobby.tournament && lobby.rankedAvailable !== false
+      ? toLeaderboardMode(mode, lobby.draftConfig)
+      : null
+  if (placement) {
+    const teams = Array.from({ length: teamCount(mode, lobby.targetSize) }, (): string[] => [])
+    const preview = previewSlot != null && lobby.entries[previewSlot] === null ? currentUserId : null
+    for (const [slot, entry] of lobby.entries.entries()) {
+      if (entry?.playerId === preview) continue
+      const id = slot === previewSlot && preview ? preview : entry?.playerId
+      const team = slotToTeamIndex(mode, slot, lobby.targetSize)
+      if (id && team != null) teams[team]!.push(id)
+    }
+    if (teams.filter(team => team.length).length < 2) return null
+    const { chances, deltas } = forecastPlacementTeams(
+      placement,
+      teams.map(team => team.sort()),
+      ratedScope && (!preview || hasViewerPlacement(lobby, preview)) ? currentUserId : null,
+    )
+    return {
+      teams: teams.map((players, team) => ({
+        team,
+        playerCount: players.length,
+        probability: chances[team]!,
+        uncertainty: 0,
+        projectedWinDelta: deltas?.[team] ?? null,
+      })),
+    }
+  }
   const playersByTeam = new Map<number, LobbyBalancePlayer[]>()
   for (let slot = 0; slot < lobby.entries.length; slot++) {
     const entry = lobby.entries[slot]
@@ -121,12 +191,7 @@ export function buildLobbyBalanceSummary(lobby: LobbySnapshot | null, currentUse
     const team = slotToTeamIndex(mode, slot, lobby.targetSize)
     if (team == null) continue
 
-    const fallback = createRating(entry.playerId)
-    const balanceRating = entry.balanceRating ?? {
-      mu: fallback.mu,
-      sigma: fallback.sigma,
-      gamesPlayed: 0,
-    }
+    const balanceRating = entry.balanceRating ?? { ...createRating(entry.playerId), gamesPlayed: 0 }
 
     const teamPlayers = playersByTeam.get(team) ?? []
     teamPlayers.push({
@@ -134,6 +199,8 @@ export function buildLobbyBalanceSummary(lobby: LobbySnapshot | null, currentUse
       mu: balanceRating.mu,
       sigma: balanceRating.sigma,
       gamesPlayed: balanceRating.gamesPlayed,
+      seasonGames: entry.balanceRating?.seasonGames,
+      skill: entry.balanceRating?.skill ?? sharedSkill(),
     })
     playersByTeam.set(team, teamPlayers)
   }
@@ -143,16 +210,12 @@ export function buildLobbyBalanceSummary(lobby: LobbySnapshot | null, currentUse
     .sort((left, right) => left[0] - right[0])
   if (activeTeams.length < 2) return null
 
-  const teamRatings = activeTeams.map(([, players]) => players.map(player => ({
-    playerId: player.playerId,
-    mu: player.mu,
-    sigma: player.sigma,
-    gamesPlayed: player.gamesPlayed,
-  } satisfies PlayerRating)))
-  const probabilities = predictTeamProbabilities(teamRatings)
-  if (!probabilities) return null
-
   const teams = activeTeams.map(([, players]) => players)
+  const probabilities = predictTeamProbabilities(teams, redDeath)
+  if (!probabilities) return null
+  const viewerRating = currentUserId
+    ? lobby.entries.find(entry => entry?.playerId === currentUserId)?.balanceRating
+    : undefined
 
   return {
     teams: activeTeams.map(([team, players], index) => {
@@ -161,77 +224,102 @@ export function buildLobbyBalanceSummary(lobby: LobbySnapshot | null, currentUse
         team,
         playerCount: players.length,
         probability,
-        uncertainty: estimateProbabilityUncertainty(teams, index, probability),
-        projectedWinDelta: lobby.entries.some(entry => entry?.balanceRating?.ratingSystem === 'rp') ? null : estimateProjectedWinDelta(teams, index, currentUserId),
+        uncertainty: estimateProbabilityUncertainty(teams, index, probability, redDeath),
+        projectedWinDelta:
+          ratedScope && currentUserId && viewerRating?.publicRating != null
+            ? projectRatingChangeIfWon(lobby, ratedScope, teams, index, currentUserId, viewerRating.publicRating)
+            : null,
       }
     }),
   }
 }
 
-function estimateProjectedWinDelta(teams: LobbyBalancePlayer[][], winningTeamIndex: number, currentUserId: string | null): LobbyBalanceProjectedWinDelta | null {
-  if (teams.length !== 2) return null
-  if (!currentUserId) return null
-
+/** The same RP change a report would save for the viewer if the given team won. */
+function projectRatingChangeIfWon(
+  lobby: LobbySnapshot,
+  scope: string,
+  teams: LobbyBalancePlayer[][],
+  winningTeamIndex: number,
+  viewerId: string,
+  viewerPublicRating: number,
+): number | null {
+  const rules = lobby.ratingRules
+  if (teams.length !== 2 || rules?.publicRating?.calibration.scope !== scope) return null
+  const { formulaVersion, offset, calibration } = rules.publicRating
   try {
-    const orderedTeams = [
-      teams[winningTeamIndex] ?? [],
-      teams[winningTeamIndex === 0 ? 1 : 0] ?? [],
-    ]
-    const updates = calculateRatings({
-      type: 'team',
-      teams: orderedTeams.map(players => ({
-        players: players.map(player => ({
-          playerId: player.playerId,
-          mu: player.mu,
-          sigma: player.sigma,
-          gamesPlayed: player.gamesPlayed,
-        })),
-      })),
+    // A season seed is an existing rating even before the player has played a game.
+    const toInput = (player: LobbyBalancePlayer) =>
+      player.gamesPlayed > 0 || player.seasonGames != null
+        ? player
+        : { ...newcomerRating(player.playerId, scope, rules.ratingPolicy), gamesPlayed: 0 }
+    const ordered = [teams[winningTeamIndex] ?? [], teams[winningTeamIndex === 0 ? 1 : 0] ?? []]
+    const update = calculateRatings(
+      { type: 'team', teams: ordered.map(players => ({ players: players.map(toInput) })) },
+      { policy: rules.ratingPolicy },
+    ).find(candidate => candidate.playerId === viewerId)
+    if (!update) return null
+    const transition = calculatePublicRatingTransition({
+      formulaVersion,
+      priorRating: viewerPublicRating,
+      hiddenMuBefore: update.before.mu,
+      hiddenMuAfterRaw: update.after.mu,
+      hiddenSigmaBefore: update.before.sigma,
+      targetRating: Math.max(0, publicRatingTarget(update.after.mu - 0.75 * update.after.sigma, calibration) + offset),
+      sourceWeight: 1,
     })
-
-    const userUpdate = updates.find(update => update.playerId === currentUserId)
-    return userUpdate ? { displayDelta: userUpdate.displayDelta } : null
-  }
-  catch {
+    return publicRatingPresentation(transition.before, transition.after).delta
+  } catch {
     return null
   }
 }
 
-function predictTeamProbabilities(teams: PlayerRating[][]): number[] | null {
+function predictTeamProbabilities(teams: LobbyBalancePlayer[][], redDeath: boolean): number[] | null {
   try {
-    const probabilities = predictWinProbabilities(teams)
+    const probabilities = redDeath
+      ? predictWinProbabilities(teams satisfies PlayerRating[][])
+      : hybridTeamWinChances(teams.map(team => team.map(player => player.skill)))
     if (probabilities.length !== teams.length) return null
     if (probabilities.some(probability => typeof probability !== 'number' || !Number.isFinite(probability))) return null
     return probabilities.map(probability => Math.max(0, Math.min(1, probability)))
-  }
-  catch {
+  } catch {
     return null
   }
 }
 
-function estimateProbabilityUncertainty(teams: LobbyBalancePlayer[][], focusTeam: number, baseProbability: number): number {
+function estimateProbabilityUncertainty(
+  teams: LobbyBalancePlayer[][],
+  focusTeam: number,
+  baseProbability: number,
+  redDeath: boolean,
+): number {
   // Use a one-sigma matchup shift instead of moving every player by full sigma.
-  const playerUncertainties = teams.map(team => team.map(getPlayerPredictionUncertainty))
-  const combinedUncertainty = Math.sqrt(playerUncertainties.reduce(
-    (total, team) => total + team.reduce((teamTotal, uncertainty) => teamTotal + (uncertainty * uncertainty), 0),
-    0,
-  ))
+  const playerUncertainties = teams.map(team => team.map(player => getPlayerPredictionUncertainty(player, redDeath)))
+  const combinedUncertainty = Math.sqrt(
+    playerUncertainties.reduce(
+      (total, team) => total + team.reduce((teamTotal, uncertainty) => teamTotal + uncertainty * uncertainty, 0),
+      0,
+    ),
+  )
   if (combinedUncertainty <= 0) return 0
 
-  const optimistic = predictTeamProbabilities(adjustTeamRatings(teams, playerUncertainties, combinedUncertainty, focusTeam, 1))
-  const pessimistic = predictTeamProbabilities(adjustTeamRatings(teams, playerUncertainties, combinedUncertainty, focusTeam, -1))
+  const optimistic = predictTeamProbabilities(
+    adjustTeamRatings(teams, playerUncertainties, combinedUncertainty, focusTeam, 1),
+    redDeath,
+  )
+  const pessimistic = predictTeamProbabilities(
+    adjustTeamRatings(teams, playerUncertainties, combinedUncertainty, focusTeam, -1),
+    redDeath,
+  )
   if (!optimistic || !pessimistic) return 0
 
   const optimisticProbability = optimistic[focusTeam] ?? baseProbability
   const pessimisticProbability = pessimistic[focusTeam] ?? baseProbability
-  return Math.max(
-    Math.abs(baseProbability - optimisticProbability),
-    Math.abs(baseProbability - pessimisticProbability),
-  )
+  return Math.max(Math.abs(baseProbability - optimisticProbability), Math.abs(baseProbability - pessimisticProbability))
 }
 
-function getPlayerPredictionUncertainty(player: LobbyBalancePlayer): number {
-  return player.sigma / Math.sqrt(Math.max(0, player.gamesPlayed) + 1)
+function getPlayerPredictionUncertainty(player: LobbyBalancePlayer, redDeath: boolean): number {
+  const deviation = redDeath ? player.sigma : Math.sqrt(player.skill.variance)
+  return deviation / Math.sqrt(Math.max(0, player.gamesPlayed) + 1)
 }
 
 function adjustTeamRatings(
@@ -240,16 +328,19 @@ function adjustTeamRatings(
   combinedUncertainty: number,
   focusTeam: number,
   direction: 1 | -1,
-): PlayerRating[][] {
-  return teams.map((team, teamIndex) => team.map((player, playerIndex) => {
-    const playerUncertainty = playerUncertainties[teamIndex]?.[playerIndex] ?? 0
-    const shift = (playerUncertainty * playerUncertainty) / combinedUncertainty
-    return {
-      playerId: player.playerId,
-      mu: player.mu + ((teamIndex === focusTeam ? direction : -direction) * shift),
-      sigma: player.sigma,
-    }
-  }))
+): LobbyBalancePlayer[][] {
+  return teams.map((team, teamIndex) =>
+    team.map((player, playerIndex) => {
+      const playerUncertainty = playerUncertainties[teamIndex]?.[playerIndex] ?? 0
+      const shift = (playerUncertainty * playerUncertainty) / combinedUncertainty
+      const signedShift = (teamIndex === focusTeam ? direction : -direction) * shift
+      return {
+        ...player,
+        mu: player.mu + signedShift,
+        skill: { mean: player.skill.mean + signedShift, variance: player.skill.variance },
+      }
+    }),
+  )
 }
 
 export function resolveOptimisticLobbyPlacementAction(
@@ -263,8 +354,9 @@ export function resolveOptimisticLobbyPlacementAction(
   if (targetSlot < 0 || targetSlot >= lobby.entries.length) return null
 
   if (movingPlayerId === currentUserId) {
+    // A viewer who is still joining gets the intent too, so their latest pick shows once the join lands.
     const currentUserSlot = lobby.entries.findIndex(entry => entry?.playerId === currentUserId)
-    if (currentUserSlot < 0 || currentUserSlot === targetSlot) return null
+    if (currentUserSlot === targetSlot) return null
     return { kind: 'place-self', targetSlot }
   }
 
@@ -302,7 +394,7 @@ export function parseTimerMinutesInput(value: string): number | null | undefined
 
 export function formatTimerValue(timerSeconds: number | null, defaultTimerSeconds: number | null = null): string {
   if (timerSeconds == null && defaultTimerSeconds != null) return formatTimerDuration(defaultTimerSeconds)
-  if (timerSeconds == null) return 'Server default'
+  if (timerSeconds == null) return t('draft_setup_server_default')
   return formatTimerDuration(timerSeconds)
 }
 
@@ -311,11 +403,13 @@ function formatTimerMinutesInput(timerSeconds: number): string {
 }
 
 function formatTimerDuration(timerSeconds: number): string {
-  if (timerSeconds === 0) return 'Unlimited'
-  if (timerSeconds < 60) return timerSeconds === 1 ? '1 second' : `${timerSeconds} seconds`
+  if (timerSeconds === 0) return t('draft_setup_unlimited')
+  if (timerSeconds < 60)
+    return timerSeconds === 1 ? t('draft_setup_second') : t('draft_setup_seconds', { count: timerSeconds })
   const minutes = timerSeconds / 60
-  if (Number.isInteger(minutes)) return minutes === 1 ? '1 minute' : `${minutes} minutes`
-  return `${trimTrailingZeros(minutes.toFixed(2))} minutes`
+  if (Number.isInteger(minutes))
+    return minutes === 1 ? t('draft_setup_minute') : t('draft_setup_minutes', { count: minutes })
+  return t('draft_setup_minutes', { count: trimTrailingZeros(minutes.toFixed(2)) })
 }
 
 function trimTrailingZeros(value: string): string {
@@ -331,21 +425,28 @@ export function leaderPoolSizePlaceholder(mode: GameMode, playerCount: number, t
   return String(getDefaultLeaderPoolSize(mode, resolveLeaderPoolDefaultPlayerCount(mode, playerCount, targetSize)))
 }
 
-export function getLeaderPoolSizeMinimum(mode: GameMode, playerCount: number): number {
-  return getMinimumLeaderPoolSize(mode, playerCount)
+export function getLeaderPoolSizeMinimum(mode: GameMode, playerCount: number, banCount?: number): number {
+  return getMinimumLeaderPoolSize(mode, playerCount, banCount)
 }
 
 export function getLeaderPoolSizeMaximum(version: LeaderDataVersion): number {
   return getMaxLeaderPoolSize(version)
 }
 
-export function supportsBlindBansControl(mode: GameMode, options: { redDeath?: boolean, targetSize?: number } = {}): boolean {
+export function supportsBlindBansControl(
+  mode: GameMode,
+  options: { redDeath?: boolean; targetSize?: number } = {},
+): boolean {
   if (options.redDeath) return false
   if (mode === '2v2') return options.targetSize === 4
   return true
 }
 
-export function parseLeaderPoolSizeInput(value: string, minimum: number, maximum: number = MAX_LEADER_POOL_INPUT): number | null | undefined {
+export function parseLeaderPoolSizeInput(
+  value: string,
+  minimum: number,
+  maximum: number = MAX_LEADER_POOL_INPUT,
+): number | null | undefined {
   const trimmed = value.trim()
   if (!trimmed) return null
 
@@ -361,7 +462,10 @@ export function formatLeaderPoolValue(
   playerCount: number,
   targetSize?: number,
 ): string {
-  return String(leaderPoolSize ?? getDefaultLeaderPoolSize(mode, resolveLeaderPoolDefaultPlayerCount(mode, playerCount, targetSize)))
+  return String(
+    leaderPoolSize ??
+      getDefaultLeaderPoolSize(mode, resolveLeaderPoolDefaultPlayerCount(mode, playerCount, targetSize)),
+  )
 }
 
 function resolveLeaderPoolDefaultPlayerCount(mode: GameMode, playerCount: number, targetSize?: number): number {
@@ -374,22 +478,21 @@ export function normalizeLobbyRankRoleValue(value: string): CompetitiveTier | nu
   return trimmed.length > 0 ? trimmed : null
 }
 
-export function findRankedRoleOptionByTier(options: RankedRoleOptionSnapshot[], tier: CompetitiveTier): RankedRoleOptionSnapshot | null {
+export function findRankedRoleOptionByTier(
+  options: RankedRoleOptionSnapshot[],
+  tier: CompetitiveTier,
+): RankedRoleOptionSnapshot | null {
   return options.find(option => option.tier === tier) ?? null
 }
 
 export function formatLobbyMinRole(minRole: CompetitiveTier | null, options: RankedRoleOptionSnapshot[]): string {
-  if (!minRole) return 'Anyone'
-  return findRankedRoleOptionByTier(options, minRole)?.label ?? 'Unranked'
+  if (!minRole) return t('draft_setup_anyone')
+  return findRankedRoleOptionByTier(options, minRole)?.label ?? t('stats_unranked')
 }
 
 export function formatLobbyMaxRole(maxRole: CompetitiveTier | null, options: RankedRoleOptionSnapshot[]): string {
-  if (!maxRole) return 'Anyone'
-  return findRankedRoleOptionByTier(options, maxRole)?.label ?? 'Unranked'
-}
-
-export function buildRankDotStyle(color: string | null): Record<string, string> {
-  return color ? { 'background-color': color } : { 'background-color': 'rgba(255,255,255,0.25)' }
+  if (!maxRole) return t('draft_setup_anyone')
+  return findRankedRoleOptionByTier(options, maxRole)?.label ?? t('stats_unranked')
 }
 
 export function buildRolePillStyle(color: string | null): Record<string, string> {
@@ -445,7 +548,10 @@ export function applyOptimisticLobbyAction(
       if (targetEntry && targetEntry.playerId !== playerId) return false
       entries[targetSlot] = {
         playerId,
-        displayName: typeof currentUserDisplayName === 'string' && currentUserDisplayName.trim().length > 0 ? currentUserDisplayName : 'You',
+        displayName:
+          typeof currentUserDisplayName === 'string' && currentUserDisplayName.trim().length > 0
+            ? currentUserDisplayName
+            : t('draft_setup_you'),
         avatarUrl: currentUserAvatarUrl || null,
       }
       return true
@@ -494,6 +600,47 @@ export function applyOptimisticLobbyAction(
   if (!hasPlayerDiff) return lobby
 
   return { ...lobby, entries }
+}
+
+/** A seat change the page shows before the server confirms it. */
+export type LobbySeatIntent = PendingOptimisticLobbyAction | { kind: 'transfer-host'; playerId: string }
+
+/** The lobby as it will look once the given seat changes and seat count are saved. */
+export function applyLobbyIntents(
+  lobby: LobbySnapshot | null,
+  intents: readonly LobbySeatIntent[],
+  targetSize: number | undefined,
+  currentUserId: string | null,
+  currentUserDisplayName: string | null,
+  currentUserAvatarUrl: string | null,
+): LobbySnapshot | null {
+  if (!lobby || lobby.status !== 'open') return lobby
+  let result = lobby
+  if (targetSize != null && targetSize !== lobby.targetSize && targetSize > 0) {
+    result = {
+      ...result,
+      targetSize,
+      entries: Array.from({ length: targetSize }, (_, slot) => result.entries[slot] ?? null),
+    }
+  }
+  for (const intent of intents) {
+    if (intent.kind === 'transfer-host') {
+      if (result.hostId !== intent.playerId && result.entries.some(entry => entry?.playerId === intent.playerId))
+        result = { ...result, hostId: intent.playerId }
+      continue
+    }
+    // Until the lobby lists the viewer, the pending join seat shows where they are going.
+    if (intent.kind === 'place-self' && !result.entries.some(entry => entry?.playerId === currentUserId)) continue
+    result =
+      applyOptimisticLobbyAction(
+        result,
+        { ...intent, baseRevision: result.revision, expiresAt: Number.POSITIVE_INFINITY },
+        currentUserId,
+        currentUserDisplayName,
+        currentUserAvatarUrl,
+      ) ?? result
+  }
+  return result
 }
 
 export function resolvePendingJoinGhostSlot(

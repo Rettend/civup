@@ -1,5 +1,12 @@
 import type { GameMode, QueueEntry } from '@civup/game'
-import { teamCount as modeTeamCount, teamSize as modeTeamSize, playerCountOptions, slotToTeamIndex } from '@civup/game'
+import {
+  formatModeLabel,
+  teamCount as modeTeamCount,
+  teamSize as modeTeamSize,
+  playerCountOptions,
+  slotToTeamIndex,
+} from '@civup/game'
+import { buildTeamSlots } from './slots.ts'
 
 interface CompactModeChangeOptions {
   sourceMode?: GameMode
@@ -14,7 +21,7 @@ export function compactSlottedPremadesForMode(
 ): { slots: (string | null)[] } | { error: string } {
   const targetSize = resolveCompactTargetSize(mode, orderedPlayerIds.length)
   if (targetSize == null) {
-    return { error: `${mode} does not support ${orderedPlayerIds.length} players.` }
+    return { error: tooManyPlayersMessage(mode, orderedPlayerIds.length) }
   }
 
   if (mode === 'ffa') {
@@ -25,7 +32,7 @@ export function compactSlottedPremadesForMode(
 
   const teamSize = modeTeamSize(mode, targetSize)
   if (!teamSize) {
-    return { error: `${mode} does not support ${orderedPlayerIds.length} players.` }
+    return { error: tooManyPlayersMessage(mode, orderedPlayerIds.length) }
   }
 
   const preservedTeams = buildCurrentTeamsForModeChange(mode, orderedPlayerIds, targetSize, options)
@@ -77,15 +84,11 @@ function buildSequentialTeams(playerIds: string[], teamCount: number, teamSize: 
   return teams
 }
 
-function buildTeamSlots(teamSize: number, teamIdsByTeam: string[][], slotCount: number): (string | null)[] {
-  const slots = Array.from({ length: slotCount }, () => null as string | null)
-  for (let team = 0; team < teamIdsByTeam.length; team++) {
-    const teamIds = teamIdsByTeam[team] ?? []
-    for (let index = 0; index < teamSize; index++) {
-      slots[(team * teamSize) + index] = teamIds[index] ?? null
-    }
-  }
-  return slots
+function tooManyPlayersMessage(mode: GameMode, playerCount: number): string {
+  const room = Math.max(0, ...playerCountOptions(mode))
+  const extra = playerCount - room
+  if (room === 0 || extra <= 0) return `${formatModeLabel(mode)} can't be played with ${playerCount} players.`
+  return `This lobby has ${playerCount} players, and ${formatModeLabel(mode)} has room for ${room}. Remove ${extra} ${extra === 1 ? 'player' : 'players'} first.`
 }
 
 function resolveCompactTargetSize(mode: GameMode, playerCount: number): number | null {

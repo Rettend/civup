@@ -1,5 +1,5 @@
-import { matches, matchParticipants, playerRatingEvents, playerRatings, players } from '@civup/db'
 import { describe, expect, test } from 'bun:test'
+import { matches, matchParticipants, playerRatingEvents, playerRatings, players } from '@civup/db'
 import { teamCardEmbed } from '../../src/embeds/team-card.ts'
 import { setRankedRoleCurrentRoles } from '../../src/services/ranked/roles.ts'
 import { createTestDatabase, createTestKv } from '../helpers/test-env.ts'
@@ -62,8 +62,26 @@ describe('team stats embed', () => {
           ratingAfterMu: 26.6111111111,
           ratingAfterSigma: 5.7,
         },
-        { playerId: OPP1_ID, team: 1, placement: 2, civId: 'rome-trajan', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: OPP2_ID, team: 1, placement: 2, civId: 'macedon-alexander', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
+        {
+          playerId: OPP1_ID,
+          team: 1,
+          placement: 2,
+          civId: 'rome-trajan',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: OPP2_ID,
+          team: 1,
+          placement: 2,
+          civId: 'macedon-alexander',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
       ],
     })
 
@@ -92,8 +110,26 @@ describe('team stats embed', () => {
           ratingAfterMu: 25.8888888889,
           ratingAfterSigma: 5.6,
         },
-        { playerId: OPP3_ID, team: 1, placement: 1, civId: 'rome-trajan', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: OPP4_ID, team: 1, placement: 1, civId: 'macedon-alexander', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
+        {
+          playerId: OPP3_ID,
+          team: 1,
+          placement: 1,
+          civId: 'rome-trajan',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: OPP4_ID,
+          team: 1,
+          placement: 1,
+          civId: 'macedon-alexander',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
       ],
     })
 
@@ -102,12 +138,66 @@ describe('team stats embed', () => {
       gameMode: '3v3',
       completedAt: NOW - 500,
       participants: [
-        { playerId: HERO_ID, team: 0, placement: 1, civId: 'japan-hojo-tokimune', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: MATE_ID, team: 0, placement: 1, civId: 'babylon-hammurabi', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: EXTRA_ID, team: 0, placement: 1, civId: 'rome-trajan', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: OPP1_ID, team: 1, placement: 2, civId: 'macedon-alexander', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: OPP2_ID, team: 1, placement: 2, civId: 'rome-trajan', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: OPP3_ID, team: 1, placement: 2, civId: 'macedon-alexander', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
+        {
+          playerId: HERO_ID,
+          team: 0,
+          placement: 1,
+          civId: 'japan-hojo-tokimune',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: MATE_ID,
+          team: 0,
+          placement: 1,
+          civId: 'babylon-hammurabi',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: EXTRA_ID,
+          team: 0,
+          placement: 1,
+          civId: 'rome-trajan',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: OPP1_ID,
+          team: 1,
+          placement: 2,
+          civId: 'macedon-alexander',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: OPP2_ID,
+          team: 1,
+          placement: 2,
+          civId: 'rome-trajan',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: OPP3_ID,
+          team: 1,
+          placement: 2,
+          civId: 'macedon-alexander',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
       ],
     })
 
@@ -160,10 +250,46 @@ describe('team stats embed', () => {
       gameMode: '2v2',
       completedAt: NOW - 2_000,
       participants: [
-        { playerId: HERO_ID, team: 0, placement: 1, civId: 'japan-hojo-tokimune', ratingBeforeMu: 25, ratingBeforeSigma: 6, ratingAfterMu: 26, ratingAfterSigma: 5.8 },
-        { playerId: MATE_ID, team: 0, placement: 1, civId: 'babylon-hammurabi', ratingBeforeMu: 25, ratingBeforeSigma: 6, ratingAfterMu: 26, ratingAfterSigma: 5.8 },
-        { playerId: OPP1_ID, team: 1, placement: 2, civId: 'rome-trajan', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: OPP2_ID, team: 1, placement: 2, civId: 'macedon-alexander', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
+        {
+          playerId: HERO_ID,
+          team: 0,
+          placement: 1,
+          civId: 'japan-hojo-tokimune',
+          ratingBeforeMu: 25,
+          ratingBeforeSigma: 6,
+          ratingAfterMu: 26,
+          ratingAfterSigma: 5.8,
+        },
+        {
+          playerId: MATE_ID,
+          team: 0,
+          placement: 1,
+          civId: 'babylon-hammurabi',
+          ratingBeforeMu: 25,
+          ratingBeforeSigma: 6,
+          ratingAfterMu: 26,
+          ratingAfterSigma: 5.8,
+        },
+        {
+          playerId: OPP1_ID,
+          team: 1,
+          placement: 2,
+          civId: 'rome-trajan',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: OPP2_ID,
+          team: 1,
+          placement: 2,
+          civId: 'macedon-alexander',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
       ],
     })
 
@@ -172,12 +298,66 @@ describe('team stats embed', () => {
       gameMode: '3v3',
       completedAt: NOW - 1_000,
       participants: [
-        { playerId: HERO_ID, team: 0, placement: 1, civId: 'japan-hojo-tokimune', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: MATE_ID, team: 0, placement: 1, civId: 'babylon-hammurabi', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: EXTRA_ID, team: 0, placement: 1, civId: 'rome-trajan', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: OPP1_ID, team: 1, placement: 2, civId: 'macedon-alexander', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: OPP2_ID, team: 1, placement: 2, civId: 'rome-trajan', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: OPP3_ID, team: 1, placement: 2, civId: 'macedon-alexander', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
+        {
+          playerId: HERO_ID,
+          team: 0,
+          placement: 1,
+          civId: 'japan-hojo-tokimune',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: MATE_ID,
+          team: 0,
+          placement: 1,
+          civId: 'babylon-hammurabi',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: EXTRA_ID,
+          team: 0,
+          placement: 1,
+          civId: 'rome-trajan',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: OPP1_ID,
+          team: 1,
+          placement: 2,
+          civId: 'macedon-alexander',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: OPP2_ID,
+          team: 1,
+          placement: 2,
+          civId: 'rome-trajan',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: OPP3_ID,
+          team: 1,
+          placement: 2,
+          civId: 'macedon-alexander',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
       ],
     })
 
@@ -185,8 +365,7 @@ describe('team stats embed', () => {
     const duoField = embed.fields?.find(field => field.name === 'Duo')
     const recentMatchesField = embed.fields?.find(field => field.name === 'Recent Matches')
 
-    expect(embed.description).toBe(`<@${HERO_ID}> + <@${MATE_ID}> - <@&44444444444444444>`)
-    expect(duoField?.value).toContain('<@&44444444444444444> · ')
+    expect(embed.description).toBe(`<@${HERO_ID}> + <@${MATE_ID}>`)
     expect(duoField?.value).toContain('Games: 1')
     expect(duoField?.value).toContain('Wins: 1 (100%)')
     expect(recentMatchesField?.value).toContain('2v2')
@@ -214,10 +393,46 @@ describe('team stats embed', () => {
       gameMode: '2v2',
       completedAt: NOW - 1_000,
       participants: [
-        { playerId: HERO_ID, team: 0, placement: 1, civId: 'japan-hojo-tokimune', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: MATE_ID, team: 0, placement: 1, civId: 'babylon-hammurabi', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: OPP1_ID, team: 1, placement: 2, civId: 'rome-trajan', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: OPP2_ID, team: 1, placement: 2, civId: 'macedon-alexander', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
+        {
+          playerId: HERO_ID,
+          team: 0,
+          placement: 1,
+          civId: 'japan-hojo-tokimune',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: MATE_ID,
+          team: 0,
+          placement: 1,
+          civId: 'babylon-hammurabi',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: OPP1_ID,
+          team: 1,
+          placement: 2,
+          civId: 'rome-trajan',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: OPP2_ID,
+          team: 1,
+          placement: 2,
+          civId: 'macedon-alexander',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
       ],
     })
     await db.insert(playerRatingEvents).values([
@@ -289,10 +504,46 @@ describe('team stats embed', () => {
       completedAt: NOW - 2_000,
       draftData: JSON.stringify({ civBlitz: true }),
       participants: [
-        { playerId: HERO_ID, team: 0, placement: 1, civId: 'japan-hojo-tokimune', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: MATE_ID, team: 0, placement: 1, civId: 'babylon-hammurabi', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: OPP1_ID, team: 1, placement: 2, civId: 'rome-trajan', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: OPP2_ID, team: 1, placement: 2, civId: 'macedon-alexander', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
+        {
+          playerId: HERO_ID,
+          team: 0,
+          placement: 1,
+          civId: 'japan-hojo-tokimune',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: MATE_ID,
+          team: 0,
+          placement: 1,
+          civId: 'babylon-hammurabi',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: OPP1_ID,
+          team: 1,
+          placement: 2,
+          civId: 'rome-trajan',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: OPP2_ID,
+          team: 1,
+          placement: 2,
+          civId: 'macedon-alexander',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
       ],
     })
     await seedCompletedMatch(db, {
@@ -301,10 +552,46 @@ describe('team stats embed', () => {
       completedAt: NOW - 1_000,
       draftData: JSON.stringify({ civBlitz: true }),
       participants: [
-        { playerId: HERO_ID, team: 0, placement: 2, civId: 'rome-trajan', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: MATE_ID, team: 0, placement: 2, civId: 'macedon-alexander', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: OPP1_ID, team: 1, placement: 1, civId: 'japan-hojo-tokimune', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: OPP2_ID, team: 1, placement: 1, civId: 'babylon-hammurabi', ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
+        {
+          playerId: HERO_ID,
+          team: 0,
+          placement: 2,
+          civId: 'rome-trajan',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: MATE_ID,
+          team: 0,
+          placement: 2,
+          civId: 'macedon-alexander',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: OPP1_ID,
+          team: 1,
+          placement: 1,
+          civId: 'japan-hojo-tokimune',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: OPP2_ID,
+          team: 1,
+          placement: 1,
+          civId: 'babylon-hammurabi',
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
       ],
     })
 
@@ -331,7 +618,7 @@ describe('team stats embed', () => {
 
     const embed = (await teamCardEmbed(db, kv, 'guild-1', [HERO_ID, MATE_ID], '2v2')).toJSON()
 
-    expect(embed.description).toBe(`<@${HERO_ID}> + <@${MATE_ID}> - <@&11111111111111111>`)
+    expect(embed.description).toBe(`<@${HERO_ID}> + <@${MATE_ID}>`)
     expect(embed.fields?.[0]?.name).toBe('Overview')
     expect(embed.fields?.[0]?.value).toBe('No games played yet.')
     expect(JSON.stringify(embed.fields)).not.toContain('Games: 0')
@@ -362,10 +649,46 @@ describe('team stats embed', () => {
       completedAt: NOW - 1_000,
       isOld: true,
       participants: [
-        { playerId: HERO_ID, team: 0, placement: 1, civId: null, ratingBeforeMu: 25, ratingBeforeSigma: 6, ratingAfterMu: 26, ratingAfterSigma: 5.9 },
-        { playerId: MATE_ID, team: 0, placement: 1, civId: null, ratingBeforeMu: 25, ratingBeforeSigma: 6, ratingAfterMu: 26, ratingAfterSigma: 5.9 },
-        { playerId: OPP1_ID, team: 1, placement: 2, civId: null, ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: OPP2_ID, team: 1, placement: 2, civId: null, ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
+        {
+          playerId: HERO_ID,
+          team: 0,
+          placement: 1,
+          civId: null,
+          ratingBeforeMu: 25,
+          ratingBeforeSigma: 6,
+          ratingAfterMu: 26,
+          ratingAfterSigma: 5.9,
+        },
+        {
+          playerId: MATE_ID,
+          team: 0,
+          placement: 1,
+          civId: null,
+          ratingBeforeMu: 25,
+          ratingBeforeSigma: 6,
+          ratingAfterMu: 26,
+          ratingAfterSigma: 5.9,
+        },
+        {
+          playerId: OPP1_ID,
+          team: 1,
+          placement: 2,
+          civId: null,
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: OPP2_ID,
+          team: 1,
+          placement: 2,
+          civId: null,
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
       ],
     })
 
@@ -406,16 +729,106 @@ describe('team stats embed', () => {
       gameMode: '5v5',
       completedAt: NOW - 750,
       participants: [
-        { playerId: HERO_ID, team: 0, placement: 1, civId: null, ratingBeforeMu: 29, ratingBeforeSigma: 6, ratingAfterMu: 30, ratingAfterSigma: 5.9 },
-        { playerId: MATE_ID, team: 0, placement: 1, civId: null, ratingBeforeMu: 29, ratingBeforeSigma: 6, ratingAfterMu: 30, ratingAfterSigma: 5.9 },
-        { playerId: EXTRA_ID, team: 0, placement: 1, civId: null, ratingBeforeMu: 29, ratingBeforeSigma: 6, ratingAfterMu: 30, ratingAfterSigma: 5.9 },
-        { playerId: ALLY4_ID, team: 0, placement: 1, civId: null, ratingBeforeMu: 29, ratingBeforeSigma: 6, ratingAfterMu: 30, ratingAfterSigma: 5.9 },
-        { playerId: ALLY5_ID, team: 0, placement: 1, civId: null, ratingBeforeMu: 29, ratingBeforeSigma: 6, ratingAfterMu: 30, ratingAfterSigma: 5.9 },
-        { playerId: OPP1_ID, team: 1, placement: 2, civId: null, ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: OPP2_ID, team: 1, placement: 2, civId: null, ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: OPP3_ID, team: 1, placement: 2, civId: null, ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: OPP4_ID, team: 1, placement: 2, civId: null, ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: OPP5_ID, team: 1, placement: 2, civId: null, ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
+        {
+          playerId: HERO_ID,
+          team: 0,
+          placement: 1,
+          civId: null,
+          ratingBeforeMu: 29,
+          ratingBeforeSigma: 6,
+          ratingAfterMu: 30,
+          ratingAfterSigma: 5.9,
+        },
+        {
+          playerId: MATE_ID,
+          team: 0,
+          placement: 1,
+          civId: null,
+          ratingBeforeMu: 29,
+          ratingBeforeSigma: 6,
+          ratingAfterMu: 30,
+          ratingAfterSigma: 5.9,
+        },
+        {
+          playerId: EXTRA_ID,
+          team: 0,
+          placement: 1,
+          civId: null,
+          ratingBeforeMu: 29,
+          ratingBeforeSigma: 6,
+          ratingAfterMu: 30,
+          ratingAfterSigma: 5.9,
+        },
+        {
+          playerId: ALLY4_ID,
+          team: 0,
+          placement: 1,
+          civId: null,
+          ratingBeforeMu: 29,
+          ratingBeforeSigma: 6,
+          ratingAfterMu: 30,
+          ratingAfterSigma: 5.9,
+        },
+        {
+          playerId: ALLY5_ID,
+          team: 0,
+          placement: 1,
+          civId: null,
+          ratingBeforeMu: 29,
+          ratingBeforeSigma: 6,
+          ratingAfterMu: 30,
+          ratingAfterSigma: 5.9,
+        },
+        {
+          playerId: OPP1_ID,
+          team: 1,
+          placement: 2,
+          civId: null,
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: OPP2_ID,
+          team: 1,
+          placement: 2,
+          civId: null,
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: OPP3_ID,
+          team: 1,
+          placement: 2,
+          civId: null,
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: OPP4_ID,
+          team: 1,
+          placement: 2,
+          civId: null,
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: OPP5_ID,
+          team: 1,
+          placement: 2,
+          civId: null,
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
       ],
     })
 
@@ -427,91 +840,6 @@ describe('team stats embed', () => {
     expect(squadField?.value).toContain('Games: 1')
     expect(squadField?.value).toContain('Wins: 1 (100%)')
     expect(recentMatchesField?.value).toContain('5v5')
-
-    sqlite.close()
-  })
-
-  test('projects team role from the visible duo ladder, not only 10-game qualifiers', async () => {
-    const { db, sqlite } = await createTestDatabase()
-    const kv = createTestKv()
-    await seedConfiguredRoles(kv)
-
-    for (const [playerId, displayName] of [
-      [HERO_ID, 'Hero'],
-      [MATE_ID, 'Mate'],
-      [EXTRA_ID, 'Extra'],
-      ['100010000000000092', 'Alt 1'],
-      ['100010000000000091', 'Alt 2'],
-      ['100010000000000090', 'Alt 3'],
-      ['100010000000000089', 'Alt 4'],
-      [OPP1_ID, 'Opp 1'],
-      [OPP2_ID, 'Opp 2'],
-    ] as const) {
-      await seedPlayerIdentity(db, playerId, displayName)
-    }
-
-    await seedRating(db, { playerId: HERO_ID, mode: 'duo', mu: 40, sigma: 6, gamesPlayed: 5, wins: 5 })
-    await seedRating(db, { playerId: MATE_ID, mode: 'duo', mu: 39, sigma: 6, gamesPlayed: 5, wins: 5 })
-    await seedRating(db, { playerId: EXTRA_ID, mode: 'duo', mu: 35, sigma: 6, gamesPlayed: 5, wins: 3 })
-    await seedRating(db, { playerId: '100010000000000092', mode: 'duo', mu: 34, sigma: 6, gamesPlayed: 5, wins: 3 })
-    await seedRating(db, { playerId: '100010000000000091', mode: 'duo', mu: 33, sigma: 6, gamesPlayed: 5, wins: 3 })
-    await seedRating(db, { playerId: '100010000000000090', mode: 'duo', mu: 32, sigma: 6, gamesPlayed: 5, wins: 3 })
-    await seedRating(db, { playerId: '100010000000000089', mode: 'duo', mu: 31, sigma: 6, gamesPlayed: 10, wins: 5 })
-    await seedRating(db, { playerId: OPP1_ID, mode: 'duo', mu: 30, sigma: 6, gamesPlayed: 10, wins: 5 })
-
-    await seedCompletedMatch(db, {
-      matchId: 'duo-projection',
-      gameMode: '2v2',
-      completedAt: NOW - 100,
-      participants: [
-        {
-          playerId: HERO_ID,
-          team: 0,
-          placement: 1,
-          civId: 'japan-hojo-tokimune',
-          ratingBeforeMu: 39,
-          ratingBeforeSigma: 6,
-          ratingAfterMu: 40,
-          ratingAfterSigma: 6,
-        },
-        {
-          playerId: MATE_ID,
-          team: 0,
-          placement: 1,
-          civId: 'babylon-hammurabi',
-          ratingBeforeMu: 38,
-          ratingBeforeSigma: 6,
-          ratingAfterMu: 39,
-          ratingAfterSigma: 6,
-        },
-        {
-          playerId: OPP1_ID,
-          team: 1,
-          placement: 2,
-          civId: 'rome-trajan',
-          ratingBeforeMu: 30,
-          ratingBeforeSigma: 6,
-          ratingAfterMu: 30,
-          ratingAfterSigma: 6,
-        },
-        {
-          playerId: OPP2_ID,
-          team: 1,
-          placement: 2,
-          civId: 'macedon-alexander',
-          ratingBeforeMu: 29,
-          ratingBeforeSigma: 6,
-          ratingAfterMu: 29,
-          ratingAfterSigma: 6,
-        },
-      ],
-    })
-
-    const embed = (await teamCardEmbed(db, kv, 'guild-1', [HERO_ID, MATE_ID], '2v2')).toJSON()
-    const duoField = embed.fields?.find(field => field.name === 'Duo')
-
-    expect(embed.description).toBe(`<@${HERO_ID}> + <@${MATE_ID}> - <@&44444444444444444>`)
-    expect(duoField?.value).toContain('<@&44444444444444444> · ')
 
     sqlite.close()
   })
@@ -539,10 +867,46 @@ describe('team stats embed', () => {
       completedAt: NOW - 500,
       isOld: true,
       participants: [
-        { playerId: HERO_ID, team: 0, placement: 1, civId: null, ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: MATE_ID, team: 0, placement: 1, civId: null, ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: OPP1_ID, team: 1, placement: 2, civId: null, ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
-        { playerId: OPP2_ID, team: 1, placement: 2, civId: null, ratingBeforeMu: null, ratingBeforeSigma: null, ratingAfterMu: null, ratingAfterSigma: null },
+        {
+          playerId: HERO_ID,
+          team: 0,
+          placement: 1,
+          civId: null,
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: MATE_ID,
+          team: 0,
+          placement: 1,
+          civId: null,
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: OPP1_ID,
+          team: 1,
+          placement: 2,
+          civId: null,
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
+        {
+          playerId: OPP2_ID,
+          team: 1,
+          placement: 2,
+          civId: null,
+          ratingBeforeMu: null,
+          ratingBeforeSigma: null,
+          ratingAfterMu: null,
+          ratingAfterSigma: null,
+        },
       ],
     })
 
@@ -574,12 +938,15 @@ async function seedPlayerIdentity(
   playerId: string,
   displayName: string,
 ): Promise<void> {
-  await db.insert(players).values({
-    id: playerId,
-    displayName,
-    avatarUrl: null,
-    createdAt: NOW,
-  }).onConflictDoNothing()
+  await db
+    .insert(players)
+    .values({
+      id: playerId,
+      displayName,
+      avatarUrl: null,
+      createdAt: NOW,
+    })
+    .onConflictDoNothing()
 }
 
 async function seedRating(
@@ -593,16 +960,19 @@ async function seedRating(
     wins: number
   },
 ): Promise<void> {
-  await db.insert(playerRatings).values({
-    ...row,
-    lastPlayedAt: NOW,
-  }).onConflictDoUpdate({
-    target: [playerRatings.playerId, playerRatings.mode],
-    set: {
+  await db
+    .insert(playerRatings)
+    .values({
       ...row,
       lastPlayedAt: NOW,
-    },
-  })
+    })
+    .onConflictDoUpdate({
+      target: [playerRatings.playerId, playerRatings.mode],
+      set: {
+        ...row,
+        lastPlayedAt: NOW,
+      },
+    })
 }
 
 async function seedCompletedMatch(
@@ -636,15 +1006,17 @@ async function seedCompletedMatch(
     completedAt: input.completedAt,
   })
 
-  await db.insert(matchParticipants).values(input.participants.map(participant => ({
-    matchId: input.matchId,
-    playerId: participant.playerId,
-    team: participant.team,
-    civId: participant.civId,
-    placement: participant.placement,
-    ratingBeforeMu: participant.ratingBeforeMu,
-    ratingBeforeSigma: participant.ratingBeforeSigma,
-    ratingAfterMu: participant.ratingAfterMu,
-    ratingAfterSigma: participant.ratingAfterSigma,
-  })))
+  await db.insert(matchParticipants).values(
+    input.participants.map(participant => ({
+      matchId: input.matchId,
+      playerId: participant.playerId,
+      team: participant.team,
+      civId: participant.civId,
+      placement: participant.placement,
+      ratingBeforeMu: participant.ratingBeforeMu,
+      ratingBeforeSigma: participant.ratingBeforeSigma,
+      ratingAfterMu: participant.ratingAfterMu,
+      ratingAfterSigma: participant.ratingAfterSigma,
+    })),
+  )
 }

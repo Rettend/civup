@@ -1,7 +1,9 @@
-import type { ActivityTargetOption } from '~/client/stores'
 import type { PlayerDataExportState } from '~/client/lib/player-data-export'
+import type { ActivityTargetOption } from '~/client/stores'
 import { Show } from 'solid-js'
-import { cn } from '~/client/lib/css'
+import { LobbyOverviewButton } from '~/client/components/draft/LobbyOverviewButton'
+import { Button } from '~/client/components/ui/Button'
+import { pageCornerClass } from '~/client/components/ui/page-corner'
 import { isMiniView, isMobileLayout } from '~/client/stores'
 import { LobbyOverviewTargetPicker } from './LobbyOverviewTargetPicker'
 
@@ -35,71 +37,67 @@ export function LobbyOverviewPage(props: LobbyOverviewPageProps) {
     const state = props.playerDataExportState
     if (state?.status === 'ready') return 'Download data again'
     if (state?.status === 'estimate') return 'Confirm data export'
-    if (state?.status === 'error') return state.retry === 'estimate' ? 'Retry data export estimate' : 'Retry data export'
+    if (state?.status === 'error')
+      return state.retry === 'estimate' ? 'Retry data export estimate' : 'Retry data export'
     return 'Export data'
   }
 
   return (
     <Show
       when={isMiniView()}
-      fallback={(
+      fallback={
         <main class="text-text-primary bg-bg-primary font-sans min-h-screen relative overflow-y-auto">
           <Show when={props.onResume}>
-            <button
-              type="button"
-              class={cn(
-                'text-fg-muted border border-border-subtle rounded-md flex h-9 w-9 cursor-pointer transition-colors items-center justify-center z-20 absolute hover:text-fg hover:bg-bg-muted',
-                isMobileLayout() ? 'top-12 right-4' : 'top-4 right-6',
-              )}
-              title="Return"
-              aria-label="Return"
-              onClick={() => props.onResume?.()}
-            >
-              <span class="i-ph-arrow-right-bold text-base" />
-            </button>
+            <div class={pageCornerClass('end', isMobileLayout())}>
+              <LobbyOverviewButton active onClick={() => props.onResume?.()} />
+            </div>
           </Show>
           <div class="mx-auto px-4 py-4 pb-44 w-full max-w-[1600px] sm:px-6 sm:pb-32">
             <TargetPickerPanel {...props} />
           </div>
           <Show when={props.onPractice || props.onCatalog || props.onExportData}>
-            <div class="px-4 flex flex-wrap justify-center gap-3 bottom-4 left-0 right-0 absolute z-20" data-overview-actions>
+            <div
+              class="px-4 flex flex-wrap justify-center gap-3 bottom-4 left-0 right-0 absolute z-20"
+              data-overview-actions
+            >
               <Show when={props.onCatalog}>
-                <button
-                  type="button"
-                  class="text-sm text-sky-200 font-bold px-4 py-2 border border-sky-400/35 rounded-full bg-sky-500/14 inline-flex gap-2 whitespace-nowrap shadow-[0_0_28px_rgba(56,189,248,0.16)] transition items-center hover:text-sky-200 hover:border-sky-400/60 hover:bg-sky-500/20"
-                  onClick={() => props.onCatalog?.()}
-                >
-                  <span class="i-ph-folder-open-bold text-lg" />
+                <Button onClick={() => props.onCatalog?.()}>
+                  <span class="i-ph-folder-open" aria-hidden="true" />
                   Saved Games
-                </button>
+                </Button>
               </Show>
               <Show when={props.onPractice}>
-                <button
-                  type="button"
-                  class="text-sm text-accent font-bold px-4 py-2 border border-accent/30 rounded-full bg-accent/12 inline-flex gap-2 whitespace-nowrap shadow-[0_0_28px_rgba(250,204,21,0.16)] transition items-center hover:text-accent hover:border-accent/60 hover:bg-accent/18"
-                  onClick={() => props.onPractice?.()}
-                >
-                  <span class="i-ph-game-controller-bold text-lg" />
+                <Button onClick={() => props.onPractice?.()}>
+                  <span class="i-ph-game-controller" aria-hidden="true" />
                   Practice
-                </button>
+                </Button>
               </Show>
               <Show when={props.onExportData}>
-                <button
-                  type="button"
-                  class="text-sm text-emerald-200 font-bold px-4 py-2 border border-emerald-400/35 rounded-full bg-emerald-500/14 inline-flex gap-2 whitespace-nowrap shadow-[0_0_28px_rgba(52,211,153,0.16)] transition items-center hover:text-emerald-100 hover:border-emerald-400/60 hover:bg-emerald-500/20 disabled:cursor-wait disabled:opacity-70"
-                  disabled={props.playerDataExportState?.status === 'loading' || props.playerDataExportState?.status === 'estimating'}
+                <Button
+                  disabled={
+                    props.playerDataExportState?.status === 'loading' ||
+                    props.playerDataExportState?.status === 'estimating'
+                  }
                   aria-label={exportButtonAriaLabel()}
                   onClick={() => props.onExportData?.()}
                 >
-                  <span class={props.playerDataExportState?.status === 'loading' || props.playerDataExportState?.status === 'estimating' ? 'i-gg:spinner text-lg' : 'i-ph-file-xls-bold text-lg'} />
+                  <span
+                    class={
+                      props.playerDataExportState?.status === 'loading' ||
+                      props.playerDataExportState?.status === 'estimating'
+                        ? 'i-gg:spinner'
+                        : 'i-ph-file-xls'
+                    }
+                    aria-hidden="true"
+                  />
                   {exportButtonLabel()}
-                </button>
+                </Button>
               </Show>
               <PlayerDataExportStatus state={props.playerDataExportState} />
             </div>
           </Show>
         </main>
-      )}
+      }
     >
       <TargetPickerPanel {...props} mini />
     </Show>
@@ -139,8 +137,8 @@ function exportEstimateMessage(estimate: Extract<PlayerDataExportState, { status
 }
 
 function formatAllowanceRange(low: number, high: number, allowance: number): string {
-  const lowPercentage = low / allowance * 100
-  const highPercentage = high / allowance * 100
+  const lowPercentage = (low / allowance) * 100
+  const highPercentage = (high / allowance) * 100
   if (highPercentage > 0 && highPercentage < 0.1) return 'under 0.1%'
   const roundedLow = Math.round(lowPercentage * 10) / 10
   const roundedHigh = Math.round(highPercentage * 10) / 10
@@ -160,9 +158,7 @@ function TargetPickerPanel(props: LobbyOverviewPageProps & { mini?: boolean }) {
       />
 
       <Show when={!props.mini && props.error}>
-        <div class="text-sm text-danger px-4 py-3 border border-danger/25 rounded-xl bg-danger/10">
-          {props.error}
-        </div>
+        <div class="text-sm text-danger px-4 py-3 border border-danger/25 rounded-xl bg-danger/10">{props.error}</div>
       </Show>
     </div>
   )

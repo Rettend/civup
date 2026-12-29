@@ -1,13 +1,13 @@
 import type { LeaderDataVersion } from './types.ts'
 
 /** Installed live BBG version label used by the UI. */
-export const liveLeaderDataVersionLabel = '7.5.0'
+export const liveLeaderDataVersionLabel = '7.5.1'
 
-/** Installed beta BBG version label, or null when no beta is active. */
-export const betaLeaderDataVersionLabel = null
+/** Beta BBG version label, or null when no beta is active. */
+export const betaLeaderDataVersionLabel = '7.6.1'
 
 /** Whether a distinct beta BBG leader data set is currently available. */
-export const hasBetaLeaderData = false
+export const hasBetaLeaderData = true
 
 /** Collapse beta requests to live when no active beta is installed. */
 export function normalizeAvailableLeaderDataVersion(version: LeaderDataVersion = 'live'): LeaderDataVersion {

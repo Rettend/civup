@@ -3,6 +3,7 @@ export {
   type Civ6SaveModMetadata,
   type Civ6SavePlayerMetadata,
   parseCiv6SaveMetadata,
+  readCiv6SaveTurn,
 } from './save-metadata.ts'
 
 export {
@@ -20,13 +21,12 @@ export {
   MAX_CIV6_SAVE_COMPRESSED_BYTES,
   MAX_CIV6_SAVE_UNCOMPRESSED_BYTES,
   MAX_ZIP_ENTRY_RANGE_CHUNK_BYTES,
-  createAutosaveZipIndex,
+  extractAutosaveTurn,
   listAutosaveZipEntries,
   parseAutosaveZipIndex,
   parseAutosaveZipIndexFromReader,
   parseZipEntries,
   parseZipEntriesFromReader,
-  pickLatestAutosaveZipEntry,
   readZipEntryData,
   readZipEntryDataFromReader,
 } from './zip-index.ts'

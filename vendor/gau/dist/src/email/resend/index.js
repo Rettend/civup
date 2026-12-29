@@ -1,0 +1,2 @@
+function e({apiKey:e}){return async t=>{let n=await fetch(`https://api.resend.com/emails`,{method:`POST`,headers:{Authorization:`Bearer ${e}`,"Content-Type":`application/json`},body:JSON.stringify(t)});if(!n.ok)throw Error(`Resend rejected the email (${n.status}).`)}}export{e as Resend};
+//# sourceMappingURL=index.js.map

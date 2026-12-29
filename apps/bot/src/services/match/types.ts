@@ -1,4 +1,13 @@
-import type { DraftCancelReason, DraftDoublePickMetrics, DraftSeat, DraftState, GameMode, LeaderDataVersion, ResolvedMapVoteResult } from '@civup/game'
+import type {
+  DraftCancelReason,
+  DraftDoublePickMetrics,
+  DraftSeat,
+  DraftState,
+  GameMode,
+  GameSettingsAgreement,
+  LeaderDataVersion,
+  ResolvedMapVoteResult,
+} from '@civup/game'
 import type { PublicRatingSnapshot } from '@civup/rating'
 
 export interface MatchRow {
@@ -20,9 +29,6 @@ export interface ParticipantRow extends PublicRatingSnapshot {
   ratingBeforeSigma: number | null
   ratingAfterMu: number | null
   ratingAfterSigma: number | null
-  leaderboardBeforeRank?: number | null
-  leaderboardAfterRank?: number | null
-  leaderboardEligibleCount?: number | null
 }
 
 export interface MatchReporterIdentity {
@@ -46,7 +52,19 @@ export interface ReportProcessingClaim {
   acceptedAt?: number
 }
 
-export type ReportResult = { match: MatchRow, participants: ParticipantRow[], idempotent?: boolean, reportProcessing?: boolean, reportFinalizing?: boolean, reportClaim?: ReportProcessingClaim, tournamentLinked?: boolean, historicalSeason?: boolean } | { error: string }
+export type ReportResult =
+  | {
+      match: MatchRow
+      participants: ParticipantRow[]
+      idempotent?: boolean
+      held?: boolean
+      reportProcessing?: boolean
+      reportFinalizing?: boolean
+      reportClaim?: ReportProcessingClaim
+      tournamentLinked?: boolean
+      historicalSeason?: boolean
+    }
+  | { error: string; invalid?: boolean }
 
 export interface ResolveMatchInput {
   matchId: string
@@ -57,6 +75,8 @@ export interface ResolveMatchInput {
 export interface CancelMatchInput {
   matchId: string
   cancelledAt: number
+  actorId?: string | null
+  reason?: string
 }
 
 export interface CorrectMatchLeadersInput {
@@ -124,6 +144,9 @@ export interface ManualReportedMatchPlayerInput {
 export interface CreateManualReportedMatchInput {
   matchId?: string
   mode: GameMode
+  leaderDataVersion?: LeaderDataVersion
+  /** Ranked by default. A normal game does not need a running season. */
+  playType?: 'ranked' | 'normal'
   permanentAlly?: boolean
   players: ManualReportedMatchPlayerInput[]
   reporterId: string
@@ -132,7 +155,19 @@ export interface CreateManualReportedMatchInput {
 
 export type CreateManualReportedMatchResult = ModeratedMatchResult | { error: string }
 
+export interface CreateRemapReportedMatchInput {
+  sourceMatchId: string
+  placements: ResolveMatchInput['placements']
+  reporterId: string
+  reportedAt: number
+  matchId?: string
+}
+
+export type CreateRemapReportedMatchResult = (ModeratedMatchResult & { sourceMatchId: string }) | { error: string }
+
 export interface CreateDraftMatchInput {
+  leaderDataVersion?: LeaderDataVersion
+  gameSettings?: GameSettingsAgreement
   startedAt?: number
   matchId: string
   mode: GameMode
@@ -140,6 +175,7 @@ export interface CreateDraftMatchInput {
 }
 
 export interface ActivateDraftInput {
+  gameSettings?: GameSettingsAgreement
   state: DraftState
   completedAt: number
   hostId: string
@@ -150,9 +186,12 @@ export interface ActivateDraftInput {
   doublePickMetrics?: DraftDoublePickMetrics
 }
 
-export type ActivateDraftResult = { match: MatchRow, participants: ParticipantRow[], alreadyActive: boolean } | { error: string }
+export type ActivateDraftResult =
+  | { match: MatchRow; participants: ParticipantRow[]; alreadyActive: boolean }
+  | { error: string }
 
 export interface CancelDraftInput {
+  gameSettings?: GameSettingsAgreement
   state: DraftState
   cancelledAt: number
   reason: DraftCancelReason
@@ -165,7 +204,7 @@ export interface CancelDraftInput {
   allowActive?: boolean
 }
 
-export type CancelDraftResult = { match: MatchRow, participants: ParticipantRow[] } | { error: string }
+export type CancelDraftResult = { match: MatchRow; participants: ParticipantRow[] } | { error: string }
 
 export interface PruneMatchesOptions {
   staleDraftingMs?: number
@@ -177,5 +216,7 @@ export interface PruneMatchesOptions {
 
 export interface PruneMatchesResult {
   removedMatchIds: string[]
+  /** Unreported games that were cancelled and kept for moderator resolution. */
+  scrubbedMatchIds: string[]
   clearedLiveLobbyMatchIds: string[]
 }

@@ -1,6 +1,8 @@
 import type { Database as BunSqliteDatabase } from 'bun:sqlite'
 
-type SqliteLike = Pick<BunSqliteDatabase, 'prepare' | 'exec'> | { $client?: Pick<BunSqliteDatabase, 'prepare' | 'exec'> }
+type SqliteLike =
+  | Pick<BunSqliteDatabase, 'prepare' | 'exec'>
+  | { $client?: Pick<BunSqliteDatabase, 'prepare' | 'exec'> }
 
 const EMPTY_D1_META = {
   served_by: 'bun-sqlite-test',
@@ -16,22 +18,28 @@ const EMPTY_D1_META = {
 export function createSqliteD1Database(input: SqliteLike): D1Database {
   const sqlite = resolveSqlite(input)
 
+  let batches: Promise<unknown> = Promise.resolve()
+  const runBatch = async (statements: D1PreparedStatement[]) => {
+    sqlite.exec('BEGIN')
+    try {
+      const results = []
+      for (const statement of statements) results.push(await statement.all())
+      sqlite.exec('COMMIT')
+      return results
+    } catch (error) {
+      sqlite.exec('ROLLBACK')
+      throw error
+    }
+  }
+
   return {
     prepare(query: string) {
       return createPreparedStatement(sqlite, query)
     },
-    async batch(statements: D1PreparedStatement[]) {
-      sqlite.exec('BEGIN')
-      try {
-        const results = []
-        for (const statement of statements) results.push(await statement.all())
-        sqlite.exec('COMMIT')
-        return results
-      }
-      catch (error) {
-        sqlite.exec('ROLLBACK')
-        throw error
-      }
+    batch(statements: D1PreparedStatement[]) {
+      const result = batches.then(() => runBatch(statements))
+      batches = result.catch(() => {})
+      return result
     },
     async exec(query: string) {
       sqlite.exec(query)

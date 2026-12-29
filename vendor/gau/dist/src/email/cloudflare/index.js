@@ -1,0 +1,2 @@
+function e(e){return async t=>{if(`binding`in e){await e.binding.send(t);return}let n=await fetch(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(e.accountId)}/email/sending/send`,{method:`POST`,headers:{Authorization:`Bearer ${e.apiToken}`,"Content-Type":`application/json`},body:JSON.stringify(t)});if(!n.ok)throw Error(`Cloudflare rejected the email (${n.status}).`);let r=await n.json();if(!r.success||r.result?.permanent_bounces?.length)throw Error(`Cloudflare could not accept the email.`)}}export{e as Cloudflare};
+//# sourceMappingURL=index.js.map

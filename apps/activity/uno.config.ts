@@ -1,5 +1,6 @@
 import type { PresetWind4Theme } from 'unocss'
 import fs from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { defineConfig, presetIcons, presetWind4 } from 'unocss'
 import { minify } from './src/client/lib/css'
 
@@ -17,17 +18,19 @@ export default defineConfig({
       },
       collections: {
         custom: {
-          'number-ten-bold': () => fs.readFile('./src/assets/number-ten-bold.svg', 'utf-8'),
-          'number-eleven-bold': () => fs.readFile('./src/assets/number-eleven-bold.svg', 'utf-8'),
-          'number-twelve-bold': () => fs.readFile('./src/assets/number-twelve-bold.svg', 'utf-8'),
+          'number-ten-bold': () => fs.readFile(resolve(import.meta.dirname, 'src/assets/number-ten-bold.svg'), 'utf-8'),
+          'number-eleven-bold': () =>
+            fs.readFile(resolve(import.meta.dirname, 'src/assets/number-eleven-bold.svg'), 'utf-8'),
+          'number-twelve-bold': () =>
+            fs.readFile(resolve(import.meta.dirname, 'src/assets/number-twelve-bold.svg'), 'utf-8'),
         },
       },
     }),
   ],
   theme: {
     font: {
-      sans: '\'Inter Variable\', system-ui, -apple-system, sans-serif',
-      mono: '\'JetBrains Mono\', \'Fira Code\', monospace',
+      sans: "'Inter Variable', system-ui, -apple-system, sans-serif",
+      mono: "'JetBrains Mono', 'Fira Code', monospace",
     },
     colors: {
       // ── Background ───────────────────────────────────────
@@ -79,8 +82,8 @@ export default defineConfig({
         'slide-right': '{from { opacity: 0; transform: translateX(12px) } to { opacity: 1; transform: translateX(0) }}',
         'scale-in': '{from { opacity: 0; transform: scale(1.02) } to { opacity: 1; transform: scale(1) }}',
         'phase-flash': '{from { opacity: 0.35 } to { opacity: 0 }}',
-        'glow-breathe': '{0%, 100% { opacity: 0.2 } 50% { opacity: 0.05 }}',
-        'glow-fade-out': '{from { opacity: 0.2 } to { opacity: 0 }}',
+        'glow-breathe': '{0%, 100% { opacity: 0.16 } 50% { opacity: 0.04 }}',
+        'glow-fade-out': '{from { opacity: 0.16 } to { opacity: 0 }}',
       },
       durations: {
         'fade-in': '200ms',
@@ -108,7 +111,8 @@ export default defineConfig({
   shortcuts: {
     'text-heading': 'font-bold uppercase tracking-wider',
     'focus-ring': 'outline-none focus-visible:(ring-2 ring-accent/50 ring-offset-2 ring-offset-bg)',
-    'panel-glow': 'shadow-[0_0_20px_var(--accent-subtle),0_0_40px_var(--accent-subtle),inset_0_1px_0_var(--accent-muted)]',
+    'panel-glow':
+      'shadow-[0_0_20px_var(--accent-subtle),0_0_40px_var(--accent-subtle),inset_0_1px_0_var(--accent-muted)]',
   },
   rules: [
     ['animate-fill-both', { 'animation-fill-mode': 'both' }],
@@ -159,6 +163,11 @@ export default defineConfig({
 
             --note:          #38bdf8;
             --note-muted:    rgba(56, 189, 248, 0.25);
+
+            --win:           #4fbf6b;
+            --win-subtle:    rgba(79, 191, 107, 0.1);
+            --loss:          #e0606e;
+            --loss-subtle:   rgba(224, 96, 110, 0.1);
 
             --phase-ban-bg:  #1a0a0e;
             --phase-pick-bg: var(--bg-subtle);
@@ -218,7 +227,7 @@ export default defineConfig({
           }
 
           @media (min-width: 64rem) {
-            body.civup-ui-scaled .lg\:h-dvh {
+            body.civup-ui-scaled .lg\\:h-dvh {
               height: calc(100dvh / var(--civup-ui-scale));
             }
           }
@@ -323,10 +332,21 @@ export default defineConfig({
             background: var(--accent);
           }
 
-          ::-webkit-scrollbar { width: 4px; }
-          ::-webkit-scrollbar-track { background: transparent; }
-          ::-webkit-scrollbar-thumb { background: var(--fg-subtle); border-radius: 2px; }
-          ::-webkit-scrollbar-thumb:hover { background: var(--fg-muted); }
+          ::-webkit-scrollbar { width: 8px; height: 8px; }
+          ::-webkit-scrollbar-track,
+          ::-webkit-scrollbar-corner { background: transparent; }
+          ::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+          ::-webkit-scrollbar-thumb {
+            border: 1px solid transparent;
+            border-radius: 4px;
+            background: color-mix(in srgb, var(--fg-subtle) 55%, transparent) padding-box;
+          }
+          ::-webkit-scrollbar-thumb:hover,
+          ::-webkit-scrollbar-thumb:active { background: var(--fg-muted) padding-box; }
+
+          @supports not selector(::-webkit-scrollbar) {
+            * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--fg-subtle) 55%, transparent) transparent; }
+          }
 
           /* TODO: remove these and use theme animations */
           @keyframes civup-fade-in {
@@ -364,36 +384,41 @@ export default defineConfig({
           .anim-detail-in { animation: civup-slide-right-fade 200ms ease-out both; }
           .anim-detail-in-right { animation: civup-slide-left-fade 200ms ease-out both; }
           .anim-portrait-in { animation: civup-portrait-in 300ms ease-out both; }
-          .anim-phase-flash { animation: civup-phase-flash 200ms ease-out both; }
+          /*
+           * Each animated class also sets the resting style it shows when animations are off
+           * (data-motion='reduced' finishes every animation at once): flashes stay hidden and breathing
+           * glows hold a calm middle value instead of jumping to full strength.
+           */
+          .anim-phase-flash { opacity: 0; animation: civup-phase-flash 200ms ease-out both; }
 
           @keyframes civup-glow-breathe {
-            0%, 100% { opacity: 0.2; }
-            50% { opacity: 0.05; }
+            0%, 100% { opacity: 0.16; }
+            50% { opacity: 0.04; }
           }
-          .anim-glow-breathe { animation: civup-glow-breathe 3s ease-in-out infinite; }
+          .anim-glow-breathe { opacity: 0.08; animation: civup-glow-breathe 3s ease-in-out infinite; }
           @keyframes civup-glow-fade-out {
-            from { opacity: 0.2; }
+            from { opacity: 0.16; }
             to { opacity: 0; }
           }
-          .anim-glow-fade-out { animation: civup-glow-fade-out 400ms ease-out forwards; }
+          .anim-glow-fade-out { opacity: 0; animation: civup-glow-fade-out 400ms ease-out forwards; }
 
           @keyframes civup-bar-breathe {
-            0%, 100% { width: 30%; opacity: 0.9; }
-            50% { width: 55%; opacity: 0.5; }
+            0%, 100% { width: 30%; opacity: 0.8; }
+            50% { width: 55%; opacity: 0.45; }
           }
-          .anim-bar-breathe { animation: civup-bar-breathe 3s ease-in-out infinite; }
+          .anim-bar-breathe { width: 40%; opacity: 0.6; animation: civup-bar-breathe 3s ease-in-out infinite; }
 
           @keyframes civup-bar-fade-out {
-            from { width: 30%; opacity: 0.9; }
+            from { width: 30%; opacity: 0.8; }
             to { width: 20%; opacity: 0; }
           }
-          .anim-bar-fade-out { animation: civup-bar-fade-out 400ms ease-out forwards; }
+          .anim-bar-fade-out { width: 20%; opacity: 0; animation: civup-bar-fade-out 400ms ease-out forwards; }
 
           @keyframes civup-turn-flash {
-            0% { opacity: 0.55; }
+            0% { opacity: 0.4; }
             100% { opacity: 0; }
           }
-          .anim-turn-flash { animation: civup-turn-flash 550ms ease-out forwards; }
+          .anim-turn-flash { opacity: 0; animation: civup-turn-flash 550ms ease-out forwards; }
 
           .screen-glow-mask {
             -webkit-mask-image: linear-gradient(to bottom, transparent, black 15%, black 85%, transparent);
@@ -439,7 +464,7 @@ export default defineConfig({
             from { opacity: 1; }
             to { opacity: 0; }
           }
-          .anim-swap-focus-flash { animation: civup-swap-focus-flash 420ms ease-out both; }
+          .anim-swap-focus-flash { opacity: 0; animation: civup-swap-focus-flash 420ms ease-out both; }
 
           .civup-h-scroll {
             -ms-overflow-style: none;

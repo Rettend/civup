@@ -27,19 +27,36 @@ export const Z_MULTIPLIER = 0
 /** Conservative uncertainty penalty used for official ranked role placement. */
 export const RANKED_ROLE_Z_MULTIPLIER = 0.75
 
-/** Two-team favorites keep full value until this win probability. */
-const EXPECTED_WIN_DISCOUNT_START = 0.70
-
-/** Even the most lopsided wins still move rating a tiny bit. */
-const MIN_EXPECTED_WIN_WEIGHT = 0.05
-
-/** Steeper taper that quickly flattens obvious farm wins. */
-const EXPECTED_WIN_WEIGHT_EXPONENT = 1.5
-
 /** Core openskill parameters tweaked for Civ 6 */
 export const RATING_OPTIONS = {
   beta: 3.0, // Trust game outcomes more (less luck)
   tau: 0.3, // Adds back some uncertainty to prevent stagnation
+}
+
+/** Hidden-rating rule sets for ranked seasons. rp-v4 adds team-size luck and a lower starting rating. */
+export type RatingPolicy = 'rp-v3' | 'rp-v4'
+
+/**
+ * rp-v4 luck (beta) for two-team games, by the player count of the larger team.
+ * Bigger teams are noisier, so a single result says less about each player. Teams of five or more use the last value.
+ */
+export const RP_V4_TWO_TEAM_BETA = { 1: 3, 2: 5, 3: 6, 4: 20, 5: 30 } as const
+
+/** Hidden mu a new player starts from under rp-v4 in duel, duo, squad and overall ratings. */
+export const RP_V4_NEWCOMER_MU = 17
+
+const RP_V4_NEWCOMER_SCOPES: ReadonlySet<string> = new Set(['duel', 'duo', 'squad', 'global'])
+
+/** Beta for a two-team game under the given policy. */
+export function getTwoTeamBeta(largestTeamSize: number, policy?: RatingPolicy): number {
+  if (policy !== 'rp-v4') return RATING_OPTIONS.beta
+  const size = Math.max(1, Math.min(5, Math.floor(largestTeamSize)))
+  return RP_V4_TWO_TEAM_BETA[size as keyof typeof RP_V4_TWO_TEAM_BETA]
+}
+
+function getTwoTeamRatingOptions(teams: ReadonlyArray<{ length: number }>, policy?: RatingPolicy) {
+  const largest = Math.max(...teams.map(team => team.length))
+  return { ...RATING_OPTIONS, beta: getTwoTeamBeta(largest, policy) }
 }
 
 /** All 3+ side placement modes */
@@ -54,19 +71,11 @@ function getPlacementRatingOptions(sides: number) {
 /** Placement games contain more variance, so 3+ side outcomes are scaled down uniformly. */
 const PLACEMENT_UPDATE_WEIGHT = 0.1
 
-function getExpectedWinWeight(winnerProbability: number): number {
-  const boundedProbability = Math.max(0, Math.min(1, winnerProbability))
-  if (boundedProbability <= EXPECTED_WIN_DISCOUNT_START) return 1
-
-  const normalizedTail = (1 - boundedProbability) / (1 - EXPECTED_WIN_DISCOUNT_START)
-  return Math.max(MIN_EXPECTED_WIN_WEIGHT, normalizedTail ** EXPECTED_WIN_WEIGHT_EXPONENT)
-}
-
 function scaleRatingUpdate(update: RatingUpdate, weight: number): RatingUpdate {
   if (weight >= 1) return update
 
-  const afterMu = update.before.mu + ((update.after.mu - update.before.mu) * weight)
-  const afterSigma = update.before.sigma + ((update.after.sigma - update.before.sigma) * weight)
+  const afterMu = update.before.mu + (update.after.mu - update.before.mu) * weight
+  const afterSigma = update.before.sigma + (update.after.sigma - update.before.sigma) * weight
   const displayAfter = displayRating(afterMu, afterSigma)
 
   return {
@@ -95,18 +104,6 @@ export const IMPORTED_GAME_EFFECTIVE_WEIGHT = 0.5
 /** Sigma below this is treated as established for provisional loss protection. */
 const PROVISIONAL_ESTABLISHED_SIGMA = 5
 
-/** Duel provisional winner upsets can reduce only the loser's loss by up to half. */
-const DUEL_PROVISIONAL_LOSS_MIN_WEIGHT = 0.5
-
-/** Duel protection is only for clear underdog upsets by visible rating. */
-const DUEL_PROVISIONAL_MIN_DISPLAY_GAP = 100
-
-/** Team provisional winner upsets use a smaller cap because teammates smooth volatility. */
-const TEAM_PROVISIONAL_LOSS_MIN_WEIGHT = 0.75
-
-/** Team protection only applies to individual losers taking a large visible hit. */
-const TEAM_PROVISIONAL_MIN_RAW_LOSS = 60
-
 export type LeaderboardMode = 'duel' | 'duo' | 'squad' | 'ffa' | 'red-death'
 
 export function getLeaderboardMinGames(_mode: LeaderboardMode): number {
@@ -133,19 +130,33 @@ export function createRating(playerId: string): PlayerRating {
 }
 
 /**
+ * Rating a player starts a season scope with when they have no rating there yet.
+ * Under rp-v4 new players start lower in duel, duo, squad and overall, where they settle below the default.
+ */
+export function newcomerRating(playerId: string, scope: string, policy?: RatingPolicy): PlayerRating {
+  const fresh = createRating(playerId)
+  if (policy !== 'rp-v4' || !RP_V4_NEWCOMER_SCOPES.has(scope)) return fresh
+  return { ...fresh, mu: RP_V4_NEWCOMER_MU }
+}
+
+/**
  * Visible Elo derived from skill.
  */
 export function displayRating(mu: number, sigma: number): number {
-  const anchoredSkill = (mu - (Z_MULTIPLIER * sigma)) - (DEFAULT_MU - (Z_MULTIPLIER * DEFAULT_SIGMA))
+  const anchoredSkill = mu - Z_MULTIPLIER * sigma - (DEFAULT_MU - Z_MULTIPLIER * DEFAULT_SIGMA)
   return DISPLAY_RATING_BASE + DISPLAY_RATING_SCALE * anchoredSkill
 }
 
 export * from './decay.ts'
 export * from './overall-rank.ts'
+export * from './combined.ts'
+export * from './placement.ts'
+export * from './placement-conversion.ts'
+export * from './shared-skill.ts'
 
 /** Conservative Elo-like score used for global ranked role bands. */
 export function roleRating(mu: number, sigma: number): number {
-  const conservativeSkill = mu - (RANKED_ROLE_Z_MULTIPLIER * sigma)
+  const conservativeSkill = mu - RANKED_ROLE_Z_MULTIPLIER * sigma
   return DISPLAY_RATING_BASE + DISPLAY_RATING_SCALE * (conservativeSkill - DEFAULT_MU)
 }
 
@@ -156,17 +167,15 @@ export function roleRating(mu: number, sigma: number): number {
  */
 export interface RatingUpdate {
   playerId: string
-  before: { mu: number, sigma: number }
-  after: { mu: number, sigma: number }
+  before: { mu: number; sigma: number }
+  after: { mu: number; sigma: number }
   displayBefore: number
   displayAfter: number
   displayDelta: number
 }
 
 export interface RatingCalculationOptions {
-  policy?: 'rp-v3'
-  /** Weight later applied to this match's rating update, e.g. imported games use 0.5. */
-  sourceWeight?: number
+  policy: RatingPolicy
 }
 
 // ── Team / Duel Ratings ─────────────────────────────────────
@@ -182,126 +191,35 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value))
 }
 
-function getSourceWeight(options?: RatingCalculationOptions): number {
-  const sourceWeight = options?.sourceWeight ?? 1
-  if (!Number.isFinite(sourceWeight)) return 1
-  return clamp(sourceWeight, 0, 1)
-}
-
 function knownGamesPlayed(player: PlayerRating): number | null {
   if (typeof player.gamesPlayed !== 'number' || !Number.isFinite(player.gamesPlayed)) return null
   return Math.max(0, player.gamesPlayed)
 }
 
-function playerEstablishedness(player: PlayerRating): number | null {
-  const gamesPlayed = knownGamesPlayed(player)
-  if (gamesPlayed == null) return null
-
-  const sigmaDenominator = DEFAULT_SIGMA - PROVISIONAL_ESTABLISHED_SIGMA
-  const sigmaFactor = sigmaDenominator <= 0
-    ? 1
-    : clamp((DEFAULT_SIGMA - player.sigma) / sigmaDenominator, 0, 1)
-  const gamesFactor = clamp(gamesPlayed / LEADERBOARD_MIN_GAMES, 0, 1)
-  return Math.max(sigmaFactor, gamesFactor)
-}
-
-function averageWinnerTeamEstablishedness(team: TeamInput): number | null {
-  if (team.players.length === 0) return null
-
-  const values: number[] = []
-  for (const player of team.players) {
-    const establishedness = playerEstablishedness(player)
-    if (establishedness == null) return null
-    values.push(establishedness)
-  }
-
-  return values.reduce((total, value) => total + value, 0) / values.length
-}
-
-function sourceWeightedDisplayDelta(update: RatingUpdate, sourceWeight: number): number {
-  if (sourceWeight >= 1) return update.displayDelta
-
-  const afterMu = update.before.mu + ((update.after.mu - update.before.mu) * sourceWeight)
-  const afterSigma = update.before.sigma + ((update.after.sigma - update.before.sigma) * sourceWeight)
-  return displayRating(afterMu, afterSigma) - update.displayBefore
-}
-
-function applyProvisionalLossProtection(
-  teams: TeamInput[],
-  updates: RatingUpdate[],
-  options?: RatingCalculationOptions,
-): RatingUpdate[] {
+/** An established loser beaten by an uncertain newcomer side loses less. */
+function applyProvisionalLossProtection(teams: TeamInput[], updates: RatingUpdate[]): RatingUpdate[] {
   if (teams.length !== 2) return updates
 
   const winnerTeam = teams[0]
   const loserTeam = teams[1]
   if (!winnerTeam || !loserTeam) return updates
-  if (options?.policy === 'rp-v3') {
-    const uncertainty = winnerTeam.players.reduce((sum, player) => {
+  const uncertainty =
+    winnerTeam.players.reduce((sum, player) => {
       const games = knownGamesPlayed(player)
       if (games == null) return sum
       return sum + clamp((player.sigma - 3) / (DEFAULT_SIGMA - 3), 0, 1) * clamp(1 - games / 18, 0, 1)
     }, 0) / winnerTeam.players.length
-    const maximumReduction = winnerTeam.players.length === 1 && loserTeam.players.length === 1 ? 0.5 : 0.25
-    return updates.map(update => {
-      const loser = loserTeam.players.find(player => player.playerId === update.playerId)
-      if (!loser || (knownGamesPlayed(loser) ?? 0) < 18 || loser.sigma > PROVISIONAL_ESTABLISHED_SIGMA || update.displayDelta >= 0) return update
-      return scaleRatingUpdate(update, 1 - maximumReduction * uncertainty)
-    })
-  }
-  if (winnerTeam.players.length === 1 && loserTeam.players.length === 1) {
-    return applyDuelProvisionalLossProtection(winnerTeam.players[0]!, loserTeam.players[0]!, updates)
-  }
-
-  return applyTeamProvisionalLossProtection(winnerTeam, loserTeam, updates, getSourceWeight(options))
-}
-
-function applyDuelProvisionalLossProtection(
-  winner: PlayerRating,
-  loser: PlayerRating,
-  updates: RatingUpdate[],
-): RatingUpdate[] {
-  const loserGames = knownGamesPlayed(loser)
-  const winnerEstablishedness = playerEstablishedness(winner)
-  if (loserGames == null || winnerEstablishedness == null) return updates
-  if (loserGames < LEADERBOARD_MIN_GAMES) return updates
-  if (winnerEstablishedness >= 0.999) return updates
-
-  const winnerDisplay = displayRating(winner.mu, winner.sigma)
-  const loserDisplay = displayRating(loser.mu, loser.sigma)
-  if (loserDisplay - winnerDisplay < DUEL_PROVISIONAL_MIN_DISPLAY_GAP) return updates
-
-  const lossWeight = Math.max(DUEL_PROVISIONAL_LOSS_MIN_WEIGHT, winnerEstablishedness)
-  if (lossWeight >= 0.999) return updates
-
-  return updates.map((update) => {
-    if (update.playerId !== loser.playerId || update.displayDelta >= 0) return update
-    return scaleRatingUpdate(update, lossWeight)
-  })
-}
-
-function applyTeamProvisionalLossProtection(
-  winnerTeam: TeamInput,
-  loserTeam: TeamInput,
-  updates: RatingUpdate[],
-  sourceWeight: number,
-): RatingUpdate[] {
-  const winnerEstablishedness = averageWinnerTeamEstablishedness(winnerTeam)
-  if (winnerEstablishedness == null || winnerEstablishedness >= 0.999) return updates
-
-  const lossWeight = Math.max(TEAM_PROVISIONAL_LOSS_MIN_WEIGHT, winnerEstablishedness)
-  if (lossWeight >= 0.999) return updates
-
-  const losingPlayerById = new Map(loserTeam.players.map(player => [player.playerId, player]))
-  return updates.map((update) => {
-    const loser = losingPlayerById.get(update.playerId)
-    if (!loser) return update
-
-    const loserGames = knownGamesPlayed(loser)
-    if (loserGames == null || loserGames < LEADERBOARD_MIN_GAMES) return update
-    if (sourceWeightedDisplayDelta(update, sourceWeight) > -TEAM_PROVISIONAL_MIN_RAW_LOSS) return update
-
-    return scaleRatingUpdate(update, lossWeight)
+  const maximumReduction = winnerTeam.players.length === 1 && loserTeam.players.length === 1 ? 0.5 : 0.25
+  return updates.map(update => {
+    const loser = loserTeam.players.find(player => player.playerId === update.playerId)
+    if (
+      !loser ||
+      (knownGamesPlayed(loser) ?? 0) < 18 ||
+      loser.sigma > PROVISIONAL_ESTABLISHED_SIGMA ||
+      update.displayDelta >= 0
+    )
+      return update
+    return scaleRatingUpdate(update, 1 - maximumReduction * uncertainty)
   })
 }
 
@@ -312,8 +230,7 @@ function applyTeamProvisionalLossProtection(
  * For a duel, each "team" has exactly 1 player.
  * For 2v2, each team has 2 players; for 3v3, each team has 3; for 4v4, each team has 4; and so on.
  *
- * Two-team matchups use low beta (duel tuning). They also taper extremely expected wins so
- * stacked teams in open lobbies cannot farm much rating from obviously weaker opponents.
+ * Two-team matchups use the policy's beta and protect established losers against uncertain winners.
  * Three or more sides use one shared placement curve, whether those sides are solo FFA players or teams.
  *
  * OpenSkill's `rate()` takes teams in placement order by default.
@@ -321,21 +238,20 @@ function applyTeamProvisionalLossProtection(
  * @param teams - Teams ordered by placement (winner first).
  * @returns Rating updates for every player across all teams.
  */
-export function calculateTeamRatings(teams: TeamInput[], options?: RatingCalculationOptions): RatingUpdate[] {
-  const osTeams: OSRating[][] = teams.map(t =>
-    t.players.map(p => ({ mu: p.mu, sigma: p.sigma })),
-  )
+export function calculateTeamRatings(teams: TeamInput[], options: RatingCalculationOptions): RatingUpdate[] {
+  const osTeams: OSRating[][] = teams.map(t => t.players.map(p => ({ mu: p.mu, sigma: p.sigma })))
 
   // rank = [1, 2] means first team won, second lost
   // For multi-team (e.g. 3+ teams), rank corresponds to placement
   const rank = teams.map((_, i) => i + 1)
 
-  const ratingOptions = teams.length > 2
-    ? getPlacementRatingOptions(teams.length)
-    : RATING_OPTIONS
-  const winnerProbability = teams.length === 2
-    ? (predictWin(osTeams, ratingOptions)[0] ?? 0.5)
-    : null
+  const ratingOptions =
+    teams.length > 2
+      ? getPlacementRatingOptions(teams.length)
+      : getTwoTeamRatingOptions(
+          teams.map(team => team.players),
+          options.policy,
+        )
 
   const updatedTeams = rate(osTeams, { rank, ...ratingOptions })
 
@@ -362,10 +278,8 @@ export function calculateTeamRatings(teams: TeamInput[], options?: RatingCalcula
     }
   }
 
-  if (winnerProbability == null) return scaleRatingUpdates(updates, PLACEMENT_UPDATE_WEIGHT)
-
-  const scaledUpdates = options?.policy === 'rp-v3' ? updates : scaleRatingUpdates(updates, getExpectedWinWeight(winnerProbability))
-  return applyProvisionalLossProtection(teams, scaledUpdates, options)
+  if (teams.length !== 2) return scaleRatingUpdates(updates, PLACEMENT_UPDATE_WEIGHT)
+  return applyProvisionalLossProtection(teams, updates)
 }
 
 // ── FFA Ratings ─────────────────────────────────────────────
@@ -414,9 +328,7 @@ export function calculateFfaRatings(entries: FfaEntry[]): RatingUpdate[] {
 
 // ── Unified Calculation ────────────────────────────────────
 
-export type MatchResult
-  = | { type: 'team', teams: TeamInput[] }
-    | { type: 'ffa', entries: FfaEntry[] }
+export type MatchResult = { type: 'team'; teams: TeamInput[] } | { type: 'ffa'; entries: FfaEntry[] }
 
 /**
  * Calculate rating updates for any match type.
@@ -424,7 +336,7 @@ export type MatchResult
  * For team/duel: `teams` ordered by placement (winner first).
  * For FFA: `entries` with placement values.
  */
-export function calculateRatings(result: MatchResult, options?: RatingCalculationOptions): RatingUpdate[] {
+export function calculateRatings(result: MatchResult, options: RatingCalculationOptions): RatingUpdate[] {
   if (result.type === 'team') {
     return calculateTeamRatings(result.teams, options)
   }
@@ -439,55 +351,20 @@ export function calculateRatings(result: MatchResult, options?: RatingCalculatio
  * @param teams - Array of teams (each team is an array of PlayerRatings).
  * @returns Array of win probabilities (one per team, sums to ~1.0).
  */
-export function predictWinProbabilities(teams: PlayerRating[][]): number[] {
-  const osTeams: OSRating[][] = teams.map(t =>
-    t.map(p => ({ mu: p.mu, sigma: p.sigma })),
-  )
-  const options = teams.length > 2
-    ? getPlacementRatingOptions(teams.length)
-    : RATING_OPTIONS
-  return predictWin(osTeams, options)
-}
-
-// ── Leaderboard Helpers ─────────────────────────────────────
-
-export interface LeaderboardEntry {
-  playerId: string
-  mu: number
-  sigma: number
-  gamesPlayed: number
-  wins: number
-  displayRating: number
-  winRate: number
-}
-
-/**
- * Build a sorted leaderboard from player rating rows.
- * Filters out players with fewer than the minimum games.
- * Sorted by display rating descending.
- */
-export function buildLeaderboard(
-  players: Array<{
-    playerId: string
-    mu: number
-    sigma: number
-    gamesPlayed: number
-    wins: number
-  }>,
-  minGames: number = LEADERBOARD_MIN_GAMES,
-): LeaderboardEntry[] {
-  return players
-    .filter(p => p.gamesPlayed >= minGames)
-    .map(p => ({
-      playerId: p.playerId,
-      mu: p.mu,
-      sigma: p.sigma,
-      gamesPlayed: p.gamesPlayed,
-      wins: p.wins,
-      displayRating: displayRating(p.mu, p.sigma),
-      winRate: p.gamesPlayed > 0 ? p.wins / p.gamesPlayed : 0,
-    }))
-    .sort((a, b) => b.displayRating - a.displayRating)
+export function predictWinProbabilities(teams: PlayerRating[][], options?: { policy?: RatingPolicy }): number[] {
+  const osTeams: OSRating[][] = teams.map(t => t.map(p => ({ mu: p.mu, sigma: p.sigma })))
+  if (options?.policy === 'rp-v4' && teams.length === 2) {
+    // The chance OpenSkill's PlackettLuce update itself uses for a two-team game, with the rp-v4 beta.
+    const beta = getTwoTeamBeta(Math.max(teams[0]!.length, teams[1]!.length), 'rp-v4')
+    const sum = (team: OSRating[], pick: (player: OSRating) => number) =>
+      team.reduce((total, player) => total + pick(player), 0)
+    const [a, b] = osTeams as [OSRating[], OSRating[]]
+    const c = Math.sqrt(sum(a, p => p.sigma ** 2) + sum(b, p => p.sigma ** 2) + 2 * beta ** 2)
+    const winnerA = 1 / (1 + Math.exp(-(sum(a, p => p.mu) - sum(b, p => p.mu)) / c))
+    return [winnerA, 1 - winnerA]
+  }
+  const ratingOptions = teams.length > 2 ? getPlacementRatingOptions(teams.length) : RATING_OPTIONS
+  return predictWin(osTeams, ratingOptions)
 }
 
 // ── Season Reset ────────────────────────────────────────────
@@ -507,7 +384,7 @@ export function seasonReset(
   mu: number,
   sigma: number,
   resetFactor: number = DEFAULT_SEASON_RESET_FACTOR,
-): { mu: number, sigma: number } {
+): { mu: number; sigma: number } {
   const newSigma = sigma + (DEFAULT_SIGMA - sigma) * resetFactor
   return { mu, sigma: newSigma }
 }

@@ -1,0 +1,208 @@
+.match-mini {
+  position: fixed;
+  right: calc(8px + var(--client-voice-gap, 12px) + 8px);
+  bottom: calc(8px + var(--client-voice-gap, 12px));
+  z-index: 44;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(304px, calc(100vw / var(--civup-ui-scale, 1) - var(--client-rail-width, 48px) - 40px));
+  padding: 8px 8px 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  box-shadow: 0 6px 20px #0006;
+  color: var(--fg);
+  font-size: 12px;
+}
+.match-mini[data-collapsed] {
+  width: auto;
+  max-width: min(304px, calc(100vw / var(--civup-ui-scale, 1) - var(--client-rail-width, 48px) - 40px));
+  height: var(--client-voice-height, 48px);
+  justify-content: center;
+  padding: 0 6px 0 12px;
+}
+.match-mini[data-tone='urgent'] {
+  border-color: var(--accent-muted);
+}
+.match-mini[data-tone='ban'] {
+  border-color: var(--danger-muted);
+}
+.match-mini-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.match-mini-status {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  color: var(--fg);
+  text-decoration: none;
+}
+.match-mini-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.match-mini-status strong {
+  overflow: hidden;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.match-mini-status:hover strong {
+  text-decoration: underline;
+}
+.match-mini-format {
+  overflow: hidden;
+  color: var(--fg-subtle);
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.match-mini-dot {
+  flex: 0 0 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fg-subtle);
+}
+.match-mini[data-tone='urgent'] .match-mini-dot {
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--glow-gold-dim);
+}
+.match-mini[data-tone='ban'] .match-mini-dot {
+  background: var(--danger);
+}
+.match-mini-time {
+  padding: 0 6px;
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.match-mini[data-tone='urgent'] .match-mini-time {
+  color: var(--accent);
+}
+.match-mini-seats {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 6px;
+  padding-right: 4px;
+}
+.match-mini-column {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.match-mini-seat {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 4px 0 5px;
+  border-radius: 6px;
+  background: var(--bg-muted);
+}
+.match-mini-seat[data-own] {
+  background: var(--accent-subtle);
+}
+.match-mini-seat[data-own] .match-mini-name {
+  color: var(--accent);
+}
+.match-mini-seat[data-open] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+.match-mini-avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--border);
+  color: var(--fg-muted);
+  font-size: 11px;
+  object-fit: cover;
+}
+.match-mini-seat[data-open] .match-mini-avatar {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.match-mini-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.match-mini-seat[data-open] .match-mini-name {
+  color: var(--fg-subtle);
+}
+.match-mini-leader {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  object-fit: cover;
+  box-shadow: 0 0 0 1px var(--border);
+}
+.match-mini-leader[data-preview] {
+  opacity: 0.55;
+}
+.match-mini-acting {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.match-mini[data-tone='ban'] .match-mini-acting {
+  background: var(--danger);
+}
+.match-mini-action.civup-button {
+  width: calc(100% - 4px);
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+.match-mini-error {
+  margin: 0;
+  padding: 10px 4px 0 0;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--fg-muted);
+  line-height: 1.5;
+}
+.match-mini[data-collapsed] .match-mini-error {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  width: 304px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+}
+.match-mini-acting {
+  animation: match-mini-pulse 1.6s ease-in-out infinite;
+}
+:root[data-motion='reduced'] .match-mini-acting {
+  animation: none;
+}
+@keyframes match-mini-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}

@@ -1,0 +1,89 @@
+.game-settings-panel fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  border: 0;
+}
+
+.game-settings-panel .match-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 12px;
+}
+
+.game-settings-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.game-settings-summary > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.game-settings-summary dt {
+  color: var(--fg-muted);
+}
+
+.game-settings-summary dd {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.game-settings-preset {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.game-settings-preset-head,
+.game-settings-summary .game-settings-preset-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.game-settings-preset-head .civup-button {
+  margin-left: auto;
+  padding-block: 2px;
+}
+
+.game-settings-summary .game-settings-preset-name {
+  justify-content: flex-end;
+}
+
+.game-settings-hut-types,
+.game-settings-disasters {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  font-size: 13px;
+}
+
+.game-settings-disasters input {
+  flex: 1;
+  min-width: 0;
+}
+
+.game-settings-hut-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  min-width: 220px;
+  max-height: min(60vh, 420px);
+  overflow-y: auto;
+}
+
+.draft-setup-workspace .game-settings-panel .match-settings-grid {
+  grid-template-columns: minmax(0, 1fr);
+}

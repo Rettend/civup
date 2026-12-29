@@ -1,11 +1,12 @@
-/** @jsxImportSource solid-js */
+/** @jsxImportSource @solidjs/web */
 
-import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { screen, waitFor } from '@solidjs/testing-library'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, mock, test } from 'bun:test'
+import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { fireUiEvent as fireEvent, renderUi as render } from './ui-fixtures'
 import { clipboardSpies, discordSpies, resetUiMocks, uiMockState } from './ui-mocks'
 
-const onSaveSteamLink = mock(() => {})
+const onSaveSteamLink = vi.fn(() => {})
 
 const { SteamLobbyButton } = await import('../src/client/components/draft/SteamLobbyButton')
 
@@ -15,33 +16,28 @@ describe('SteamLobbyButton UI', () => {
     onSaveSteamLink.mockClear()
   })
 
-  test('shows the editable affordance when a steam link can be managed', () => {
+  test('edits an existing link without launching the game', () => {
     render(() => (
-      <SteamLobbyButton
-        steamLobbyLink="steam://joinlobby/289070/example"
-        onSaveSteamLink={onSaveSteamLink}
-      />
+      <SteamLobbyButton steamLobbyLink="steam://joinlobby/289070/example" onSaveSteamLink={onSaveSteamLink} />
     ))
 
     const button = screen.getByRole('button', { name: 'Edit Steam lobby link' })
-    expect(button.getAttribute('title')).toBe('Edit Steam lobby link')
-  })
-
-  test('shows copy-first ghost affordances when no steam link exists on mobile', () => {
-    uiMockState.isMobileLayout = true
-    render(() => <SteamLobbyButton steamLobbyLink={null} />)
-
-    const button = screen.getByRole('button', { name: 'No Steam link set' })
-    expect(button.getAttribute('title')).toBe('No Steam link set')
+    fireEvent.click(button)
+    const input = screen.getByRole('textbox') as HTMLInputElement
+    expect(input.value).toBe('steam://joinlobby/289070/example')
+    fireEvent.input(input, { target: { value: 'steam://joinlobby/289070/replacement' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onSaveSteamLink).toHaveBeenCalledWith('steam://joinlobby/289070/replacement')
+    expect(discordSpies.openExternalLink).not.toHaveBeenCalled()
   })
 
   test('uses the setter affordance instead of missing-link copy affordances when no steam link is set but save is allowed', () => {
     render(() => <SteamLobbyButton steamLobbyLink={null} onSaveSteamLink={onSaveSteamLink} />)
 
     const button = screen.getByRole('button', { name: 'Set Steam lobby link' })
-    expect(button.getAttribute('title')).toBe('Set Steam lobby link')
     fireEvent.click(button)
 
+    expect((screen.getByRole('textbox') as HTMLInputElement).value).toBe('')
     expect(screen.queryByText('No Steam link set')).toBeNull()
     expect(discordSpies.openExternalLink).not.toHaveBeenCalled()
     expect(clipboardSpies.copyTextToClipboard).not.toHaveBeenCalled()
@@ -80,7 +76,6 @@ describe('SteamLobbyButton UI', () => {
     render(() => <SteamLobbyButton steamLobbyLink={link} />)
 
     const button = screen.getByRole('button', { name: 'Copy Steam link' })
-    expect(button.getAttribute('title')).toBe('Copy Steam link')
 
     await user.click(button)
 

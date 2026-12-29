@@ -1,5 +1,29 @@
-import type { CivBlitzComponentCategory, DraftAction, DraftError, DraftEvent, DraftPreviewState, DraftResult, DraftState, DraftStep, RandomSource } from '@civup/game'
-import { getCivBlitzStepCategories, getCurrentStep, isDraftError, processDraftInput } from '@civup/game'
+import type {
+  CivBlitzComponentCategory,
+  DraftAction,
+  DraftError,
+  DraftEvent,
+  DraftPreviewState,
+  DraftResult,
+  DraftState,
+  DraftStep,
+  RandomSource,
+} from '@civup/game'
+import {
+  canPreviewPick,
+  getCivBlitzStepCategories,
+  getCurrentStep,
+  getDealtCivIdsForSeat,
+  isDraftError,
+  processDraftInput,
+} from '@civup/game'
+
+export function canViewTeamSubmission(state: DraftState, viewerSeatIndex: number, submittedSeatIndex: number): boolean {
+  const viewerSeat = state.seats[viewerSeatIndex]
+  const submittedSeat = state.seats[submittedSeatIndex]
+  if (!viewerSeat || !submittedSeat) return false
+  return viewerSeatIndex === submittedSeatIndex || (viewerSeat.team != null && viewerSeat.team === submittedSeat.team)
+}
 
 export function createEmptyDraftPreviews(): DraftPreviewState {
   return {
@@ -19,10 +43,8 @@ export function sanitizeDraftPreviews(state: DraftState, previews: DraftPreviewS
   if (!step) return createEmptyDraftPreviews()
 
   const available = new Set(state.availableCivIds)
-  const sanitizedBans = step.action === 'ban'
-    ? sanitizeBanPreviewMap(state, step, previews.bans, available)
-    : {}
-  const sanitizedPicks = step.action === 'pick' && !step.reveal
+  const sanitizedBans = step.action === 'ban' ? sanitizeBanPreviewMap(state, step, previews.bans, available) : {}
+  const sanitizedPicks = !step.reveal
     ? step.civBlitz
       ? sanitizeCivBlitzPreviewMap(state, step, previews.picks)
       : sanitizePickPreviewMap(state, step, previews.picks, available)
@@ -50,7 +72,8 @@ export function applyDraftPreview(
 
   if (action === 'ban') {
     if (step.action !== 'ban') return { error: 'Current step is not a ban phase' }
-    if (!isSeatInStep(step, seatIndex, state.seats.length)) return { error: `Seat ${seatIndex} is not active in this step` }
+    if (!isSeatInStep(step, seatIndex, state.seats.length))
+      return { error: `Seat ${seatIndex} is not active in this step` }
     if (state.submissions[seatIndex]) return { error: `Seat ${seatIndex} has already submitted for this step` }
 
     const normalized = normalizePreviewSelections(civIds, new Set(state.availableCivIds), step.count)
@@ -60,22 +83,18 @@ export function applyDraftPreview(
     })
   }
 
-  if (step.action !== 'pick' || step.reveal) return { error: 'Current step is not a pick phase' }
+  if (action !== 'pick' || step.reveal || (!step.civBlitz && !canPreviewPick(state, seatIndex)))
+    return { error: 'You cannot preview a pick right now.' }
 
   if (step.civBlitz) {
-    if (!isSeatInStep(step, seatIndex, state.seats.length)) return { error: `Seat ${seatIndex} is not active in this step` }
+    if (!isSeatInStep(step, seatIndex, state.seats.length))
+      return { error: `Seat ${seatIndex} is not active in this step` }
     if (state.submissions[seatIndex]) return { error: `Seat ${seatIndex} has already submitted for this step` }
-
-    return sanitizeDraftPreviews(state, {
-      bans: previews.bans,
-      picks: setPreviewSelections(previews.picks, seatIndex, civIds),
-    })
   }
 
-  const normalized = normalizePreviewSelections(civIds, new Set(state.availableCivIds))
   return sanitizeDraftPreviews(state, {
     bans: previews.bans,
-    picks: setPreviewSelections(previews.picks, seatIndex, normalized),
+    picks: setPreviewSelections(previews.picks, seatIndex, civIds),
   })
 }
 
@@ -88,7 +107,8 @@ export function resolveTimeoutWithPreviews(
   const step = getCurrentStep(state)
   if (!step) return processDraftInput(state, { type: 'TIMEOUT' }, { blindBans, random })
 
-  if (step.action === 'pick' && (step.blind || step.reveal)) return processDraftInput(state, { type: 'TIMEOUT' }, { blindBans, random })
+  if (step.action === 'pick' && (step.blind || step.reveal))
+    return processDraftInput(state, { type: 'TIMEOUT' }, { blindBans, random })
 
   return step.action === 'ban'
     ? resolveBanTimeoutWithPreviews(state, step, blindBans, previews.bans, random)
@@ -134,40 +154,16 @@ export function censorSanitizedDraftPreviews(
   const step = getCurrentStep(state)
   if (!step) return createEmptyDraftPreviews()
 
-  const ownTeam = state.seats[seatIndex]?.team ?? null
-  const visiblePicks: DraftPreviewState['picks'] = {}
-  if (step.action === 'pick' && !step.reveal) {
-    for (const [rawSeatIndex, civIds] of Object.entries(sanitized.picks)) {
-      const previewSeatIndex = Number(rawSeatIndex)
-      const previewSeat = state.seats[previewSeatIndex]
-      if (!previewSeat) continue
-      if (previewSeatIndex === seatIndex) {
-        visiblePicks[previewSeatIndex] = [...civIds]
-        continue
-      }
-      if (ownTeam == null || previewSeat.team == null || previewSeat.team !== ownTeam) continue
-      visiblePicks[previewSeatIndex] = [...civIds]
-    }
-  }
-
-  const visibleBans: DraftPreviewState['bans'] = {}
-  if (step.action === 'ban') {
-    for (const [rawSeatIndex, civIds] of Object.entries(sanitized.bans)) {
-      const previewSeatIndex = Number(rawSeatIndex)
-      const previewSeat = state.seats[previewSeatIndex]
-      if (!previewSeat) continue
-      if (previewSeatIndex === seatIndex) {
-        visibleBans[previewSeatIndex] = [...civIds]
-        continue
-      }
-      if (ownTeam == null || previewSeat.team == null || previewSeat.team !== ownTeam) continue
-      visibleBans[previewSeatIndex] = [...civIds]
-    }
+  const visible = (selections: Record<number, string[]>) => {
+    const result: Record<number, string[]> = {}
+    for (const [seat, ids] of Object.entries(selections))
+      if (canViewTeamSubmission(state, seatIndex, Number(seat))) result[Number(seat)] = [...ids]
+    return result
   }
 
   return {
-    bans: visibleBans,
-    picks: visiblePicks,
+    bans: step.action === 'ban' ? visible(sanitized.bans) : {},
+    picks: step.reveal ? {} : visible(sanitized.picks),
   }
 }
 
@@ -184,12 +180,7 @@ function sanitizeBanPreviewMap(
   for (const seatIndex of getActiveSeats(step, state.seats.length)) {
     if (state.submissions[seatIndex]) continue
 
-    const civIds = normalizePreviewSelections(
-      previews[seatIndex] ?? [],
-      available,
-      step.count,
-      restrictedReserved,
-    )
+    const civIds = normalizePreviewSelections(previews[seatIndex] ?? [], available, step.count, restrictedReserved)
     if (civIds.length === 0) continue
     sanitized[seatIndex] = civIds
   }
@@ -206,15 +197,32 @@ function sanitizePickPreviewMap(
   const sanitized: DraftPreviewState['picks'] = {}
 
   for (let seatIndex = 0; seatIndex < state.seats.length; seatIndex++) {
-    if (seatHasLockedPick(state, seatIndex)) continue
-    if (seatHasCompletedSubmission(state, step, seatIndex)) continue
-
-    const civIds = normalizePreviewSelections(previews[seatIndex] ?? [], available)
+    if (!canPreviewPick(state, seatIndex) || !previews[seatIndex]?.length) continue
+    const reserved = visibleReservations(state, step, seatIndex)
+    const dealt = getDealtCivIdsForSeat(state, seatIndex)
+    const civIds = normalizePreviewSelections(previews[seatIndex] ?? [], available, undefined, reserved).filter(
+      id => !dealt?.length || dealt.includes(id),
+    )
     if (civIds.length === 0) continue
     sanitized[seatIndex] = civIds
   }
 
   return sanitized
+}
+
+function visibleReservations(state: DraftState, step: DraftStep, seatIndex: number) {
+  const reserved = new Set(state.bans.map(ban => ban.civId))
+  for (const ban of state.blindPickBans ?? []) reserved.add(ban.civId)
+  if (!state.duplicateFactions) for (const pick of state.picks) reserved.add(pick.civId)
+  if (step.action === 'pick' && state.duplicateFactions) return reserved
+
+  // A disappearing preview must not reveal an opponent's blind submission.
+  const blind = step.action === 'ban' ? state.pendingBlindBans.length > 0 : step.blind
+  for (const [seat, ids] of Object.entries(state.submissions)) {
+    if (blind && !canViewTeamSubmission(state, seatIndex, Number(seat))) continue
+    for (const id of ids) reserved.add(id)
+  }
+  return reserved
 }
 
 function sanitizeCivBlitzPreviewMap(
@@ -297,14 +305,18 @@ function resolvePickTimeoutWithPreviews(
     if (!previewResult) continue
 
     appliedPreviewPick = true
-    events.push({ type: 'TIMEOUT_APPLIED', seatIndex, selections: [previewResult.civId] }, ...previewResult.result.events)
+    events.push(
+      { type: 'TIMEOUT_APPLIED', seatIndex, selections: [previewResult.civId] },
+      ...previewResult.result.events,
+    )
     nextState = previewResult.result.state
 
     if (nextState.status !== 'active' || nextState.currentStepIndex !== state.currentStepIndex) break
   }
 
   if (!appliedPreviewPick) return processDraftInput(state, { type: 'TIMEOUT' }, { blindBans, random })
-  if (nextState.status !== 'active' || nextState.currentStepIndex !== state.currentStepIndex) return { state: nextState, events }
+  if (nextState.status !== 'active' || nextState.currentStepIndex !== state.currentStepIndex)
+    return { state: nextState, events }
   if (getPendingSeats(step, nextState).length === 0) return { state: nextState, events }
 
   const timeoutResult = processDraftInput(nextState, { type: 'TIMEOUT' }, { blindBans, random })
@@ -321,7 +333,7 @@ function applyPreviewPickTimeout(
   blindBans: boolean,
   seatIndex: number,
   civIds: string[],
-): { civId: string, result: DraftResult } | null {
+): { civId: string; result: DraftResult } | null {
   for (const civId of buildPickCandidates(null, civIds)) {
     const result = processDraftInput(state, { type: 'PICK', seatIndex, civId }, blindBans)
     if (!isDraftError(result)) return { civId, result }
@@ -337,7 +349,7 @@ function buildTimeoutBanSelections(
   reserved: Set<string> | null,
   random: RandomSource,
 ): string[] {
-  const available = state.availableCivIds.filter((civId) => {
+  const available = state.availableCivIds.filter(civId => {
     if (reserved?.has(civId)) return false
     return true
   })
@@ -371,7 +383,7 @@ function getActiveSeats(step: DraftStep, seatCount: number): number[] {
 }
 
 function getPendingSeats(step: DraftStep, state: DraftState): number[] {
-  return getActiveSeats(step, state.seats.length).filter((seatIndex) => {
+  return getActiveSeats(step, state.seats.length).filter(seatIndex => {
     const submitted = state.submissions[seatIndex]?.length ?? 0
     return submitted < step.count
   })
@@ -380,14 +392,6 @@ function getPendingSeats(step: DraftStep, state: DraftState): number[] {
 function isSeatInStep(step: DraftStep, seatIndex: number, seatCount: number): boolean {
   if (step.seats === 'all') return seatIndex >= 0 && seatIndex < seatCount
   return step.seats.includes(seatIndex)
-}
-
-function seatHasLockedPick(state: DraftState, seatIndex: number): boolean {
-  return state.picks.some(pick => pick.seatIndex === seatIndex)
-}
-
-function seatHasCompletedSubmission(state: DraftState, step: DraftStep, seatIndex: number): boolean {
-  return (state.submissions[seatIndex]?.length ?? 0) >= step.count
 }
 
 function normalizePreviewSelections(

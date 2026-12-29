@@ -1,0 +1,15 @@
+BGE (BetterGameExperience) shared installer: https://github.com/Goaterino/Civ6-BetterGameExperience
+Reviewed source revision: a57b8c8b51da19753cd7e973cd42aefeb37453f4, based on release v0.12.0
+(0bcb7aff7a1ab891daf3e2866b63211f8428e926).
+Copyright and MIT terms are preserved in LICENSE.
+
+Included: shared Rust library, its WinHTTP release transport, tests/profiler, and the pinned
+public signing key.
+Excluded: CLI, installer UI, game proxies/binaries, proprietary originals, and game data.
+Cargo.toml is library-only. The Rust source and the pinned public key are unchanged.
+
+provenance.json records the SHA-256 of each file. Builds use checked-in source, not an
+unpublished Git dependency. From packages/civup-components, run:
+  node scripts/vendor.mjs verify [optional-local-source-checkout]
+  node scripts/vendor.mjs import <local-source-checkout>
+Import uses the pinned revision and fixed file list; locally changed vendor files are protected.

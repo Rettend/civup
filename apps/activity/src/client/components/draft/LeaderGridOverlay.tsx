@@ -1,9 +1,35 @@
-import type { CivBlitzCategoryOptions, CivBlitzComponent, CivBlitzComponentCategory, CivBlitzPartialKit, Leader } from '@civup/game'
 import type { LeaderListNeighborState } from './LeaderCard'
+import type {
+  CivBlitzCategoryOptions,
+  CivBlitzComponent,
+  CivBlitzComponentCategory,
+  CivBlitzPartialKit,
+  Leader,
+} from '@civup/game'
+import type { JSX } from '@solidjs/web'
 import type { LeaderTagCategory } from '~/client/lib/leader-tags'
-import { CIV_BLITZ_CATEGORIES, factions, getCivBlitzRegistry, getCivBlitzStepCategories, getLeaders, searchFactions, searchLeaders } from '@civup/game'
 import { throttle } from '@solid-primitives/scheduled'
-import { createEffect, createMemo, createRenderEffect, createSignal, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  Match,
+  onCleanup,
+  onSettled,
+  Show,
+  Switch,
+  untrack,
+} from 'solid-js'
+import {
+  CIV_BLITZ_CATEGORIES,
+  factions,
+  getCivBlitzRegistry,
+  getCivBlitzStepCategories,
+  getLeaders,
+  searchFactions,
+  searchLeaders,
+} from '@civup/game'
 import { resolveAssetUrl } from '~/client/lib/asset-url'
 import { cn } from '~/client/lib/css'
 import {
@@ -33,6 +59,7 @@ import {
   getPreviewPicksForSeat,
   hasSubmitted,
   hiddenDraftLeaderSelections,
+  hydratedPickPreviewToken,
   isHiddenDraftComplete,
   isCivBlitzDraft,
   isMyTurn,
@@ -52,6 +79,7 @@ import {
   setGridExpanded,
   setGridOpen,
   setGridViewMode,
+  setHydratedPickPreviewToken,
   setIsRandomSelected,
   setPickSelections,
   setSearchQuery,
@@ -60,8 +88,15 @@ import {
   toggleHiddenDraftLeaderSelection,
   toggleTagFilter,
 } from '~/client/stores'
-import { allowsDuplicateDraftPicks, isDraftCardUnavailable } from './draftAvailability'
-import { computeListItemBorderRadius, computeListItemBoxShadow, LeaderCard, LeaderListItem } from './LeaderCard'
+import { floatingController } from '../ui/floating-controller'
+import { allowsDuplicateDraftPicks } from './draftAvailability'
+import {
+  computeListItemBorderRadius,
+  computeListItemBoxShadow,
+  createLeaderAvailability,
+  LeaderCard,
+  LeaderListItem,
+} from './LeaderCard'
 import { LeaderDetailPanel } from './LeaderDetailPanel'
 
 const DOCKED_PANEL_MIN_WIDTH = 1280
@@ -181,7 +216,12 @@ function sortCivBlitzDisplayOptions(
   leaderMap: Map<string, Leader>,
 ): CivBlitzCategoryOptions {
   return {
-    civilizationAbility: sortCivBlitzComponentIds('civilizationAbility', options.civilizationAbility, componentMap, leaderMap),
+    civilizationAbility: sortCivBlitzComponentIds(
+      'civilizationAbility',
+      options.civilizationAbility,
+      componentMap,
+      leaderMap,
+    ),
     leaderAbility: sortCivBlitzComponentIds('leaderAbility', options.leaderAbility, componentMap, leaderMap),
     infrastructure: [...options.infrastructure],
     unit: [...options.unit],
@@ -200,7 +240,9 @@ function sortCivBlitzComponentIds(
   return [...componentIds].sort((leftId, rightId) => {
     const left = componentMap.get(leftId)
     const right = componentMap.get(rightId)
-    const labelCompare = getCivBlitzDisplaySortLabel(category, left, leaderMap).localeCompare(getCivBlitzDisplaySortLabel(category, right, leaderMap))
+    const labelCompare = getCivBlitzDisplaySortLabel(category, left, leaderMap).localeCompare(
+      getCivBlitzDisplaySortLabel(category, right, leaderMap),
+    )
     if (labelCompare !== 0) return labelCompare
 
     const componentCompare = (left?.name ?? leftId).localeCompare(right?.name ?? rightId)
@@ -276,6 +318,9 @@ function computeListNeighborMap(
   }
 
   for (let i = 0; i < n; i++) {
+    // Unselected rows aren't styled by their neighbours.
+    if (!isSelected(itemIds[i]!)) continue
+
     let col = 0
     let row = i
     for (let j = 0; j < c; j++) {
@@ -341,8 +386,14 @@ function computeCivBlitzListNeighborMap(
     const category = categories[sectionIndex]!
     const sectionColumn = sectionIndex % sectionColumns
     const sectionRow = Math.floor(sectionIndex / sectionColumns)
-    const leftCategory = sectionColumn > 0 && Math.floor((sectionIndex - 1) / sectionColumns) === sectionRow ? categories[sectionIndex - 1] : undefined
-    const rightCategory = sectionColumn < sectionColumns - 1 && Math.floor((sectionIndex + 1) / sectionColumns) === sectionRow ? categories[sectionIndex + 1] : undefined
+    const leftCategory =
+      sectionColumn > 0 && Math.floor((sectionIndex - 1) / sectionColumns) === sectionRow
+        ? categories[sectionIndex - 1]
+        : undefined
+    const rightCategory =
+      sectionColumn < sectionColumns - 1 && Math.floor((sectionIndex + 1) / sectionColumns) === sectionRow
+        ? categories[sectionIndex + 1]
+        : undefined
 
     for (let row = 0; row < (options[category] ?? []).length; row++) {
       const componentId = options[category]![row]!
@@ -362,12 +413,52 @@ function computeCivBlitzListNeighborMap(
   return map
 }
 
+function MeasuredColumns(props: {
+  children: JSX.Element
+  class: string
+  style?: JSX.CSSProperties
+  civBlitz?: boolean
+  onColumnsChange: (columns: number) => void
+  onMouseLeave: () => void
+}) {
+  let element: HTMLDivElement | undefined
+  onSettled(() => {
+    const el = element
+    if (!el?.isConnected) return
+    const remPx = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+    const update = () => {
+      if (!el.isConnected) return
+      props.onColumnsChange(
+        props.civBlitz
+          ? el.clientWidth >= CIV_BLITZ_MULTI_LIST_FOUR_COLUMN_MIN_WIDTH_REM * remPx
+            ? 4
+            : 2
+          : Math.max(1, Math.floor(el.clientWidth / (11 * remPx))),
+      )
+    }
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    return () => {
+      observer.disconnect()
+      props.onColumnsChange(1)
+    }
+  })
+  return (
+    <div ref={element} class={props.class} style={props.style} onMouseLeave={() => props.onMouseLeave()}>
+      {props.children}
+    </div>
+  )
+}
+
 /** Collapsible leader grid overlay */
 export function LeaderGridOverlay() {
   const state = () => draftStore.state
   const leaderDataVersion = () => draftStore.leaderDataVersion
   const step = currentStep
   const accent = () => phaseAccent()
+  const availability = createLeaderAvailability()
+  const isLeaderUnavailable = (civId: string): boolean => availability.unavailable().has(civId)
   const ownSeatIndex = () => draftStore.seatIndex
   const pickSelectionSeatIndex = () => currentPickTargetSeatIndex() ?? ownSeatIndex()
   const reportAssignmentMode = () => isHiddenDraftComplete()
@@ -376,7 +467,7 @@ export function LeaderGridOverlay() {
   const isReportLeaderSelected = (leaderId: string): boolean => hiddenDraftLeaderSelections().includes(leaderId)
   const isBanSelectionAvailable = (civId: string): boolean => {
     const current = state()
-    return current?.availableCivIds.includes(civId) === true && !isDraftCardUnavailable(current, civId)
+    return current?.availableCivIds.includes(civId) === true && !isLeaderUnavailable(civId)
   }
   const currentHydrationToken = () => {
     const current = state()
@@ -388,7 +479,6 @@ export function LeaderGridOverlay() {
   const [filtersOpen, setFiltersOpen] = createSignal(false)
   const [panelsDocked, setPanelsDocked] = createSignal(false)
   const [tooltipSize, setTooltipSize] = createSignal({ width: 224, height: 96 })
-  const [hydratedPickPreviewToken, setHydratedPickPreviewToken] = createSignal<string | null>(null)
   const [hydratedBanPreviewToken, setHydratedBanPreviewToken] = createSignal<string | null>(null)
   const [civBlitzSelectionContextToken, setCivBlitzSelectionContextToken] = createSignal<string | null>(null)
   const [hydratedCivBlitzPreviewToken, setHydratedCivBlitzPreviewToken] = createSignal<string | null>(null)
@@ -399,10 +489,22 @@ export function LeaderGridOverlay() {
   const sendThrottledPickPreview = throttle((civIds: string[]) => sendPreview('pick', civIds), PREVIEW_THROTTLE_MS)
   let suppressNextPreviewClear: 'ban' | 'pick' | null = null
   let tooltipRef: HTMLDivElement | undefined
+  // The leader name tooltip follows the pointer, but shares the app-wide hover delay and single-tooltip rule.
+  const [hoverTooltipOpen, setHoverTooltipOpen] = createSignal(false)
+  const hoverTooltipHandle = floatingController.register(
+    {
+      setOpen: open => setHoverTooltipOpen(open),
+      anchor: () => undefined,
+      floating: () => tooltipRef,
+    },
+    { closeDelay: 0 },
+  )
+  onCleanup(() => hoverTooltipHandle.dispose())
+  const visibleHoverTooltip = () => (hoverTooltipOpen() ? hoverTooltip() : null)
   let wideWangAudio: HTMLAudioElement | null = null
   let wideWangRevealTimeouts: Array<ReturnType<typeof setTimeout>> = []
   let civBlitzScrollTop = 0
-  let civBlitzScrollDraftVersion = draftStore.initVersion
+  let civBlitzScrollDraftVersion = untrack(() => draftStore.initVersion)
 
   const clearWideWangRevealTimeouts = () => {
     for (const timeout of wideWangRevealTimeouts) clearTimeout(timeout)
@@ -433,7 +535,7 @@ export function LeaderGridOverlay() {
     }
 
     wideWangAudio.currentTime = 0
-    void wideWangAudio.play().catch((err) => {
+    void wideWangAudio.play().catch(err => {
       console.error('Failed to play Wide Wang easter egg audio:', err)
     })
   }
@@ -461,6 +563,7 @@ export function LeaderGridOverlay() {
   }
 
   const clearHoverTooltip = () => {
+    hoverTooltipHandle.close()
     setHoverTooltip(null)
     setHoveredListIndex(null)
   }
@@ -482,34 +585,36 @@ export function LeaderGridOverlay() {
     toggleTagFilter(tag)
   }
 
-  onCleanup(() => {
+  onSettled(() => () => {
     sendThrottledBanPreview.clear()
     sendThrottledPickPreview.clear()
     stopWideWangEasterEgg()
   })
 
-  createEffect(() => {
-    const initVersion = draftStore.initVersion
-    if (civBlitzScrollDraftVersion === initVersion) return
-    civBlitzScrollDraftVersion = initVersion
-    civBlitzScrollTop = 0
-  })
+  createEffect(
+    () => draftStore.initVersion,
+    initVersion => {
+      if (civBlitzScrollDraftVersion === initVersion) return
+      civBlitzScrollDraftVersion = initVersion
+      civBlitzScrollTop = 0
+    },
+  )
   let restoreFiltersAfterCollapse = false
   let restoreDetailLeaderId: string | null = null
   let restoreSelectedLeaderId: string | null = null
   let skipNextOverlayAnimation = false
 
   const hasDetail = () => detailLeaderId() != null
-  const hasGridDetail = () => isCivBlitzDraft() ? civBlitzDetailComponent() != null : hasDetail()
+  const hasGridDetail = () => (isCivBlitzDraft() ? civBlitzDetailComponent() != null : hasDetail())
   const showFiltersPanel = () => !isCivBlitzDraft() && filtersOpen()
   const showDockedPanels = () => panelsDocked()
   const showStackedShelf = () => !panelsDocked() && !gridExpanded()
   const showFocusPanelStrip = () => !panelsDocked() && gridExpanded() && (showFiltersPanel() || hasGridDetail())
   const showWideWangTranscript = () => !reportAssignmentMode() && !isRedDeathDraft() && wideWangVisibleLineCount() > 0
   const singleClickShowsDetail = () => panelsDocked()
-  const overlayEntranceClass = () => skipNextOverlayAnimation ? '' : 'anim-overlay-in'
+  const overlayEntranceClass = () => (skipNextOverlayAnimation ? '' : 'anim-overlay-in')
 
-  onMount(() => {
+  onSettled(() => {
     const viewport = window.visualViewport
     const syncPanelLayout = () => {
       const width = viewport?.width ?? window.innerWidth
@@ -520,10 +625,10 @@ export function LeaderGridOverlay() {
     window.addEventListener('resize', syncPanelLayout)
     viewport?.addEventListener('resize', syncPanelLayout)
 
-    onCleanup(() => {
+    return () => {
       window.removeEventListener('resize', syncPanelLayout)
       viewport?.removeEventListener('resize', syncPanelLayout)
-    })
+    }
   })
 
   const tooltipPosition = createMemo<TooltipPosition>(() => {
@@ -535,169 +640,206 @@ export function LeaderGridOverlay() {
 
   const allLeaders = createMemo(() => getLeaders(leaderDataVersion()))
   const leaderById = createMemo(() => new Map(allLeaders().map(leader => [leader.id, leader])))
-  const civBlitzComponentMap = createMemo(() => getCivBlitzRegistry(leaderDataVersion(), { excludeBbgExpanded: state()?.civBlitz?.excludeBbgExpanded !== false }).componentMap)
-  const allEntries = createMemo(() => isRedDeathDraft() ? factions : allLeaders())
+  const civBlitzComponentMap = createMemo(
+    () =>
+      getCivBlitzRegistry(leaderDataVersion(), { excludeBbgExpanded: state()?.civBlitz?.excludeBbgExpanded !== false })
+        .componentMap,
+  )
+  const allEntries = createMemo(() => (isRedDeathDraft() ? factions : allLeaders()))
   const filterTagOptions = createMemo(() => getFilterTagOptions(allLeaders()))
 
-  createEffect(() => {
-    searchQuery()
-    tagFilters()
-    filteredLeaders()
-    clearHoverTooltip()
+  createEffect(
+    () => !canOpenLeaderGrid() && !reportAssignmentMode() && !completeReviewMode() && gridOpen(),
+    close => {
+      if (close) setGridOpen(false)
+    },
+  )
+
+  createEffect(currentHydrationToken, (token, previous) => {
+    if (previous !== undefined && token !== previous) setIsRandomSelected(false)
   })
 
-  createEffect(() => {
-    if (canOpenLeaderGrid() || reportAssignmentMode() || completeReviewMode()) return
-    if (gridOpen()) setGridOpen(false)
-  })
-
-  createRenderEffect(() => {
+  const banHydration = createMemo(() => {
     const current = state()
     const currentStep = step()
     const seatIndex = ownSeatIndex()
-    const hydrationToken = current && seatIndex != null ? `${draftStore.initVersion}:${current.currentStepIndex}:${seatIndex}` : null
-
-    if (!current || current.status !== 'active' || seatIndex == null || currentStep?.action !== 'ban') {
-      if (banSelections().length > 0) setBanSelections([])
-      if (banSelectionStepToken() !== null) setBanSelectionStepToken(null)
-      if (hydratedBanPreviewToken() !== null) setHydratedBanPreviewToken(null)
+    const hydrationToken =
+      current && seatIndex != null ? `${draftStore.initVersion}:${current.currentStepIndex}:${seatIndex}` : null
+    const local = [...banSelections()]
+    return {
+      active:
+        !!current &&
+        current.status === 'active' &&
+        seatIndex != null &&
+        currentStep?.action === 'ban' &&
+        isMyTurn() &&
+        !hasSubmitted(),
+      token: hydrationToken,
+      local,
+      server: seatIndex == null ? [] : (draftStore.previews.bans[seatIndex] ?? []).filter(isBanSelectionAvailable),
+      pruned: local.filter(isBanSelectionAvailable),
+      selectionToken: banSelectionStepToken(),
+      hydratedToken: hydratedBanPreviewToken(),
+    }
+  })
+  createEffect(banHydration, ({ active, token, local, server, pruned, selectionToken, hydratedToken }) => {
+    if (!active) {
+      if (local.length > 0) setBanSelections([])
+      if (selectionToken !== null) setBanSelectionStepToken(null)
+      if (hydratedToken !== null) setHydratedBanPreviewToken(null)
       return
     }
-
-    const localBanSelections = banSelections()
-    const serverBanPreview = (draftStore.previews.bans[seatIndex] ?? []).filter(isBanSelectionAvailable)
-    if (banSelectionStepToken() !== hydrationToken) {
-      if (!sameCivIdList(localBanSelections, serverBanPreview)) {
-        setBanSelections([...serverBanPreview])
+    if (selectionToken !== token) {
+      if (!sameCivIdList(local, server)) {
+        setBanSelections(server)
       }
-      setBanSelectionStepToken(hydrationToken)
-      setHydratedBanPreviewToken(serverBanPreview.length > 0 ? hydrationToken : null)
+      setBanSelectionStepToken(token)
+      setHydratedBanPreviewToken(server.length > 0 ? token : null)
       return
     }
-
-    const prunedLocalBanSelections = localBanSelections.filter(isBanSelectionAvailable)
-    if (!sameCivIdList(localBanSelections, prunedLocalBanSelections)) {
-      setBanSelections(prunedLocalBanSelections)
+    if (!sameCivIdList(local, pruned)) {
+      setBanSelections(pruned)
       clearHoverTooltip()
       return
     }
 
-    if (prunedLocalBanSelections.length === 0 && serverBanPreview.length > 0 && hydratedBanPreviewToken() !== hydrationToken) {
-      setBanSelections([...serverBanPreview])
-      setHydratedBanPreviewToken(hydrationToken)
+    if (pruned.length > 0 && hydratedToken !== token) setHydratedBanPreviewToken(token)
+    if (pruned.length === 0 && server.length > 0 && hydratedToken !== token) {
+      setBanSelections(server)
+      setHydratedBanPreviewToken(token)
     }
   })
 
-  createEffect(() => {
+  const pickHydration = createMemo(() => {
     const current = state()
     const currentStep = step()
     const seatIndex = currentStep?.action === 'pick' ? pickSelectionSeatIndex() : ownSeatIndex()
-    const hydrationToken = current && seatIndex != null ? `${draftStore.initVersion}:${current.currentStepIndex}:${seatIndex}` : null
+    const hydrationToken =
+      current && seatIndex != null ? `${draftStore.initVersion}:${current.currentStepIndex}:${seatIndex}` : null
 
-    if (!current || current.status !== 'active' || seatIndex == null) {
-      if (pickSelections().length > 0) setPickSelections([])
-      return
-    }
-
-    if (currentStep?.action !== 'pick') {
-      if (pickSelections().length > 0) setPickSelections([])
-      return
-    }
-
-    if (current.picks.some(pick => pick.seatIndex === seatIndex)) {
-      if (pickSelections().length > 0) setPickSelections([])
-      return
-    }
-
-    const available = new Set(current.availableCivIds)
-    const allowsDuplicatePicks = allowsDuplicateDraftPicks(current)
-    const localPickSelections = pickSelections()
-    const prunedLocalSelections = allowsDuplicatePicks
-      ? localPickSelections
-      : localPickSelections.filter(civId => available.has(civId))
-    if (!sameCivIdList(localPickSelections, prunedLocalSelections)) {
-      setPickSelections(prunedLocalSelections)
-      return
-    }
-
-    const serverPickPreview = (draftStore.previews.picks[seatIndex] ?? []).filter(civId => allowsDuplicatePicks || available.has(civId))
-    const seatContextChanged = parseHydrationSeatIndex(hydratedPickPreviewToken()) !== seatIndex
-    if (seatContextChanged) {
-      setPickSelections([...serverPickPreview])
-      if (hydrationToken) setHydratedPickPreviewToken(hydrationToken)
-      return
-    }
-    if (localPickSelections.length === 0 && serverPickPreview.length > 0 && hydratedPickPreviewToken() !== hydrationToken) {
-      setPickSelections([...serverPickPreview])
-      setHydratedPickPreviewToken(hydrationToken)
+    const available = new Set(current?.availableCivIds ?? [])
+    if (allowsDuplicateDraftPicks(current)) for (const pick of current?.picks ?? []) available.add(pick.civId)
+    const canKeepPick = (civId: string) => available.has(civId) && !isLeaderUnavailable(civId)
+    const local = [...pickSelections()]
+    return {
+      active:
+        !!current &&
+        current.status === 'active' &&
+        seatIndex != null &&
+        (currentStep?.action === 'ban'
+          ? canSendPickPreview()
+          : currentStep?.action === 'pick' && !currentStep.reveal && !currentStep.civBlitz && !hasSubmitted()) &&
+        !current.picks.some(pick => pick.seatIndex === seatIndex),
+      token: hydrationToken,
+      seatIndex,
+      local,
+      pruned: local.filter(canKeepPick),
+      server: seatIndex == null ? [] : (draftStore.previews.picks[seatIndex] ?? []).filter(canKeepPick),
+      hydratedToken: hydratedPickPreviewToken(),
     }
   })
+  createEffect(pickHydration, ({ active, token, seatIndex, local, pruned, server, hydratedToken }) => {
+    if (!active) {
+      if (local.length > 0) setPickSelections([])
+      if (hydratedToken !== null) setHydratedPickPreviewToken(null)
+      return
+    }
+    if (!sameCivIdList(local, pruned)) {
+      setPickSelections(pruned)
+      return
+    }
+    const seatContextChanged = parseHydrationSeatIndex(hydratedToken) !== seatIndex
+    if (seatContextChanged) {
+      setPickSelections(server)
+      if (token) setHydratedPickPreviewToken(token)
+      return
+    }
+    if (local.length === 0 && server.length > 0 && hydratedToken !== token) setPickSelections(server)
+    if (hydratedToken !== token) setHydratedPickPreviewToken(token)
+  })
 
-  createEffect(() => {
+  const previewToSend = (): { action: 'ban' | 'pick'; civIds: string[] } | null => {
     const current = state()
     const currentStep = step()
     const seatIndex = ownSeatIndex()
-    if (!current || current.status !== 'active' || seatIndex == null || !currentStep) {
-      sendThrottledBanPreview.clear()
-      sendThrottledPickPreview.clear()
-      return
-    }
+    if (!current || current.status !== 'active' || seatIndex == null || !currentStep) return null
 
-    if (currentStep.action === 'ban') {
-      sendThrottledPickPreview.clear()
-      const nextPreview = isMyTurn() && !hasSubmitted() ? banSelections() : []
-      if (shouldSuppressPreviewClear('ban', nextPreview)) {
-        sendThrottledBanPreview.clear()
-        return
-      }
-      sendThrottledBanPreview(nextPreview)
-      return
+    if (banHydration().active) {
+      const hydration = banHydration()
+      if (
+        hydration.selectionToken !== hydration.token ||
+        !sameCivIdList(hydration.local, hydration.pruned) ||
+        (hydration.local.length === 0 && hydration.server.length > 0 && hydration.hydratedToken !== hydration.token)
+      )
+        return null
+      return { action: 'ban', civIds: hydration.local }
     }
 
     if (currentStep.action === 'pick' && currentStep.civBlitz) {
-      sendThrottledBanPreview.clear()
-      const seatIndex = ownSeatIndex()
       const selections = civBlitzSelections()
-      const hydrationToken = currentCivBlitzSelectionToken()
-      if (seatIndex != null && civBlitzSelectionContextToken() !== hydrationToken && !hasCivBlitzKitEntries(selections) && getPreviewPicksForSeat(seatIndex).length > 0) {
-        sendThrottledPickPreview.clear()
-        return
-      }
-      const categories = seatIndex == null ? [] : getCivBlitzStepCategories(currentStep, seatIndex)
-      const nextPreview = isMyTurn() && !hasSubmitted()
-        ? categories.flatMap(category => selections[category] ? [selections[category]!] : [])
-        : []
-      if (shouldSuppressPreviewClear('pick', nextPreview)) {
-        sendThrottledPickPreview.clear()
-        return
-      }
-      sendThrottledPickPreview(nextPreview)
-      return
+      const hydration = civBlitzHydration()
+      if (
+        !hasSubmitted() &&
+        (!hydration.active ||
+          hydration.contextToken !== hydration.token ||
+          !sameCivBlitzKit(hydration.local, hydration.pruned) ||
+          (!hasCivBlitzKitEntries(hydration.local) &&
+            hasCivBlitzKitEntries(hydration.server) &&
+            hydration.hydratedToken !== hydration.token))
+      )
+        return null
+      const categories = getCivBlitzStepCategories(currentStep, seatIndex)
+      const civIds =
+        isMyTurn() && !hasSubmitted()
+          ? categories.flatMap(category => (selections[category] ? [selections[category]!] : []))
+          : []
+      return { action: 'pick', civIds }
     }
 
-    sendThrottledBanPreview.clear()
-    const nextPreview = canSendPickPreview() ? pickSelections() : []
-    if (shouldSuppressPreviewClear('pick', nextPreview)) {
+    const hydration = pickHydration()
+    if (!hydration.active) return null
+    if (hydration.seatIndex !== seatIndex) return { action: 'pick', civIds: [] }
+    if (!canSendPickPreview()) return null
+    if (
+      parseHydrationSeatIndex(hydration.hydratedToken) !== hydration.seatIndex ||
+      !sameCivIdList(hydration.local, hydration.pruned) ||
+      (hydration.local.length === 0 && hydration.server.length > 0 && hydration.hydratedToken !== hydration.token)
+    )
+      return null
+    return { action: 'pick', civIds: hydration.local }
+  }
+  const sendHydratedPreview = (preview: ReturnType<typeof previewToSend>) => {
+    if (!preview) {
+      sendThrottledBanPreview.clear()
       sendThrottledPickPreview.clear()
       return
     }
-    sendThrottledPickPreview(nextPreview)
-  })
+    const send = preview.action === 'ban' ? sendThrottledBanPreview : sendThrottledPickPreview
+    const other = preview.action === 'ban' ? sendThrottledPickPreview : sendThrottledBanPreview
+    other.clear()
+    if (shouldSuppressPreviewClear(preview.action, preview.civIds)) send.clear()
+    else send(preview.civIds)
+  }
 
-  const draftLeaderPoolIds = createMemo(() => {
-    if (reportAssignmentMode()) return new Set(allEntries().map(entry => entry.id))
-    if (isRedDeathDraft()) return new Set(dealtCivIds() ?? [])
+  const draftLeaderPoolIds = createMemo(
+    () => {
+      if (reportAssignmentMode()) return new Set(allEntries().map(entry => entry.id))
+      if (isRedDeathDraft()) return new Set(dealtCivIds() ?? [])
 
-    const draftState = state()
-    if (!draftState) return new Set(allLeaders().map(leader => leader.id))
+      const draftState = state()
+      if (!draftState) return new Set(allLeaders().map(leader => leader.id))
 
-    return new Set([
-      ...draftState.availableCivIds,
-      ...draftState.bans.map(selection => selection.civId),
-      ...(draftState.blindPickBans ?? []).map(selection => selection.civId),
-      ...draftState.picks.map(selection => selection.civId),
-    ])
-  })
+      return new Set([
+        ...draftState.availableCivIds,
+        ...draftState.bans.map(selection => selection.civId),
+        ...(draftState.blindPickBans ?? []).map(selection => selection.civId),
+        ...draftState.picks.map(selection => selection.civId),
+      ])
+    },
+    {
+      equals: (previous, next) => previous.size === next.size && [...previous].every(id => next.has(id)),
+    },
+  )
 
   const filteredLeaders = createMemo(() => {
     const query = isRedDeathDraft() ? '' : searchQuery().trim()
@@ -705,19 +847,26 @@ export function LeaderGridOverlay() {
     const leaderPoolIds = draftLeaderPoolIds()
     const isRettendSearch = isRettendQuery(query)
     let result = query
-      ? (isRedDeathDraft()
-          ? searchFactions(query)
-          : isRettendSearch
-            ? allLeaders().filter(leader => leader.id === RETTEND_LEADER_ID)
-            : searchLeaders(query, leaderDataVersion()))
+      ? isRedDeathDraft()
+        ? searchFactions(query)
+        : isRettendSearch
+          ? allLeaders().filter(leader => leader.id === RETTEND_LEADER_ID)
+          : searchLeaders(query, leaderDataVersion())
       : [...allEntries()]
-    result = result.filter(leader => leaderPoolIds.has(leader.id) && (isRedDeathDraft() || isRettendSearch || leaderMatchesTagFilters(leader.tags, filters)))
+    result = result.filter(
+      leader =>
+        leaderPoolIds.has(leader.id) &&
+        (isRedDeathDraft() || isRettendSearch || leaderMatchesTagFilters(leader.tags, filters)),
+    )
     return result.sort((a, b) => a.name.localeCompare(b.name))
   })
 
   const ghostCount = createMemo(() => Math.max(0, draftLeaderPoolIds().size - filteredLeaders().length))
 
-  const showRandomInList = () => state()?.status === 'active' && !reportAssignmentMode() && !isRedDeathDraft() && !showWideWangTranscript()
+  createEffect(() => [searchQuery(), filteredLeaders()], clearHoverTooltip)
+
+  const showRandomInList = () =>
+    state()?.status === 'active' && !reportAssignmentMode() && !isRedDeathDraft() && !showWideWangTranscript()
   const [multiListColumns, setMultiListColumns] = createSignal(1)
 
   const listItemIds = createMemo(() => {
@@ -746,7 +895,7 @@ export function LeaderGridOverlay() {
 
   const randomLeaderPool = createMemo(() => {
     if (isRedDeathDraft()) return []
-    return filteredLeaders().filter(leader => !isDraftCardUnavailable(state(), leader.id))
+    return filteredLeaders().filter(leader => !isLeaderUnavailable(leader.id))
   })
 
   const canUseRandom = () => {
@@ -764,7 +913,7 @@ export function LeaderGridOverlay() {
     if (isRandomSelected()) return true
     const id = selectedLeader()
     if (!id) return false
-    return !isDraftCardUnavailable(state(), id)
+    return !isLeaderUnavailable(id)
   }
 
   const civBlitzCategoriesForSeat = (): CivBlitzComponentCategory[] => {
@@ -780,7 +929,7 @@ export function LeaderGridOverlay() {
   const civBlitzOptionsForSeat = () => {
     const current = state()
     const seatIndex = ownSeatIndex()
-    const options = seatIndex == null ? null : current?.civBlitz?.optionsBySeat[seatIndex] ?? null
+    const options = seatIndex == null ? null : (current?.civBlitz?.optionsBySeat[seatIndex] ?? null)
     if (options) return options
     return current?.status === 'complete' && current.civBlitz ? createEmptyCivBlitzOptions() : null
   }
@@ -790,9 +939,10 @@ export function LeaderGridOverlay() {
     const options = civBlitzOptionsForSeat()
     if (!options) return null
 
-    const displayOptions = current?.status === 'complete' && current.civBlitz
-      ? appendLockedCivBlitzOptions(options, current.civBlitz.lockedKits)
-      : options
+    const displayOptions =
+      current?.status === 'complete' && current.civBlitz
+        ? appendLockedCivBlitzOptions(options, current.civBlitz.lockedKits)
+        : options
     return sortCivBlitzDisplayOptions(displayOptions, civBlitzComponentMap(), leaderById())
   })
 
@@ -828,15 +978,20 @@ export function LeaderGridOverlay() {
   const civBlitzOptionEntries = createMemo(() => {
     const options = civBlitzDisplayOptionsForSeat()
     if (!options) return []
-    return civBlitzCategoriesForSeat().flatMap(category => (options[category] ?? []).map(componentId => ({
-      key: createCivBlitzEntryKey(category, componentId),
-      category,
-      componentId,
-    })))
+    return civBlitzCategoriesForSeat().flatMap(category =>
+      (options[category] ?? []).map(componentId => ({
+        key: createCivBlitzEntryKey(category, componentId),
+        category,
+        componentId,
+      })),
+    )
   })
 
-  const civBlitzEntryIndexMap = createMemo(() => new Map(civBlitzOptionEntries().map((entry, index) => [entry.key, index])))
-  const civBlitzMultiListColumnCount = () => Math.max(1, Math.min(multiListColumns() >= 4 ? 4 : 2, civBlitzCategoriesForSeat().length || 1))
+  const civBlitzEntryIndexMap = createMemo(
+    () => new Map(civBlitzOptionEntries().map((entry, index) => [entry.key, index])),
+  )
+  const civBlitzMultiListColumnCount = () =>
+    Math.max(1, Math.min(multiListColumns() >= 4 ? 4 : 2, civBlitzCategoriesForSeat().length || 1))
   const civBlitzMultiListGridClass = () => {
     const columns = civBlitzMultiListColumnCount()
     if (columns >= 4) return 'grid-cols-4'
@@ -857,74 +1012,96 @@ export function LeaderGridOverlay() {
       options,
       cols,
       (category, componentId) => civBlitzSelections()[category] === componentId,
-      hoveredIndex == null ? null : civBlitzOptionEntries()[hoveredIndex]?.key ?? null,
+      hoveredIndex == null ? null : (civBlitzOptionEntries()[hoveredIndex]?.key ?? null),
     )
   })
 
   const civBlitzDetailComponent = createMemo<CivBlitzComponent | null>(() => {
     const componentId = civBlitzDetailComponentId()
-    return componentId ? civBlitzComponentMap().get(componentId) ?? null : null
+    return componentId ? (civBlitzComponentMap().get(componentId) ?? null) : null
   })
 
-  const civBlitzHeaderCount = () => state()?.civBlitz?.optionCount ?? civBlitzOptionsForSeat()?.[civBlitzCategoriesForSeat()[0]!]?.length ?? 0
+  const civBlitzHeaderCount = () =>
+    state()?.civBlitz?.optionCount ?? civBlitzOptionsForSeat()?.[civBlitzCategoriesForSeat()[0]!]?.length ?? 0
 
-  createRenderEffect(() => {
+  const civBlitzHydration = createMemo(() => {
     const current = state()
     const currentStep = step()
     const seatIndex = ownSeatIndex()
-    const clearCivBlitzState = (clearDetails: boolean) => {
-      if (hasCivBlitzKitEntries(civBlitzSelections())) setCivBlitzSelections({})
-      if (civBlitzSelectionContextToken() !== null) setCivBlitzSelectionContextToken(null)
-      if (hydratedCivBlitzPreviewToken() !== null) setHydratedCivBlitzPreviewToken(null)
-      if (clearDetails && civBlitzDetailComponentId() != null) setCivBlitzDetailComponentId(null)
-    }
-
-    if (!current || !currentStep?.civBlitz || current.status !== 'active' || seatIndex == null || hasSubmitted()) {
-      clearCivBlitzState(!(current?.status === 'complete' && current.civBlitz))
-      return
-    }
-
     const options = civBlitzOptionsForSeat()
     const categories = civBlitzCategoriesForSeat()
-    if (!options || categories.length === 0) {
-      clearCivBlitzState(true)
-      return
-    }
-
-    const hydrationToken = currentCivBlitzSelectionToken()
-    const localSelections = civBlitzSelections()
-    const prunedLocalSelections = pruneCivBlitzKit(localSelections, categories, options)
-    const serverPreviewSelections = buildCivBlitzPreviewKit(getPreviewPicksForSeat(seatIndex), categories, options)
-
-    if (civBlitzSelectionContextToken() !== hydrationToken) {
-      if (!sameCivBlitzKit(localSelections, serverPreviewSelections)) setCivBlitzSelections(serverPreviewSelections)
-      setCivBlitzSelectionContextToken(hydrationToken)
-      setHydratedCivBlitzPreviewToken(hasCivBlitzKitEntries(serverPreviewSelections) ? hydrationToken : null)
-      return
-    }
-
-    if (!sameCivBlitzKit(localSelections, prunedLocalSelections)) {
-      setCivBlitzSelections(prunedLocalSelections)
-      return
-    }
-
-    if (!hasCivBlitzKitEntries(localSelections) && hasCivBlitzKitEntries(serverPreviewSelections) && hydratedCivBlitzPreviewToken() !== hydrationToken) {
-      setCivBlitzSelections(serverPreviewSelections)
-      setHydratedCivBlitzPreviewToken(hydrationToken)
+    const local = civBlitzSelections()
+    return {
+      active:
+        !!current &&
+        !!currentStep?.civBlitz &&
+        current.status === 'active' &&
+        seatIndex != null &&
+        !hasSubmitted() &&
+        !!options &&
+        categories.length > 0,
+      clearDetails: !(current?.status === 'complete' && current.civBlitz),
+      token: currentCivBlitzSelectionToken(),
+      contextToken: civBlitzSelectionContextToken(),
+      hydratedToken: hydratedCivBlitzPreviewToken(),
+      detailId: civBlitzDetailComponentId(),
+      local,
+      pruned: options ? pruneCivBlitzKit(local, categories, options) : {},
+      server:
+        seatIndex != null && options
+          ? buildCivBlitzPreviewKit(getPreviewPicksForSeat(seatIndex), categories, options)
+          : {},
     }
   })
+  createEffect(
+    civBlitzHydration,
+    ({ active, clearDetails, token, contextToken, hydratedToken, detailId, local, pruned, server }) => {
+      const clearCivBlitzState = (clearDetails: boolean) => {
+        if (hasCivBlitzKitEntries(local)) setCivBlitzSelections({})
+        if (contextToken !== null) setCivBlitzSelectionContextToken(null)
+        if (hydratedToken !== null) setHydratedCivBlitzPreviewToken(null)
+        if (clearDetails && detailId != null) setCivBlitzDetailComponentId(null)
+      }
 
-  createEffect(() => {
-    const componentId = civBlitzDetailComponentId()
-    if (componentId && !civBlitzOptionIdsForSeat().includes(componentId)) setCivBlitzDetailComponentId(null)
-  })
+      if (!active) {
+        clearCivBlitzState(clearDetails)
+        return
+      }
+
+      if (contextToken !== token) {
+        if (!sameCivBlitzKit(local, server)) setCivBlitzSelections(server)
+        setCivBlitzSelectionContextToken(token)
+        setHydratedCivBlitzPreviewToken(hasCivBlitzKitEntries(server) ? token : null)
+        return
+      }
+
+      if (!sameCivBlitzKit(local, pruned)) {
+        setCivBlitzSelections(pruned)
+        return
+      }
+
+      if (!hasCivBlitzKitEntries(local) && hasCivBlitzKitEntries(server) && hydratedToken !== token) {
+        setCivBlitzSelections(server)
+        setHydratedCivBlitzPreviewToken(token)
+      }
+    },
+  )
+
+  createEffect(
+    () => Boolean(civBlitzDetailComponentId() && !civBlitzOptionIdsForSeat().includes(civBlitzDetailComponentId()!)),
+    invalid => {
+      if (invalid) setCivBlitzDetailComponentId(null)
+    },
+  )
 
   const canConfirmCivBlitz = () => {
     if (!step()?.civBlitz || hasSubmitted()) return false
     const options = civBlitzOptionsForSeat()
     if (!options) return false
     const selections = civBlitzSelections()
-    return civBlitzCategoriesForSeat().every(category => !!selections[category] && options[category].includes(selections[category]!))
+    return civBlitzCategoriesForSeat().every(
+      category => !!selections[category] && options[category].includes(selections[category]!),
+    )
   }
   const civBlitzSelectedCategoryCount = createMemo(() => {
     const selections = civBlitzSelections()
@@ -943,7 +1120,7 @@ export function LeaderGridOverlay() {
       setCivBlitzSelectionContextToken(hydrationToken)
       setHydratedCivBlitzPreviewToken(hydrationToken)
     }
-    setCivBlitzSelections((prev) => {
+    setCivBlitzSelections(prev => {
       const next = { ...prev }
       if (next[category] === componentId) delete next[category]
       else next[category] = componentId
@@ -955,10 +1132,11 @@ export function LeaderGridOverlay() {
 
   const toggleCivBlitzDetail = (componentId: string) => {
     setDetailLeaderId(null)
-    setCivBlitzDetailComponentId(current => current === componentId ? null : componentId)
+    setCivBlitzDetailComponentId(current => (current === componentId ? null : componentId))
   }
 
   const handleCivBlitzHoverMove = (component: CivBlitzComponent, x: number, y: number) => {
+    hoverTooltipHandle.pointerEnter()
     setHoverTooltip({
       name: component.name,
       civ: component.civilization ?? CIV_BLITZ_CATEGORY_LABELS[component.category],
@@ -976,9 +1154,15 @@ export function LeaderGridOverlay() {
     setGridOpen(false)
   }
 
-  const renderDetailPanelContent = () => isCivBlitzDraft()
-    ? <LeaderDetailPanel civBlitzComponent={civBlitzDetailComponent()} onClose={() => setCivBlitzDetailComponentId(null)} />
-    : <LeaderDetailPanel />
+  const renderDetailPanelContent = () =>
+    isCivBlitzDraft() ? (
+      <LeaderDetailPanel
+        civBlitzComponent={civBlitzDetailComponent()}
+        onClose={() => setCivBlitzDetailComponentId(null)}
+      />
+    ) : (
+      <LeaderDetailPanel />
+    )
 
   const pickConfirmLabel = () => {
     const targetSeat = currentPickTargetSeatIndex()
@@ -1037,8 +1221,7 @@ export function LeaderGridOverlay() {
       const randomLeader = pool[Math.floor(Math.random() * pool.length)]
       if (!randomLeader) return
       sendPick(randomLeader.id)
-    }
-    else {
+    } else {
       const civId = selectedLeader()
       if (!civId) return
       sendPick(civId)
@@ -1060,8 +1243,7 @@ export function LeaderGridOverlay() {
       if (pool.length < s.count) return
       const randomIds = pickRandomLeaderIds(pool, s.count)
       sendBan(randomIds)
-    }
-    else {
+    } else {
       const civIds = banSelections()
       if (civIds.length === 0) return
       sendBan(civIds)
@@ -1102,8 +1284,7 @@ export function LeaderGridOverlay() {
         restoreSelectedLeaderId = selectedLeader()
         setFiltersOpen(false)
         setDetailLeaderId(null)
-      }
-      else {
+      } else {
         if (!filtersOpen() && restoreFiltersAfterCollapse) setFiltersOpen(true)
         if (!detailLeaderId() && restoreDetailLeaderId && selectedLeader() === restoreSelectedLeaderId) {
           setDetailLeaderId(restoreDetailLeaderId)
@@ -1122,6 +1303,7 @@ export function LeaderGridOverlay() {
   }
 
   const handleLeaderHoverMove = (leader: Leader, x: number, y: number) => {
+    hoverTooltipHandle.pointerEnter()
     setHoverTooltip({
       name: leader.name,
       civ: leader.civilization,
@@ -1132,11 +1314,11 @@ export function LeaderGridOverlay() {
   }
 
   const handleLeaderHoverLeave = () => {
+    hoverTooltipHandle.pointerLeave()
     setHoverTooltip(null)
   }
 
-  createEffect(() => {
-    const tooltip = hoverTooltip()
+  createEffect(visibleHoverTooltip, tooltip => {
     if (!tooltip) return
 
     const raf = requestAnimationFrame(() => {
@@ -1144,39 +1326,39 @@ export function LeaderGridOverlay() {
       if (!rect) return
       const width = Math.ceil(rect.width)
       const height = Math.ceil(rect.height)
-      setTooltipSize(prev => prev.width === width && prev.height === height ? prev : { width, height })
+      setTooltipSize(prev => (prev.width === width && prev.height === height ? prev : { width, height }))
     })
 
-    onCleanup(() => cancelAnimationFrame(raf))
+    return () => cancelAnimationFrame(raf)
   })
 
-  createEffect(() => {
-    if (panelsDocked() || !gridExpanded()) return
-    if (!filtersOpen() || !hasGridDetail()) return
-    setFiltersOpen(false)
-  })
+  createEffect(
+    () => !panelsDocked() && gridExpanded() && filtersOpen() && hasGridDetail(),
+    close => {
+      if (close) setFiltersOpen(false)
+    },
+  )
 
-  createEffect(() => {
-    if (reportAssignmentMode()) {
-      if (wideWangVisibleLineCount() > 0) stopWideWangEasterEgg()
-      return
-    }
+  createEffect(
+    () => ({
+      enabled: !reportAssignmentMode() && !isRedDeathDraft() && isWideWangQuery(searchQuery()),
+      visible: wideWangVisibleLineCount() > 0,
+    }),
+    ({ enabled, visible }) => {
+      if (enabled && !visible) startWideWangEasterEgg()
+      else if (!enabled && visible) stopWideWangEasterEgg()
+    },
+  )
 
-    if (isRedDeathDraft()) {
-      if (wideWangVisibleLineCount() > 0) stopWideWangEasterEgg()
-      return
-    }
-
-    if (isWideWangQuery(searchQuery())) {
-      if (wideWangVisibleLineCount() === 0) startWideWangEasterEgg()
-      return
-    }
-
-    if (wideWangVisibleLineCount() > 0) stopWideWangEasterEgg()
-  })
+  createEffect(previewToSend, sendHydratedPreview)
 
   const renderFilterPanel = (className: string) => (
-    <div class={cn('grid-panel-glow border border-border rounded-lg bg-bg-subtle flex min-h-0 flex-col shadow-2xl overflow-hidden', className)}>
+    <div
+      class={cn(
+        'grid-panel-glow border border-border rounded-lg bg-bg-subtle flex min-h-0 flex-col shadow-2xl overflow-hidden',
+        className,
+      )}
+    >
       <div class="p-3 flex-1 overflow-y-auto">
         <div class="mb-2 flex shrink-0 gap-2 items-center justify-between">
           <span class="text-xs text-fg-muted font-semibold">Filters</span>
@@ -1188,10 +1370,7 @@ export function LeaderGridOverlay() {
             >
               Clear all
             </button>
-            <button
-              class="text-fg-subtle cursor-pointer hover:text-fg-muted"
-              onClick={() => setFiltersOpen(false)}
-            >
+            <button class="text-fg-subtle cursor-pointer hover:text-fg-muted" onClick={() => setFiltersOpen(false)}>
               <div class="i-ph-x-bold text-sm" />
             </button>
           </div>
@@ -1202,10 +1381,12 @@ export function LeaderGridOverlay() {
             {category => (
               <Show when={filterTagOptions()[category].length > 0}>
                 <div>
-                  <div class="text-[10px] text-fg-subtle tracking-widest font-semibold mb-1 uppercase">{TAG_CATEGORY_LABELS[category]}</div>
+                  <div class="text-[10px] text-fg-subtle tracking-widest font-semibold mb-1 uppercase">
+                    {TAG_CATEGORY_LABELS[category]}
+                  </div>
                   <div class="flex flex-wrap gap-1.5">
                     <For each={filterTagOptions()[category]}>
-                      {(option) => {
+                      {option => {
                         const active = () => isTagActive(category, option.id)
                         return (
                           <FilterTagButton
@@ -1247,7 +1428,11 @@ export function LeaderGridOverlay() {
     )
   }
 
-  const renderCivBlitzListSection = (category: CivBlitzComponentCategory, componentIds: string[], stickyHeader: boolean) => (
+  const renderCivBlitzListSection = (
+    category: CivBlitzComponentCategory,
+    componentIds: () => string[],
+    stickyHeader: boolean,
+  ) => (
     <section class="min-w-0">
       <div
         class={cn(
@@ -1259,9 +1444,7 @@ export function LeaderGridOverlay() {
         {CIV_BLITZ_CATEGORY_LABELS[category]}
       </div>
       <div class="flex flex-col">
-        <For each={componentIds}>
-          {componentId => renderCivBlitzListOption(category, componentId)}
-        </For>
+        <For each={componentIds()}>{componentId => renderCivBlitzListOption(category, componentId)}</For>
       </div>
     </section>
   )
@@ -1283,7 +1466,6 @@ export function LeaderGridOverlay() {
       <div class="px-3 py-2 border-b border-border-subtle flex gap-2 min-w-0 items-center">
         <button
           class="text-fg-subtle shrink-0 cursor-pointer hover:text-fg-muted"
-          title={gridExpanded() ? 'Restore side panels' : 'Expand leader grid'}
           aria-label={gridExpanded() ? 'Restore side panels' : 'Expand leader grid'}
           onClick={handleToggleGridExpanded}
         >
@@ -1302,7 +1484,7 @@ export function LeaderGridOverlay() {
                 value={searchQuery()}
                 onInput={e => handleSearchInput(e.currentTarget.value)}
                 class={cn(
-                  'text-sm text-fg px-3.5 py-2 pl-8 rounded-lg w-full',
+                  'text-sm text-fg px-3.5 py-2 !pl-8 rounded-lg w-full',
                   'bg-bg/60 border border-border',
                   'outline-none transition-all duration-150',
                   'placeholder:text-fg-subtle/60',
@@ -1318,7 +1500,6 @@ export function LeaderGridOverlay() {
                   ? 'border-accent/40 bg-accent/15 text-accent'
                   : 'border-border bg-bg/60 text-fg-muted hover:bg-bg-muted hover:border-border-hover',
               )}
-              title="Filters"
               aria-label="Filters"
               onClick={handleToggleFilters}
             >
@@ -1350,7 +1531,7 @@ export function LeaderGridOverlay() {
                   ? 'bg-bg-muted text-fg'
                   : 'bg-bg/60 text-fg-muted hover:text-fg-muted hover:bg-bg-muted',
               )}
-              title="Grid view"
+              aria-pressed={gridViewMode() === 'grid' ? 'true' : 'false'}
               aria-label="Grid view"
               onClick={() => setGridViewMode('grid')}
             >
@@ -1363,7 +1544,7 @@ export function LeaderGridOverlay() {
                   ? 'bg-bg-muted text-fg'
                   : 'bg-bg/60 text-fg-muted hover:text-fg-muted hover:bg-bg-muted',
               )}
-              title="Multi-column list"
+              aria-pressed={gridViewMode() === 'multi-list' ? 'true' : 'false'}
               aria-label="Multi-column list"
               onClick={() => setGridViewMode('multi-list')}
             >
@@ -1376,7 +1557,7 @@ export function LeaderGridOverlay() {
                   ? 'bg-bg-muted text-fg'
                   : 'bg-bg/60 text-fg-muted hover:text-fg-muted hover:bg-bg-muted',
               )}
-              title="List view"
+              aria-pressed={gridViewMode() === 'list' ? 'true' : 'false'}
               aria-label="List view"
               onClick={() => setGridViewMode('list')}
             >
@@ -1385,14 +1566,25 @@ export function LeaderGridOverlay() {
           </div>
 
           <div class="text-[11px] text-fg-subtle">
-            <Show when={isCivBlitzDraft()} fallback={<>{filteredLeaders().length}/{draftLeaderPoolIds().size}</>}>
+            <Show
+              when={isCivBlitzDraft()}
+              fallback={
+                <>
+                  {filteredLeaders().length}/{draftLeaderPoolIds().size}
+                </>
+              }
+            >
               {civBlitzHeaderCount()}
             </Show>
           </div>
 
           <button
             class="text-fg-subtle cursor-pointer hover:text-fg-muted"
-            onClick={() => { setGridOpen(false); setFiltersOpen(false); setCivBlitzDetailComponentId(null) }}
+            onClick={() => {
+              setGridOpen(false)
+              setFiltersOpen(false)
+              setCivBlitzDetailComponentId(null)
+            }}
           >
             <div class="i-ph-x-bold text-sm" />
           </button>
@@ -1415,154 +1607,131 @@ export function LeaderGridOverlay() {
           />
         </Show>
 
-        <Show when={isCivBlitzDraft()} fallback={(
-          <Switch>
-            <Match when={gridViewMode() === 'multi-list'}>
-              <div
-                ref={(el) => {
-                  const remPx = Number.parseFloat(getComputedStyle(document.documentElement).fontSize)
-                  const colWidth = 11 * remPx
-                  const update = () => {
-                    if (!el.isConnected) return
-                    setMultiListColumns(Math.max(1, Math.floor(el.clientWidth / colWidth)))
-                  }
-                  update()
-                  const observer = new ResizeObserver(update)
-                  observer.observe(el)
-                  onCleanup(() => {
-                    observer.disconnect()
-                    setMultiListColumns(1)
-                  })
-                }}
-                class="columns-[11rem]"
-                style={{ 'column-gap': '0' }}
-                onMouseLeave={() => setHoveredListIndex(null)}
-              >
-                <Show when={showRandomInList()}>
-                  <div
-                    style={{ 'break-inside': 'avoid-column' }}
-                    onMouseEnter={() => setHoveredListIndex(0)}
-                  >
-                    <RandomLeaderListItem
+        <Show
+          when={isCivBlitzDraft()}
+          fallback={
+            <Switch>
+              <Match when={gridViewMode() === 'multi-list'}>
+                <MeasuredColumns
+                  onColumnsChange={setMultiListColumns}
+                  class="columns-[11rem]"
+                  style={{ 'column-gap': '0' }}
+                  onMouseLeave={() => setHoveredListIndex(null)}
+                >
+                  <Show when={showRandomInList()}>
+                    <div style={{ 'break-inside': 'avoid-column' }} onMouseEnter={() => setHoveredListIndex(0)}>
+                      <RandomLeaderListItem
+                        disabled={!canUseRandom()}
+                        active={isRandomSelected()}
+                        accent={accent()}
+                        neighborState={listNeighborMap().get('__random__')}
+                        onClick={handleToggleRandom}
+                      />
+                    </div>
+                  </Show>
+                  <For each={filteredLeaders()}>
+                    {(leader, index) => (
+                      <div
+                        style={{ 'break-inside': 'avoid-column' }}
+                        onMouseEnter={() => setHoveredListIndex(index() + (showRandomInList() ? 1 : 0))}
+                      >
+                        <LeaderListItem
+                          leader={leader}
+                          singleClickShowsDetail={!reportAssignmentMode() && singleClickShowsDetail()}
+                          selected={reportAssignmentMode() && isReportLeaderSelected(leader.id)}
+                          onSelect={reportAssignmentMode() ? handleReportLeaderSelect : undefined}
+                          neighborState={listNeighborMap().get(leader.id)}
+                          onHoverMove={handleLeaderHoverMove}
+                          onHoverLeave={handleLeaderHoverLeave}
+                          availability={availability}
+                        />
+                      </div>
+                    )}
+                  </For>
+                </MeasuredColumns>
+              </Match>
+              <Match when={gridViewMode() === 'list'}>
+                <div class="flex flex-col" onMouseLeave={() => setHoveredListIndex(null)}>
+                  <Show when={showRandomInList()}>
+                    <div onMouseEnter={() => setHoveredListIndex(0)}>
+                      <RandomLeaderListItem
+                        disabled={!canUseRandom()}
+                        active={isRandomSelected()}
+                        accent={accent()}
+                        neighborState={listNeighborMap().get('__random__')}
+                        onClick={handleToggleRandom}
+                      />
+                    </div>
+                  </Show>
+                  <For each={filteredLeaders()}>
+                    {(leader, index) => (
+                      <div onMouseEnter={() => setHoveredListIndex(index() + (showRandomInList() ? 1 : 0))}>
+                        <LeaderListItem
+                          leader={leader}
+                          singleClickShowsDetail={!reportAssignmentMode() && singleClickShowsDetail()}
+                          selected={reportAssignmentMode() && isReportLeaderSelected(leader.id)}
+                          onSelect={reportAssignmentMode() ? handleReportLeaderSelect : undefined}
+                          neighborState={listNeighborMap().get(leader.id)}
+                          onHoverMove={handleLeaderHoverMove}
+                          onHoverLeave={handleLeaderHoverLeave}
+                          availability={availability}
+                        />
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </Match>
+              <Match when={gridViewMode() === 'grid'}>
+                <div class="grid grid-cols-[repeat(auto-fill,minmax(4.5rem,1fr))]">
+                  <Show when={showRandomInList()}>
+                    <RandomLeaderCard
                       disabled={!canUseRandom()}
                       active={isRandomSelected()}
                       accent={accent()}
-                      neighborState={listNeighborMap().get('__random__')}
                       onClick={handleToggleRandom}
                     />
-                  </div>
-                </Show>
-                <For each={filteredLeaders()}>
-                  {(leader, index) => (
-                    <div
-                      style={{ 'break-inside': 'avoid-column' }}
-                      onMouseEnter={() => setHoveredListIndex(index() + (showRandomInList() ? 1 : 0))}
-                    >
-                      <LeaderListItem
+                  </Show>
+                  <For each={filteredLeaders()}>
+                    {leader => (
+                      <LeaderCard
                         leader={leader}
                         singleClickShowsDetail={!reportAssignmentMode() && singleClickShowsDetail()}
                         selected={reportAssignmentMode() && isReportLeaderSelected(leader.id)}
                         onSelect={reportAssignmentMode() ? handleReportLeaderSelect : undefined}
-                        neighborState={listNeighborMap().get(leader.id)}
                         onHoverMove={handleLeaderHoverMove}
                         onHoverLeave={handleLeaderHoverLeave}
+                        availability={availability}
                       />
-                    </div>
-                  )}
-                </For>
-              </div>
-            </Match>
-            <Match when={gridViewMode() === 'list'}>
-              <div class="flex flex-col" onMouseLeave={() => setHoveredListIndex(null)}>
-                <Show when={showRandomInList()}>
-                  <div onMouseEnter={() => setHoveredListIndex(0)}>
-                    <RandomLeaderListItem
-                      disabled={!canUseRandom()}
-                      active={isRandomSelected()}
-                      accent={accent()}
-                      neighborState={listNeighborMap().get('__random__')}
-                      onClick={handleToggleRandom}
-                    />
-                  </div>
-                </Show>
-                <For each={filteredLeaders()}>
-                  {(leader, index) => (
-                    <div onMouseEnter={() => setHoveredListIndex(index() + (showRandomInList() ? 1 : 0))}>
-                      <LeaderListItem
-                        leader={leader}
-                        singleClickShowsDetail={!reportAssignmentMode() && singleClickShowsDetail()}
-                        selected={reportAssignmentMode() && isReportLeaderSelected(leader.id)}
-                        onSelect={reportAssignmentMode() ? handleReportLeaderSelect : undefined}
-                        neighborState={listNeighborMap().get(leader.id)}
-                        onHoverMove={handleLeaderHoverMove}
-                        onHoverLeave={handleLeaderHoverLeave}
-                      />
-                    </div>
-                  )}
-                </For>
-              </div>
-            </Match>
-            <Match when={gridViewMode() === 'grid'}>
-              <div class="grid grid-cols-[repeat(auto-fill,minmax(4.5rem,1fr))]">
-                <Show when={showRandomInList()}>
-                  <RandomLeaderCard
-                    disabled={!canUseRandom()}
-                    active={isRandomSelected()}
-                    accent={accent()}
-                    onClick={handleToggleRandom}
-                  />
-                </Show>
-                <For each={filteredLeaders()}>
-                  {leader => (
-                    <LeaderCard
-                      leader={leader}
-                      singleClickShowsDetail={!reportAssignmentMode() && singleClickShowsDetail()}
-                      selected={reportAssignmentMode() && isReportLeaderSelected(leader.id)}
-                      onSelect={reportAssignmentMode() ? handleReportLeaderSelect : undefined}
-                      onHoverMove={handleLeaderHoverMove}
-                      onHoverLeave={handleLeaderHoverLeave}
-                    />
-                  )}
-                </For>
-                <For each={Array.from({ length: ghostCount() })}>
-                  {() => <div class="aspect-square" />}
-                </For>
-              </div>
-            </Match>
-          </Switch>
-        )}
+                    )}
+                  </For>
+                  <For each={Array.from({ length: ghostCount() })}>{() => <div class="aspect-square" />}</For>
+                </div>
+              </Match>
+            </Switch>
+          }
         >
-          <Show when={civBlitzDisplayOptionsForSeat()} fallback={<div class="p-6 text-sm text-fg-muted text-center">Waiting for dealt CivBlitz options.</div>}>
+          <Show
+            when={civBlitzDisplayOptionsForSeat()}
+            fallback={<div class="p-6 text-sm text-fg-muted text-center">Waiting for dealt CivBlitz options.</div>}
+          >
             {resolvedOptions => (
               <Switch>
                 <Match when={gridViewMode() === 'multi-list'}>
-                  <div
-                    ref={(el) => {
-                      const remPx = Number.parseFloat(getComputedStyle(document.documentElement).fontSize)
-                      const update = () => {
-                        if (!el.isConnected) return
-                        setMultiListColumns(el.clientWidth >= CIV_BLITZ_MULTI_LIST_FOUR_COLUMN_MIN_WIDTH_REM * remPx ? 4 : 2)
-                      }
-                      update()
-                      const observer = new ResizeObserver(update)
-                      observer.observe(el)
-                      onCleanup(() => {
-                        observer.disconnect()
-                        setMultiListColumns(1)
-                      })
-                    }}
+                  <MeasuredColumns
+                    civBlitz
+                    onColumnsChange={setMultiListColumns}
                     class={cn('grid gap-0', civBlitzMultiListGridClass())}
                     onMouseLeave={() => setHoveredListIndex(null)}
                   >
                     <For each={civBlitzCategoriesForSeat()}>
-                      {category => renderCivBlitzListSection(category, resolvedOptions()[category] ?? [], false)}
+                      {category => renderCivBlitzListSection(category, () => resolvedOptions()[category] ?? [], false)}
                     </For>
-                  </div>
+                  </MeasuredColumns>
                 </Match>
                 <Match when={gridViewMode() === 'list'}>
                   <div class="flex flex-col gap-2" onMouseLeave={() => setHoveredListIndex(null)}>
                     <For each={civBlitzCategoriesForSeat()}>
-                      {category => renderCivBlitzListSection(category, resolvedOptions()[category] ?? [], true)}
+                      {category => renderCivBlitzListSection(category, () => resolvedOptions()[category] ?? [], true)}
                     </For>
                   </div>
                 </Match>
@@ -1571,7 +1740,9 @@ export function LeaderGridOverlay() {
                     <For each={civBlitzCategoriesForSeat()}>
                       {category => (
                         <div>
-                          <div class={CIV_BLITZ_SECTION_HEADER_CLASS} style={CIV_BLITZ_SECTION_HEADER_STYLE}>{CIV_BLITZ_CATEGORY_LABELS[category]}</div>
+                          <div class={CIV_BLITZ_SECTION_HEADER_CLASS} style={CIV_BLITZ_SECTION_HEADER_STYLE}>
+                            {CIV_BLITZ_CATEGORY_LABELS[category]}
+                          </div>
                           <div class="grid grid-cols-[repeat(auto-fill,minmax(4.5rem,1fr))]">
                             <For each={resolvedOptions()[category] ?? []}>
                               {componentId => {
@@ -1616,11 +1787,7 @@ export function LeaderGridOverlay() {
               disabled={!canConfirmCivBlitz()}
               onClick={handleConfirmCivBlitz}
             >
-              Confirm (
-              {civBlitzSelectedCategoryCount()}
-              /
-              {civBlitzCategoriesForSeat().length}
-              )
+              Confirm ({civBlitzSelectedCategoryCount()}/{civBlitzCategoriesForSeat().length})
             </button>
           </Show>
 
@@ -1635,11 +1802,7 @@ export function LeaderGridOverlay() {
               disabled={!canConfirmBan()}
               onClick={handleConfirmBan}
             >
-              Confirm Bans (
-              {isRandomSelected() ? step()!.count : banSelections().length}
-              /
-              {step()!.count}
-              )
+              Confirm Bans ({isRandomSelected() ? step()!.count : banSelections().length}/{step()!.count})
             </button>
           </Show>
 
@@ -1668,10 +1831,15 @@ export function LeaderGridOverlay() {
       <div class="bg-black/40 inset-0 absolute z-45" onClick={handleBackdropClick} />
 
       {/* Centered grid */}
-      <div class={cn('flex pointer-events-none inset-x-0 bottom-14 justify-center absolute z-50', gridExpanded() || showStackedShelf() ? 'items-stretch top-3' : 'items-end top-6')}>
+      <div
+        class={cn(
+          'flex pointer-events-none inset-x-0 bottom-14 justify-center absolute z-50',
+          gridExpanded() || showStackedShelf() ? 'items-stretch top-3' : 'items-end top-6',
+        )}
+      >
         <Show
           when={showStackedShelf()}
-          fallback={(
+          fallback={
             <div
               class={cn(
                 overlayEntranceClass(),
@@ -1715,18 +1883,34 @@ export function LeaderGridOverlay() {
 
               {renderGridPanel(gridExpanded() ? 'h-full' : gridViewMode() === 'list' ? 'max-h-[60vh]' : '')}
             </div>
-          )}
+          }
         >
-          <div class={cn(overlayEntranceClass(), 'pointer-events-auto relative z-30 h-full w-[min(calc(100vw-1rem),90rem)] sm:w-[min(calc(100vw-1.5rem),90rem)]')}>
+          <div
+            class={cn(
+              overlayEntranceClass(),
+              'pointer-events-auto relative z-30 h-full w-[min(calc(100vw-1rem),90rem)] sm:w-[min(calc(100vw-1.5rem),90rem)]',
+            )}
+          >
             <Show when={showFiltersPanel() || hasGridDetail()}>
-              <div class="gap-2 grid grid-cols-2 pointer-events-none inset-x-0 top-0 absolute z-30 overflow-hidden" style={{ height: '35%' }}>
-                <div class={cn('h-full min-h-0 overflow-hidden', showFiltersPanel() ? 'pointer-events-auto' : 'pointer-events-none')}>
-                  <Show when={showFiltersPanel()}>
-                    {renderFilterPanel('h-full')}
-                  </Show>
+              <div
+                class="gap-2 grid grid-cols-2 pointer-events-none inset-x-0 top-0 absolute z-30 overflow-hidden"
+                style={{ height: '35%' }}
+              >
+                <div
+                  class={cn(
+                    'h-full min-h-0 overflow-hidden',
+                    showFiltersPanel() ? 'pointer-events-auto' : 'pointer-events-none',
+                  )}
+                >
+                  <Show when={showFiltersPanel()}>{renderFilterPanel('h-full')}</Show>
                 </div>
 
-                <div class={cn('h-full min-h-0 overflow-hidden', hasGridDetail() ? 'pointer-events-auto' : 'pointer-events-none')}>
+                <div
+                  class={cn(
+                    'h-full min-h-0 overflow-hidden',
+                    hasGridDetail() ? 'pointer-events-auto' : 'pointer-events-none',
+                  )}
+                >
                   <Show when={hasGridDetail()}>
                     <div class="grid-panel-glow border border-border rounded-lg bg-bg-subtle h-full shadow-2xl overflow-hidden">
                       {renderDetailPanelContent()}
@@ -1742,19 +1926,17 @@ export function LeaderGridOverlay() {
                 <div />
               </div>
 
-              <div class="flex-1 min-h-0">
-                {renderGridPanel('h-full')}
-              </div>
+              <div class="flex-1 min-h-0">{renderGridPanel('h-full')}</div>
             </div>
           </div>
         </Show>
       </div>
 
       {/* Hover tooltip */}
-      <Show when={hoverTooltip()}>
+      <Show when={visibleHoverTooltip()}>
         {tooltip => (
           <div
-            ref={(el) => {
+            ref={el => {
               tooltipRef = el
             }}
             role="tooltip"
@@ -1768,9 +1950,7 @@ export function LeaderGridOverlay() {
             <div class="text-[11px] text-fg-muted truncate">{tooltip().civ}</div>
             <Show when={tooltip().tags.length > 0}>
               <div class="mt-1 flex flex-wrap gap-1 max-w-56">
-                <For each={tooltip().tags}>
-                  {tag => <TagPill tag={tag} compact />}
-                </For>
+                <For each={tooltip().tags}>{tag => <TagPill tag={tag} compact />}</For>
               </div>
             </Show>
           </div>
@@ -1794,9 +1974,8 @@ function CivBlitzOptionCard(props: {
   const imageUrl = () => props.component?.iconUrl ?? props.component?.portraitUrl ?? null
   const label = () => props.component?.name ?? 'Unknown component'
   const isCivilizationIcon = () => props.category === 'civilizationAbility' && props.component?.iconUrl != null
-  const imageClass = () => props.component?.iconUrl
-    ? cn('object-contain p-1.5', isCivilizationIcon() && 'rounded-full')
-    : 'object-cover'
+  const imageClass = () =>
+    props.component?.iconUrl ? cn('object-contain p-1.5', isCivilizationIcon() && 'rounded-full') : 'object-cover'
   const handleHoverMove = (event: MouseEvent) => {
     if (!props.component) return
     props.onHoverMove(props.component, event.clientX, event.clientY)
@@ -1822,7 +2001,7 @@ function CivBlitzOptionCard(props: {
       onContextMenu={handleContextMenu}
       onMouseEnter={handleHoverMove}
       onMouseMove={handleHoverMove}
-      onMouseLeave={props.onHoverLeave}
+      onMouseLeave={() => props.onHoverLeave?.()}
     >
       <div
         class={cn(
@@ -1836,16 +2015,22 @@ function CivBlitzOptionCard(props: {
 
           // Selected pick
           props.selected && 'ring-accent shadow-[0_0_10px_var(--accent-muted)]',
-          props.selected && 'group-hover:ring-accent group-hover:brightness-115 group-hover:shadow-[0_0_14px_var(--accent-muted)]',
+          props.selected &&
+            'group-hover:ring-accent group-hover:brightness-115 group-hover:shadow-[0_0_14px_var(--accent-muted)]',
         )}
       >
         <Show
           when={imageUrl()}
-          fallback={(
-            <div class={cn('bg-bg-subtle flex h-full w-full items-center justify-center rounded-full', props.picked && !props.selected && 'opacity-25')}>
+          fallback={
+            <div
+              class={cn(
+                'bg-bg-subtle flex h-full w-full items-center justify-center rounded-full',
+                props.picked && !props.selected && 'opacity-25',
+              )}
+            >
               <span class={cn('text-lg text-accent/40', CIV_BLITZ_CATEGORY_ICONS[props.category])} />
             </div>
-          )}
+          }
         >
           {url => (
             <img
@@ -1877,9 +2062,8 @@ function CivBlitzOptionListItem(props: {
   const label = () => props.component?.name ?? 'Unknown component'
   const subLabel = () => props.component?.civilization ?? CIV_BLITZ_CATEGORY_LABELS[props.category]
   const isCivilizationIcon = () => props.category === 'civilizationAbility' && props.component?.iconUrl != null
-  const imageClass = () => props.component?.iconUrl
-    ? cn('object-contain p-1', isCivilizationIcon() && 'rounded-full')
-    : 'object-cover'
+  const imageClass = () =>
+    props.component?.iconUrl ? cn('object-contain p-1', isCivilizationIcon() && 'rounded-full') : 'object-cover'
   const handleHoverMove = (event: MouseEvent) => {
     if (!props.component) return
     props.onHoverMove(props.component, event.clientX, event.clientY)
@@ -1910,12 +2094,21 @@ function CivBlitzOptionListItem(props: {
       onContextMenu={handleContextMenu}
       onMouseEnter={handleHoverMove}
       onMouseMove={handleHoverMove}
-      onMouseLeave={props.onHoverLeave}
+      onMouseLeave={() => props.onHoverLeave?.()}
     >
-      <div class={cn('shrink-0 h-7 w-7 rounded-full bg-bg-subtle relative overflow-hidden', props.picked && !props.selected && 'opacity-25')}>
+      <div
+        class={cn(
+          'shrink-0 h-7 w-7 rounded-full bg-bg-subtle relative overflow-hidden',
+          props.picked && !props.selected && 'opacity-25',
+        )}
+      >
         <Show
           when={imageUrl()}
-          fallback={<span class={cn('absolute inset-0 m-auto h-4 w-4 text-accent/40', CIV_BLITZ_CATEGORY_ICONS[props.category])} />}
+          fallback={
+            <span
+              class={cn('absolute inset-0 m-auto h-4 w-4 text-accent/40', CIV_BLITZ_CATEGORY_ICONS[props.category])}
+            />
+          }
         >
           {url => (
             <img
@@ -1929,8 +2122,26 @@ function CivBlitzOptionListItem(props: {
       </div>
 
       <span class="min-w-0 flex-1">
-        <span class={cn('block text-xs truncate transition-colors', props.selected ? 'text-accent group-hover:text-accent group-hover:drop-shadow-[0_0_4px_var(--accent)]' : props.picked ? 'text-fg-subtle/40' : 'text-fg-muted group-hover:text-fg')}>{label()}</span>
-        <span class={cn('block text-[10px] truncate', props.picked && !props.selected ? 'text-fg-subtle/40' : 'text-fg-subtle')}>{subLabel()}</span>
+        <span
+          class={cn(
+            'block text-xs truncate transition-colors',
+            props.selected
+              ? 'text-accent group-hover:text-accent group-hover:drop-shadow-[0_0_4px_var(--accent)]'
+              : props.picked
+                ? 'text-fg-subtle/40'
+                : 'text-fg-muted group-hover:text-fg',
+          )}
+        >
+          {label()}
+        </span>
+        <span
+          class={cn(
+            'block text-[10px] truncate',
+            props.picked && !props.selected ? 'text-fg-subtle/40' : 'text-fg-subtle',
+          )}
+        >
+          {subLabel()}
+        </span>
       </span>
     </button>
   )
@@ -1951,34 +2162,39 @@ function WideWangTranscriptBanner(props: {
       <div class={cn(isGrid() ? 'w-[4.5rem] shrink-0' : 'w-28 shrink-0')}>
         <Show
           when={isGrid()}
-          fallback={(
+          fallback={
             <RandomLeaderListItem
               class="w-28"
               disabled={!props.canUseRandom}
               active={props.randomSelected}
               accent={props.accent}
-              onClick={props.onRandomClick}
+              onClick={() => props.onRandomClick()}
             />
-          )}
+          }
         >
           <RandomLeaderCard
             class="w-full"
             disabled={!props.canUseRandom}
             active={props.randomSelected}
             accent={props.accent}
-            onClick={props.onRandomClick}
+            onClick={() => props.onRandomClick()}
           />
         </Show>
       </div>
 
       <div class={cn('min-w-0 flex flex-1 items-center', isGrid() ? 'min-h-[4.5rem] pr-2' : 'min-h-9')}>
-        <div class={cn('flex min-w-0 max-w-full flex-col gap-1.5 text-left justify-center', isGrid() ? 'mx-auto w-fit' : 'flex-1')}>
+        <div
+          class={cn(
+            'flex min-w-0 max-w-full flex-col gap-1.5 text-left justify-center',
+            isGrid() ? 'mx-auto w-fit' : 'flex-1',
+          )}
+        >
           <For each={WIDE_WANG_TRANSCRIPT}>
             {(line, index) => {
               const visible = () => props.visibleLineCount > index()
               return (
                 <p
-                  aria-hidden={!visible()}
+                  aria-hidden={visible() ? 'false' : 'true'}
                   class={cn(
                     'text-sm text-fg leading-relaxed font-medium',
                     visible() ? 'visible' : 'invisible',
@@ -1996,8 +2212,15 @@ function WideWangTranscriptBanner(props: {
   )
 }
 
-function RandomLeaderListItem(props: { class?: string, disabled: boolean, active: boolean, accent: 'gold' | 'red', neighborState?: LeaderListNeighborState, onClick: () => void }) {
-  const accentColor = () => props.accent === 'red' ? 'danger' : 'accent'
+function RandomLeaderListItem(props: {
+  class?: string
+  disabled: boolean
+  active: boolean
+  accent: 'gold' | 'red'
+  neighborState?: LeaderListNeighborState
+  onClick: () => void
+}) {
+  const accentColor = () => (props.accent === 'red' ? 'danger' : 'accent')
 
   return (
     <button
@@ -2030,13 +2253,20 @@ function RandomLeaderListItem(props: { class?: string, disabled: boolean, active
       >
         <span class="i-ph-dice-five-bold text-xs" />
       </div>
-      <span class={cn(
-        'text-xs font-semibold tracking-wide transition-colors flex-1 min-w-0',
-        props.disabled && 'text-fg-subtle/45',
-        !props.disabled && !props.active && 'text-fg-muted group-hover:text-fg',
-        !props.disabled && props.active && accentColor() === 'accent' && 'text-accent group-hover:text-accent group-hover:drop-shadow-[0_0_4px_var(--accent)]',
-        !props.disabled && props.active && accentColor() === 'danger' && 'text-danger group-hover:text-danger group-hover:drop-shadow-[0_0_4px_var(--danger)]',
-      )}
+      <span
+        class={cn(
+          'text-xs font-semibold tracking-wide transition-colors flex-1 min-w-0',
+          props.disabled && 'text-fg-subtle/45',
+          !props.disabled && !props.active && 'text-fg-muted group-hover:text-fg',
+          !props.disabled &&
+            props.active &&
+            accentColor() === 'accent' &&
+            'text-accent group-hover:text-accent group-hover:drop-shadow-[0_0_4px_var(--accent)]',
+          !props.disabled &&
+            props.active &&
+            accentColor() === 'danger' &&
+            'text-danger group-hover:text-danger group-hover:drop-shadow-[0_0_4px_var(--danger)]',
+        )}
       >
         Random
       </span>
@@ -2044,8 +2274,14 @@ function RandomLeaderListItem(props: { class?: string, disabled: boolean, active
   )
 }
 
-function RandomLeaderCard(props: { class?: string, disabled: boolean, active: boolean, accent: 'gold' | 'red', onClick: () => void }) {
-  const accentRing = () => props.accent === 'red' ? 'danger' : 'accent'
+function RandomLeaderCard(props: {
+  class?: string
+  disabled: boolean
+  active: boolean
+  accent: 'gold' | 'red'
+  onClick: () => void
+}) {
+  const accentRing = () => (props.accent === 'red' ? 'danger' : 'accent')
 
   return (
     <button
@@ -2053,9 +2289,7 @@ function RandomLeaderCard(props: { class?: string, disabled: boolean, active: bo
         props.class,
         'relative aspect-square p-0.5 group',
         'focus:outline-none',
-        props.disabled
-          ? 'cursor-default'
-          : 'cursor-pointer',
+        props.disabled ? 'cursor-default' : 'cursor-pointer',
       )}
       disabled={props.disabled}
       onClick={() => props.onClick()}
@@ -2070,14 +2304,28 @@ function RandomLeaderCard(props: { class?: string, disabled: boolean, active: bo
 
           // Default (not active, not disabled)
           !props.disabled && !props.active && 'bg-bg/60 text-fg-muted ring-border',
-          !props.disabled && !props.active && 'group-hover:ring-white/30 group-hover:brightness-115 group-hover:bg-bg-muted',
+          !props.disabled &&
+            !props.active &&
+            'group-hover:ring-white/30 group-hover:brightness-115 group-hover:bg-bg-muted',
 
           // Active
-          !props.disabled && props.active && accentRing() === 'accent' && 'ring-accent bg-accent/10 text-accent shadow-[0_0_10px_var(--accent-muted)]',
-          !props.disabled && props.active && accentRing() === 'accent' && 'group-hover:brightness-115 group-hover:shadow-[0_0_14px_var(--accent-muted)]',
+          !props.disabled &&
+            props.active &&
+            accentRing() === 'accent' &&
+            'ring-accent bg-accent/10 text-accent shadow-[0_0_10px_var(--accent-muted)]',
+          !props.disabled &&
+            props.active &&
+            accentRing() === 'accent' &&
+            'group-hover:brightness-115 group-hover:shadow-[0_0_14px_var(--accent-muted)]',
 
-          !props.disabled && props.active && accentRing() === 'danger' && 'ring-danger bg-danger/10 text-danger shadow-[0_0_10px_var(--danger-muted)]',
-          !props.disabled && props.active && accentRing() === 'danger' && 'group-hover:brightness-115 group-hover:shadow-[0_0_14px_var(--danger-muted)]',
+          !props.disabled &&
+            props.active &&
+            accentRing() === 'danger' &&
+            'ring-danger bg-danger/10 text-danger shadow-[0_0_10px_var(--danger-muted)]',
+          !props.disabled &&
+            props.active &&
+            accentRing() === 'danger' &&
+            'group-hover:brightness-115 group-hover:shadow-[0_0_14px_var(--danger-muted)]',
         )}
       >
         <span class="i-ph-dice-five-bold text-base" />
@@ -2110,9 +2358,10 @@ function sameCivIdList(a: string[], b: string[]): boolean {
   return true
 }
 
-function TagPill(props: { tag: string, compact?: boolean, active?: boolean }) {
+function TagPill(props: { tag: string; compact?: boolean; active?: boolean }) {
   const meta = () => getLeaderTagMeta(props.tag)
-  const iconUrl = () => resolveAssetUrl(meta().iconUrl ?? `/assets/bbg/icons/ICON_${meta().iconToken!.toUpperCase()}.webp`)
+  const iconUrl = () =>
+    resolveAssetUrl(meta().iconUrl ?? `/assets/bbg/icons/ICON_${meta().iconToken!.toUpperCase()}.webp`)
 
   return (
     <span
@@ -2128,20 +2377,17 @@ function TagPill(props: { tag: string, compact?: boolean, active?: boolean }) {
       }}
     >
       <Show when={meta().showIcon}>
-        <img
-          src={iconUrl()}
-          alt={meta().label}
-          class={cn(props.compact ? 'h-3 w-3' : 'h-3.5 w-3.5')}
-        />
+        <img src={iconUrl()} alt={meta().label} class={cn(props.compact ? 'h-3 w-3' : 'h-3.5 w-3.5')} />
       </Show>
       <span>{meta().label}</span>
     </span>
   )
 }
 
-function FilterTagButton(props: { tag: string, active: boolean, onClick: () => void }) {
+function FilterTagButton(props: { tag: string; active: boolean; onClick: () => void }) {
   const meta = () => getLeaderTagMeta(props.tag)
-  const iconUrl = () => resolveAssetUrl(meta().iconUrl ?? `/assets/bbg/icons/ICON_${meta().iconToken!.toUpperCase()}.webp`)
+  const iconUrl = () =>
+    resolveAssetUrl(meta().iconUrl ?? `/assets/bbg/icons/ICON_${meta().iconToken!.toUpperCase()}.webp`)
 
   return (
     <button
@@ -2156,11 +2402,7 @@ function FilterTagButton(props: { tag: string, active: boolean, onClick: () => v
     >
       <div class="bg-white/0 transition-colors inset-0 absolute group-hover:bg-white/8" />
       <Show when={meta().showIcon}>
-        <img
-          src={iconUrl()}
-          alt={meta().label}
-          class="h-3.5 w-3.5 relative"
-        />
+        <img src={iconUrl()} alt={meta().label} class="h-3.5 w-3.5 relative" />
       </Show>
       <span class="relative">{meta().label}</span>
     </button>

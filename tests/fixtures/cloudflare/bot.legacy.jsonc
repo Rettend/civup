@@ -1,0 +1,102 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "civup-bot",
+  "account_id": "33333333333333333333333333333333",
+  "main": "src/index.ts",
+  "keep_vars": true,
+  "compatibility_date": "2025-02-19",
+  "compatibility_flags": ["nodejs_compat"],
+  "rules": [
+    {
+      "type": "Data",
+      "globs": ["**/*.woff2"],
+      "fallthrough": false
+    }
+  ],
+
+  "vars": {
+    "ACTIVITY_PUBLIC_ORIGIN": "https://activity.example.invalid",
+    "ALLOWED_DISCORD_GUILD_ID": "4444444444444444444",
+    "DISCORD_APPLICATION_ID": "3333333333333333333",
+    "DISCORD_PUBLIC_KEY": "0000000000000000000000000000000000000000000000000000000000000000",
+    "ENABLE_DEBUG_LOBBY_FILL": "1"
+  },
+
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "Activity",
+        "class_name": "Activity"
+      },
+      {
+        "name": "SessionDO",
+        "class_name": "SessionDO"
+      },
+      {
+        "name": "MaintenanceDO",
+        "class_name": "MaintenanceDO"
+      },
+      {
+        "name": "MatchVoiceCoordinator",
+        "class_name": "MatchVoiceCoordinator"
+      }
+    ]
+  },
+
+  "migrations": [
+    {
+      "tag": "v3",
+      "new_sqlite_classes": ["SessionDO"]
+    },
+    {
+      "tag": "v4",
+      "new_sqlite_classes": ["Activity"]
+    },
+    {
+      "tag": "v5",
+      "new_sqlite_classes": ["MaintenanceDO"]
+    },
+    {
+      "tag": "v6",
+      "new_sqlite_classes": ["MatchVoiceCoordinator"]
+    }
+  ],
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "civup",
+      "database_id": "33333333-3333-4333-8333-333333333333",
+      "migrations_dir": "../../packages/db/migrations"
+    }
+  ],
+
+  "kv_namespaces": [
+    {
+      "binding": "KV",
+      "id": "55555555555555555555555555555555"
+    }
+  ],
+
+  "r2_buckets": [
+    {
+      "binding": "AUTOSAVE_UPLOADS",
+      "bucket_name": "example-autosave-uploads"
+    }
+  ],
+
+  "triggers": {
+    "crons": [
+      "0 * * * *", // every hour
+      "*/15 * * * *", // every 15 minutes
+      "*/5 * * * *" // every 5 minutes
+    ]
+  },
+
+  "observability": {
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true
+    }
+  }
+}

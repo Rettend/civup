@@ -1,92 +1,169 @@
 import { expect, test } from 'bun:test'
-import { addQualityResult, ageQualityEvidence, nextOverallRankChangeAt, ONE_DIVISION_RANK_POLICY_VERSION, OVERALL_RANK_POLICY_VERSION, QUALITY_HALF_LIFE_MS, resolveOverallRank } from '../src/overall-rank.ts'
+import {
+  isOverallRankPolicyVersion,
+  OVERALL_RANK_POLICY_VERSION,
+  resolveModeRank,
+  resolveOverallRank,
+  summarizeRankProof,
+  type RankProofGame,
+} from '../src/overall-rank.ts'
 
-const empty = { at: 0, effectiveGames: 0, highRankWins: 0, eliteWins: 0 }
-const base = { recent: empty, lifetimeEliteWins: 5, lifetimeHighRankWins: 20, now: 0 }
+test('the overall rank is the natural rank of the best mode, with no uplift', () => {
+  const result = resolveOverallRank({
+    modes: [
+      { mode: 'duel', rating: 1102, effectiveGames: 64, proof: null },
+      { mode: 'duo', rating: 700, effectiveGames: 20, proof: null },
+      { mode: 'squad', rating: 1199, effectiveGames: 64, proof: null },
+    ],
+  })
+  expect(result).toEqual({
+    policyVersion: OVERALL_RANK_POLICY_VERSION,
+    band: expect.objectContaining({ minimum: 1100 }),
+    sourceMode: 'squad',
+    overallRating: null,
+  })
+})
 
-test('v2 caps earned bonuses at one step including missing intermediate gates, and reserves the top tier for a qualifying mode', () => {
-  const rich = { at: 0, effectiveGames: 100, highRankWins: 50, eliteWins: 20 }
-  for (const [rating, expected] of [[700, 800], [800, 900], [1000, 1100], [1100, 1200], [1200, 1300], [1300, 1400], [1400, 1400], [1600, 1500]]) {
-    const result = resolveOverallRank({ ...base, policyVersion: ONE_DIVISION_RANK_POLICY_VERSION, recent: rich,
-      modes: [{ mode: 'duel', rating: rating!, effectiveGames: 50 }, { mode: 'squad', rating: 500, effectiveGames: 50 }] })
-    expect(result.band?.minimum).toBe(expected!)
-    expect(result.qualityUplift).toBeLessThanOrEqual(1)
-    expect(result.overallRating).toBe(rating === 1600 ? 1600 : null)
-  }
-  const elite = resolveOverallRank({ ...base, policyVersion: ONE_DIVISION_RANK_POLICY_VERSION, modes: [
-    { mode: 'duel', rating: 1600, effectiveGames: 50 }, { mode: 'squad', rating: 1640, effectiveGames: 50 }, { mode: 'ffa', rating: 1800, effectiveGames: 3 } ] })
+test.each([
+  [3, null],
+  [4, 800],
+  [5, 800],
+  [6, 1100],
+  [15, 1100],
+  [16, 1400],
+  [17, 1400],
+  [18, 1500],
+])('a mode with %i effective games counts only up to the highest band those games allow', (effectiveGames, minimum) => {
+  const result = resolveOverallRank({ modes: [{ mode: 'duel', rating: 1600, effectiveGames, proof: null }] })
+  expect(result.band?.minimum ?? null).toBe(minimum)
+  expect(result.overallRating ?? null).toBe(minimum === 1500 ? 1600 : null)
+})
+
+test('a mode with too few games cannot beat a lower mode that has enough', () => {
+  const result = resolveOverallRank({
+    modes: [
+      { mode: 'squad', rating: 1437, effectiveGames: 150, proof: null },
+      { mode: 'ffa', rating: 1600, effectiveGames: 3, proof: null },
+    ],
+  })
+  expect(result.band?.minimum).toBe(1400)
+  expect(result.sourceMode).toBe('squad')
+  expect(resolveOverallRank({ modes: [{ mode: 'duel', rating: 1500, effectiveGames: 3, proof: null }] })).toEqual({
+    policyVersion: OVERALL_RANK_POLICY_VERSION,
+    band: null,
+    sourceMode: null,
+  })
+})
+
+test('ties use the higher rating, then the mode name, and the top band reports that rating', () => {
+  const elite = resolveOverallRank({
+    modes: [
+      { mode: 'duel', rating: 1600, effectiveGames: 50, proof: null },
+      { mode: 'squad', rating: 1640, effectiveGames: 18, proof: null },
+      { mode: 'ffa', rating: 1800, effectiveGames: 3, proof: null },
+    ],
+  })
   expect(elite.band?.minimum).toBe(1500)
   expect(elite.overallRating).toBe(1640)
   expect(elite.sourceMode).toBe('squad')
+  expect(
+    resolveOverallRank({
+      modes: [
+        { mode: 'squad', rating: 1000, effectiveGames: 20, proof: null },
+        { mode: 'duo', rating: 1000, effectiveGames: 20, proof: null },
+      ],
+    }).sourceMode,
+  ).toBe('duo')
 })
 
-test('v2 remembers the evidence destination behind a capped award and expires only its bonus', () => {
-  const input = { ...base, policyVersion: ONE_DIVISION_RANK_POLICY_VERSION, modes: [{ mode: 'duel' as const, rating: 700, effectiveGames: 50 }],
-    recent: { at: 0, effectiveGames: 10, highRankWins: 2, eliteWins: 0 } }
-  const first = resolveOverallRank(input)
-  expect(first.band?.minimum).toBe(800)
-  expect(first.qualityMinimum).toBe(900)
-  const previous = { policyVersion: ONE_DIVISION_RANK_POLICY_VERSION, minimum: 800, qualityMinimum: first.qualityMinimum }
-  expect(resolveOverallRank({ ...input, previous, recent: { ...input.recent, highRankWins: 1.8 } }).band?.minimum).toBe(800)
-  const deadline = nextOverallRankChangeAt(first)!
-  expect(resolveOverallRank({ ...input, previous, now: deadline }).band?.minimum).toBe(700)
+test('duplicate modes and invalid game counts are rejected', () => {
+  const mode = { mode: 'duel' as const, rating: 1000, effectiveGames: 20, proof: null }
+  expect(() => resolveOverallRank({ modes: [mode, mode] })).toThrow('Duplicate')
+  expect(() => resolveOverallRank({ modes: [{ ...mode, effectiveGames: -1, proof: null }] })).toThrow('effective games')
 })
 
-test('quality deadlines cross the numerical tolerance and do not grant retention to staged candidates', () => {
-  const input = { ...base, modes: [{ mode: 'duel' as const, rating: 1100, effectiveGames: 50 }],
-    recent: { at: 0, effectiveGames: 12, highRankWins: 6, eliteWins: 1 } }
-  const result = resolveOverallRank(input)
-  expect(result.band?.minimum).toBe(1200)
-  const stagedDeadline = nextOverallRankChangeAt(result, false)!
-  const retainedDeadline = nextOverallRankChangeAt(result)!
-  expect(stagedDeadline).toBeLessThan(retainedDeadline)
-  expect(resolveOverallRank({ ...input, now: stagedDeadline }).band?.minimum).toBe(1100)
-  expect(resolveOverallRank({ ...input, now: retainedDeadline, previous: { policyVersion: OVERALL_RANK_POLICY_VERSION, minimum: 1200 } }).band?.minimum).toBe(1100)
-  expect(nextOverallRankChangeAt(resolveOverallRank({ ...input, recent: empty }))).toBeNull()
+test('policies and results saved under earlier versions are still accepted', () => {
+  for (const version of [
+    OVERALL_RANK_POLICY_VERSION,
+    'best-mode-v3',
+    'best-mode-one-division-v2',
+    'best-mode-quality-v1',
+  ])
+    expect(isOverallRankPolicyVersion(version)).toBe(true)
+  expect(OVERALL_RANK_POLICY_VERSION).toBe('recent-wins-v4')
+  for (const version of ['best-mode-v4', '', null, undefined]) expect(isOverallRankPolicyVersion(version)).toBe(false)
 })
 
-test('quality evidence ages independently of ordinary activity and caps a result to one source-weighted win', () => {
-  const first = addQualityResult(empty, { at: 0, effectiveGames: 0.5, highRankWins: 4, eliteWins: 2 })
-  expect(first).toEqual({ at: 0, effectiveGames: 0.5, highRankWins: 0.5, eliteWins: 0.5 })
-  const aged = ageQualityEvidence(first, QUALITY_HALF_LIFE_MS)
-  expect(aged.highRankWins).toBe(0.25)
-  const played = addQualityResult(aged, { at: QUALITY_HALF_LIFE_MS, effectiveGames: 1, highRankWins: 0, eliteWins: 0 })
-  expect(played.effectiveGames).toBe(1.25)
-  expect(played.highRankWins).toBe(0.25)
-  expect(() => ageQualityEvidence(played, 0)).toThrow('backwards')
+const loss: RankProofGame = { won: false, teamSize: 1, opponentRating: 1600 }
+const win = (opponentRating: number, teamSize = 1): RankProofGame => ({ won: true, teamSize, opponentRating })
+const games = (count: number, ...latest: RankProofGame[]) => [...Array(count - latest.length).fill(loss), ...latest]
+const held = (rating: number, history: RankProofGame[]) =>
+  resolveModeRank({ rating, effectiveGames: 100, proof: summarizeRankProof(history) })
+
+test('wins count 1 / team size, by the strongest opponent, within the latest 30 games', () => {
+  expect(summarizeRankProof([win(1500, 4), win(1300, 2), win(950), win(800), { ...win(1600), won: false }])).toEqual({
+    seasonGames: 5,
+    tier1: 0.25,
+    tier2: 0.75,
+    tier3: 1.75,
+  })
+  expect(summarizeRankProof([win(1600), ...games(30)]).tier1).toBe(0)
+  expect(summarizeRankProof([win(1600), ...games(29)]).tier1).toBe(1)
+  expect(summarizeRankProof([{ won: true, teamSize: 2, opponentRating: null }]).tier3).toBe(0)
+  expect(() => summarizeRankProof([win(1600, 0)])).toThrow('team size')
 })
 
-test('weak modes cannot lower a specialist, and unqualified modes cannot supply the base', () => {
-  const modes = [{ mode: 'squad' as const, rating: 1437, effectiveGames: 150 }]
-  const specialist = resolveOverallRank({ ...base, modes })
-  const mixed = resolveOverallRank({ ...base, modes: [...modes, { mode: 'duo', rating: 700, effectiveGames: 20 }, { mode: 'ffa', rating: 1600, effectiveGames: 3 }] })
-  expect(mixed.band).toEqual(specialist.band)
-  expect(mixed.sourceMode).toBe('squad')
-  expect(resolveOverallRank({ ...base, modes: [{ mode: 'duel', rating: 1500, effectiveGames: 3 }] }).band).toBeNull()
+test('Elite needs a full Elite win and otherwise stops at the top Legion division', () => {
+  expect(held(1600, games(12, win(1500)))).toEqual({ band: expect.objectContaining({ minimum: 1500 }), heldBy: null })
+  expect(held(1600, games(12, win(1300), win(1550, 4), win(1500, 4)))).toEqual({
+    band: expect.objectContaining({ minimum: 1400 }),
+    heldBy: 'tier1',
+  })
+  expect(held(1600, games(12, win(1500, 4), win(1500, 4), win(1500, 4), win(1500, 4))).heldBy).toBeNull()
+  // Strong wins also count toward the lower checks, which still apply.
+  expect(held(1600, games(12, win(1500, 4), win(1500, 4), win(1500, 4))).band?.minimum).toBe(1000)
 })
 
-test('additional evidence cannot increase the one-division award', () => {
-  const modes = [{ mode: 'duel' as const, rating: 1102, effectiveGames: 64 }]
-  expect(resolveOverallRank({ ...base, modes }).band?.minimum).toBe(1100)
-  const evidence = { at: 0, effectiveGames: 20, highRankWins: 6, eliteWins: 1 }
-  expect(resolveOverallRank({ ...base, modes, recent: evidence }).band?.minimum).toBe(1200)
-  expect(resolveOverallRank({ ...base, modes, recent: { ...evidence, highRankWins: 8, eliteWins: 2 } }).band?.minimum).toBe(1200)
-  expect(resolveOverallRank({ ...base, modes, recent: { ...evidence, highRankWins: 20, eliteWins: 20 } }).band?.minimum).toBe(1200)
+test('Legion and Gladiator unlock one division per third of a win', () => {
+  // A full Gladiator win keeps the Gladiator check from lowering the rank further.
+  const legion = (...wins: RankProofGame[]) => held(1450, games(20, win(1000), ...wins)).band?.minimum
+  expect(legion()).toBe(1100)
+  expect(legion(win(1200, 4))).toBe(1100)
+  expect(legion(win(1200, 4), win(1300, 4))).toBe(1200)
+  expect(legion(win(1200, 4), win(1300, 4), win(1500, 4))).toBe(1300)
+  expect(legion(win(1200, 2), win(1200, 2))).toBe(1400)
+  expect(legion(win(1250))).toBe(1400)
+  // Gladiator wins also count toward the Gladiator check when the Legion check fails.
+  expect(held(1450, games(12, win(950)))).toEqual({ band: expect.objectContaining({ minimum: 1100 }), heldBy: 'tier2' })
+  expect(held(1450, games(12))).toEqual({ band: expect.objectContaining({ minimum: 800 }), heldBy: 'tier3' })
+  expect(held(1050, games(12, win(900, 2)))).toEqual({
+    band: expect.objectContaining({ minimum: 900 }),
+    heldBy: 'tier3',
+  })
 })
 
-test('quality retention has a buffer but old evidence eventually loses only the uplift', () => {
-  const input = { ...base, modes: [{ mode: 'squad' as const, rating: 1100, effectiveGames: 100 }], recent: { at: 0, effectiveGames: 12, highRankWins: 5, eliteWins: 1 },
-    previous: { policyVersion: OVERALL_RANK_POLICY_VERSION, minimum: 1200 } }
-  expect(resolveOverallRank(input).band?.minimum).toBe(1200)
-  expect(resolveOverallRank({ ...input, previous: null }).band?.minimum).toBe(1100)
-  expect(resolveOverallRank({ ...input, now: QUALITY_HALF_LIFE_MS * 4 }).band?.minimum).toBe(1100)
+test('the check waits for 10 games this season and never raises a rank', () => {
+  expect(held(1600, games(9)).band?.minimum).toBe(1500)
+  expect(held(1600, games(10)).band?.minimum).toBe(800)
+  expect(held(1250, games(10, win(1200, 2), win(1200, 2), win(1200, 2))).band?.minimum).toBe(1200)
+  expect(held(700, games(10))).toEqual({ band: expect.objectContaining({ minimum: 700 }), heldBy: null })
+  expect(
+    resolveModeRank({ rating: 1600, effectiveGames: 10, proof: summarizeRankProof(games(10)) }).band?.minimum,
+  ).toBe(800)
 })
 
-test('the highest tier needs a natural qualifying mode even with abundant recent evidence', () => {
-  const modes = [{ mode: 'duel' as const, rating: 1400, effectiveGames: 17 }]
-  const recent = { at: 0, effectiveGames: 30, highRankWins: 20, eliteWins: 5 }
-  expect(resolveOverallRank({ ...base, modes, recent }).band?.minimum).toBe(1400)
-  expect(resolveOverallRank({ ...base, modes: [{ ...modes[0]!, effectiveGames: 18 }], recent }).band?.minimum).toBe(1400)
-  expect(resolveOverallRank({ ...base, modes: [{ ...modes[0]!, rating: 1500, effectiveGames: 18 }], recent }).band?.minimum).toBe(1500)
-  expect(resolveOverallRank({ ...base, modes: [{ ...modes[0]!, effectiveGames: 18 }], recent: { ...recent, eliteWins: 0 } }).band?.minimum).toBe(1400)
+test('the overall rank uses each mode after its recent-wins check', () => {
+  const result = resolveOverallRank({
+    modes: [
+      { mode: 'squad', rating: 1589, effectiveGames: 51, proof: summarizeRankProof(games(34, win(1250, 4))) },
+      {
+        mode: 'duo',
+        rating: 1048,
+        effectiveGames: 38,
+        proof: summarizeRankProof(games(20, win(1000, 2), win(950, 2))),
+      },
+    ],
+  })
+  expect(result.band?.minimum).toBe(1000)
+  expect(result.sourceMode).toBe('duo')
 })

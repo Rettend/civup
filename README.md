@@ -1,191 +1,122 @@
 # CivUp
 
-CivUp is a Civ VI draft bot with a Discord Activity. The bot and Activity are separate Cloudflare Workers.
+CivUp runs Civilization VI lobbies, drafts and rated matches. The Discord bot handles commands, results and ratings. The Discord Activity and browser share a web client. The Windows app adds local recordings, game analysis and an in-game pace overlay. The bot and Activity run as separate Cloudflare Workers.
 
-This page is the setup guide. See the [Manual](MANUAL.md) for features and the [player guide](GUIDE.md) for everyday use.
+See the [player guide](GUIDE.md), [server manual](MANUAL.md) and [autosave analyzer guide](packages/civup-analyzer/guide.md).
 
-## What you need
+## Install
 
-- [Bun](https://bun.sh/)
-- a Cloudflare account
-- `cloudflared` for local tunnels
-- two Discord apps: one for development and one for production
+Use [Bun](https://bun.sh/) 1.4.4 and Node.js 24.21.0. Run commands from the repository root. Bun installs dependencies and runs scripts. Vite+ and the Cloudflare tools use Node 24.
 
-No privileged Discord Gateway intents are needed.
-
-## Discord apps
-
-Do this once for each Discord app.
-
-1. Under **General Information**, copy the **Application ID** and **Public Key**. Copy the token from **Bot** and the client secret from **OAuth2**.
-2. Under **Installation**, enable **Guild Install** under **Installation Contexts**. **User Install** is optional. Select **Discord Provided Link**, then add the `applications.commands` and `bot` scopes under **Default Install Settings** > **Guild Install**.
-3. In the Guild Install bot permissions, select View Channels, Send Messages, Embed Links, Attach Files, and Manage Roles.
-4. After installing it, keep the CivUp bot role above every role it manages.
-5. Under **Activities** > **Settings**, turn on **Enable Activities** and select **Supported Platforms** > **Web**. Keep Discord's global **Launch** command.
-6. Under **OAuth2** > **Redirects**, add the Activity origin itself and `<activity origin>/api/auth/discord/callback`.
-7. Under **Activities** > **URL Mappings**, add prefix `/` with the Activity hostname as its target. The target must omit `https://`.
-
-Use the development app only with local tunnels. Use the production app only with deployed Workers.
-
-## Local setup
-
-1. Install dependencies and copy the examples.
-
-   ```bash
-   bun install
-   cp cloudflared.dev.example.yml cloudflared.dev.yml
-   cp apps/bot/.dev.vars.example apps/bot/.dev.vars
-   cp apps/activity/.dev.vars.example apps/activity/.dev.vars
-   ```
-
-2. Generate one shared secret and put it in both `.dev.vars` files as `CIVUP_SECRET`.
-
-   ```bash
-   bunx @rttnd/gau secret
-   ```
-
-   Put the development app's public values and bot token in the bot file. Put its client ID and client secret in the Activity file. Both files need the same guild ID and Activity tunnel origin.
-
-3. Create the tunnel, route your two development hostnames to it, and fill `cloudflared.dev.yml`.
-
-   ```bash
-   cloudflared tunnel create civup-dev
-   cloudflared tunnel route dns civup-dev bot-dev.example.com
-   cloudflared tunnel route dns civup-dev activity-dev.example.com
-   ```
-
-   The bot hostname goes to port 8787 and the Activity hostname to 5173. Add your Activity hostname to `server.allowedHosts` in `apps/activity/vite.config.ts`.
-
-4. Create the local database schema.
-
-   ```bash
-   bun run bot:l:migrate
-   ```
-
-   Local D1, KV, R2, and Durable Objects are created by Wrangler. They do not need remote resources.
-
-5. Start the bot, Activity, and tunnel before saving the Discord endpoint.
-
-   ```bash
-   bun run dev:new
-   ```
-
-6. In the development Discord app, set the Interactions Endpoint URL to the bot tunnel URL. Add the Activity tunnel origin and callback under **OAuth2** > **Redirects**, then map `/` under **Activities** > **URL Mappings** to the Activity tunnel hostname without `https://`.
-7. Install the development app in the configured server, then register its guild commands.
-
-   ```bash
-   bun run bot:register
-   ```
-
-8. Try `/ping`, `/admin health`, and the Launch command.
-
-`bun run dev` reuses the last Activity build. `bun run dev:live` uses Vite live mode.
-
-## Production setup
-
-### 1. Fill public config
-
-Pick the Cloudflare account first. Confirm it with `bunx wrangler whoami`, then fill both standard Wrangler files:
-
-- `apps/bot/wrangler.jsonc`
-- `apps/activity/wrangler.json`
-
-The account ID, guild ID, and Activity origin must match. The Activity `DISCORD_CLIENT_ID` and bot `DISCORD_APPLICATION_ID` must be the production app ID, and the bot `DISCORD_PUBLIC_KEY` must be that app's 64-character public key.
-
-Find or change the account's `workers.dev` subdomain on the Cloudflare **Workers & Pages** page under **Your subdomain**. With the checked-in Worker names, the Activity origin is `https://civup-activity.<account subdomain>.workers.dev`.
-
-Keep the Activity `BOT` service binding pointed at the bot Worker's `name`. Activity-to-bot traffic uses this binding; Discord interactions still use the bot Worker's public URL.
-
-### 2. Create Cloudflare storage
-
-Create D1 and KV once, after selecting the right account.
-
-```bash
-bun run bot:d1:create
-bun run bot:kv:create
+```sh
+bun install --frozen-lockfile
 ```
 
-Autosave uploads are optional. To enable this niche feature, keep the `AUTOSAVE_UPLOADS` R2 binding and create its bucket once:
+To try the Windows app without a Discord app or Cloudflare account, skip to [Windows app](#windows-app).
 
-```bash
-bun run bot:r2:create
+## Configure a target
+
+Copy `config/cloudflare-targets.local.example.json` to `config/cloudflare-targets.local.json`. For local development, copy the `standard` entry to a new key named `development`. Replace the placeholders in the target you plan to use. The example is never loaded automatically.
+
+- Set `discord.applicationId`, `discord.publicKey` and `discord.guildId` to your Discord app ID, public key and server ID. Use a separate app for development.
+- Set `activityOrigin` to the Activity's HTTPS origin without a trailing slash. Set `botOrigin` to the bot's HTTPS origin if you run the analysis worker.
+- Set `accountId`, `d1` and `kv` for your Cloudflare account. For local storage only, use stable dummy IDs: 32 lowercase hex characters each for the account and KV, and a UUID for D1. Set `r2.name` for recording uploads or remove `r2`.
+- Keep the Worker names and bindings from the example. To fill test lobbies during development, set `ENABLE_DEBUG_LOBBY_FILL` to `"1"` in `bot.variables` of the `development` target. Never set it on a server with real players.
+
+Create `.local/secrets/development.env` with the bot token from **Bot** and the client secret from **OAuth2** in the [Discord Developer Portal](https://discord.com/developers/applications). Generate a different random value for each of the last three keys, for example by running `bunx @rttnd/gau secret` three times.
+
+```dotenv
+DISCORD_TOKEN=
+DISCORD_CLIENT_SECRET=
+CIVUP_SECRET=
+ACCOUNT_AUTH_SECRET=
+GAME_ANALYSIS_SECRET=
 ```
 
-Otherwise, remove the `r2_buckets` block. The rest of the bot works normally and `/admin health` reports only a warning. Durable Objects are created automatically when the bot Worker deploys.
+`GAME_ANALYSIS_SECRET` is optional for local development without uploaded recordings. Keep the local JSON and secret files out of Git. Local tools reject app-level `.env` and `.dev.vars` files. Use `CIVUP_LOCAL_TARGETS_FILE` for a different target file.
 
-### 3. Upload the small secret set
+### Discord settings
 
-Copy the examples without committing the copies.
+1. Enable **Guild Install** with the `applications.commands` and `bot` scopes. Give the bot View Channels, Send Messages, Embed Links, Attach Files and Manage Roles. Place its role above the roles it will manage.
+2. Enable Activities and the Web platform. Keep the global **Launch** command. Under **URL Mappings**, map `/` to the Activity hostname without `https://`.
+3. Under **OAuth2**, add the Activity origin and `<activityOrigin>/api/account/callback/discord` as redirects. For native Discord voice, also add `http://127.0.0.1/callback`. Keep the app confidential.
 
-```bash
-cp apps/bot/.prod.secrets.example apps/bot/.prod.secrets
-cp apps/activity/.prod.secrets.example apps/activity/.prod.secrets
+## Run locally
+
+Install `cloudflared` and sign in. Replace the example hostnames with two names in your Cloudflare zone.
+
+```sh
+cloudflared tunnel create civup-dev
+cloudflared tunnel route dns civup-dev bot-dev.example.com
+cloudflared tunnel route dns civup-dev activity-dev.example.com
 ```
 
-The bot Worker secrets are `DISCORD_TOKEN` and `CIVUP_SECRET`. Its file also contains the public `DISCORD_APPLICATION_ID` and `ALLOWED_DISCORD_GUILD_ID` values used by command registration; keep them in sync with `apps/bot/wrangler.jsonc`. Activity secrets are `DISCORD_CLIENT_SECRET` and `CIVUP_SECRET`. The sync commands filter these files to the actual Worker secrets, so public registration values are not uploaded over same-named Wrangler vars. Vite reads the browser client ID from `apps/activity/wrangler.json`. Generate `CIVUP_SECRET` with `bunx @rttnd/gau secret` and use the same value for both Workers.
+Copy `cloudflared.dev.example.yml` to `cloudflared.dev.yml`. Fill in the tunnel ID, credentials path and hostnames. Route the bot to port 8787 and the Activity to 5173. Use the Activity tunnel origin for `activityOrigin`.
 
-```bash
-bun run bot:secrets:prod
-bun run a:secrets:prod
+```sh
+bun scripts/cloudflare-admin.ts migrate --target development --local
+bun run dev:new --target development
 ```
 
-### 4. Deploy and connect Discord
+Set Discord's **Interactions Endpoint URL** to the bot tunnel URL. Install the app in your server and register the commands from a second terminal:
 
-For the first deployment, run:
-
-```bash
-bun run deploy:prod
+```sh
+bun scripts/cloudflare-admin.ts register --target development
 ```
 
-The command keeps the existing order: remote D1 migration, bot deploy, Activity build, then Activity deploy. Check the public Wrangler values before running it.
+Try `/ping`, `/admin health` and Launch. `bun run dev --target development` reuses the last Activity build. Use `dev:live` for live edits or add `--no-tunnel` if you run the tunnel separately. Local storage lives under `apps/bot/.wrangler/state`.
 
-After both URLs exist:
+## Windows app
 
-1. under **General Information**, set **Interactions Endpoint URL** to the bot Worker URL;
-2. under **OAuth2** > **Redirects**, add the Activity origin and browser callback;
-3. under **Activities** > **URL Mappings**, map `/` to the Activity hostname without `https://`;
-4. install the app in the configured server;
-5. register guild commands with `bun run bot:register:prod`.
+Install Rust 1.90 or later, the Visual Studio C++ build tools, the Windows SDK and WebView2. For an offline build, leave `CIVUP_TARGET` unset:
 
-For later releases, this does deploy plus registration:
+```powershell
+bun run desktop:build --offline
+```
 
-```bash
+For a connected build, start the services above or use an existing target. For example, in PowerShell:
+
+```powershell
+$env:CIVUP_TARGET = 'development'
+bun run --cwd apps/desktop dev --dev-app
+```
+
+To build an executable for the selected target, run `bun run desktop:build`. It defaults to `standard`. Add `--debug` for a debug build or `--dev-app` for a separate app with its own local data. Tauri prints the output path. Keep `civup-analysis.exe` alongside the app.
+
+Enable recording and choose save folders in Settings. Offline builds can record and analyze local games. Connected builds use the target's Activity origin. Account sign-in opens the system browser and stores credentials in Windows Credential Manager.
+
+Optional native settings go in `apps/desktop/desktop.local.json`. Set `devtools` to `true` for the inspector. For native voice on Windows x64 MSVC, set `discordSocial.sdkRoot` to the Discord Social SDK 1.10.19337 directory. Keep the copied DLL and its notices together. Keep updater signing keys outside the repository.
+
+Replay comparisons are optional for development. Builds read `benchmark-data.json`, `leader-stats-civgg.json`, `guide-data.json` and `win-calibration.json` from `.local/game-data/`. Without those files, the associated comparisons are unavailable. Tests and the gallery use synthetic games. Desktop release packaging requires all four files.
+
+## Deploy your own Workers
+
+Fill the `standard` target with your own production settings and create `.local/secrets/standard.env` with all five keys. Authenticate with `bunx cf auth login` and `bunx wrangler login`, or supply `CLOUDFLARE_API_TOKEN`. To create storage, run `bun run bot:d1:create`, `bun run bot:kv:create` and optionally `bun run bot:r2:create`. Copy the returned IDs into the target.
+
+```sh
+bun run secrets both --target standard --dry-run
+bun run secrets both --target standard
+bun run deploy:prod --print-commands
 bun run deploy:prod:full
 ```
 
-The registration script always requires a guild. It does not replace Discord's global Launch command.
+The full deployment migrates remote D1, deploys the bot and Activity, then registers server commands. `deploy:prod` skips registration. Deployments do not upload secrets. Update Discord's endpoint, redirects and URL mapping to match your deployed Workers. For uploaded game analysis, run `bun run bot:analysis --target standard --watch` on a machine that can process recordings.
 
-Browser access is optional. After its callback redirect exists, enable it with `/admin setup target:Browser Access value:on`. Keep the bot role above the zero-permission preference role it creates.
+## Checks and builds
 
-Smoke test `/ping`, `/admin health`, a Discord Activity launch, browser launch if enabled, and a saved-game upload if R2 is enabled.
-
-## Local commands
-
-```bash
-bun run dev:new
-bun run dev
-bun run dev:live
-bun run bot:l:migrate
-bun run bot:register
-bun run bot:kv:local
+```sh
+bun run check
+bun run lint
+bun run format:check
+bun run test
+bun scripts/cloudflare-worker.ts build bot --target development
+bun scripts/cloudflare-worker.ts build activity --target development
 ```
 
-## Local cron triggers
+Workspace checks and tests include Rust. Activity tests use Vite+/Vitest with the Solid compiler. From `apps/activity`, run `bun run gallery:build` followed by `bun run e2e` for browser tests with Microsoft Edge. Use `e2e:baselines` and `e2e:compare` on the same machine and Edge version for visual comparisons.
 
-Hourly cleanup:
+After editing `packages/i18n/messages`, run `bun run --filter @civup/i18n compile` and include the generated files.
 
-```bash
-curl.exe "http://127.0.0.1:8787/cdn-cgi/handler/scheduled?cron=0+%2A+%2A+%2A+%2A"
-```
+## License
 
-Leaderboard refresh every 15 minutes:
-
-```bash
-curl.exe "http://127.0.0.1:8787/cdn-cgi/handler/scheduled?cron=%2A%2F15+%2A+%2A+%2A+%2A"
-```
-
-Daily ranked-role sync at 00:00 UTC:
-
-```bash
-curl.exe "http://127.0.0.1:8787/cdn-cgi/handler/scheduled?cron=0+0+%2A+%2A+%2A"
-```
+See [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.txt) for the code, fonts, icons and other assets.

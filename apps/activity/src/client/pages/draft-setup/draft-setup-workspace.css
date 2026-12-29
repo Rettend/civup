@@ -1,0 +1,524 @@
+/* Every seat has the same height, whether it is empty, the host's, or has seat buttons. The padding leaves room for
+   the tallest content, the 24px seat buttons, so showing or hiding them never changes the height. */
+.draft-setup-seat {
+  min-height: 40px;
+  padding-block: 4px;
+}
+
+.draft-setup-drag-preview {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 100;
+  pointer-events: none;
+  opacity: 0.8;
+}
+
+.draft-setup-drag-preview .draft-setup-seat {
+  background: var(--bg-muted);
+  border-color: var(--accent);
+  box-shadow: 0 6px 16px rgb(0 0 0 / 35%);
+}
+
+/* Keep the tick beside the X on touch screens, including laptops with both inputs. */
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  .draft-setup-ready-swap [data-ready-mark] {
+    position: absolute;
+    pointer-events: none;
+  }
+
+  .draft-setup-ready-swap :is([data-ready-mark], button > span) {
+    transition:
+      opacity 70ms ease-out 70ms,
+      scale 70ms ease-out 70ms;
+  }
+
+  .draft-setup-ready-swap:is(:hover, :focus-within) [data-ready-mark],
+  .draft-setup-ready-swap:not(:hover, :focus-within) button > span {
+    opacity: 0;
+    scale: 0.6;
+    transition-delay: 0ms;
+  }
+}
+
+/* One label style for every setting, switch rows and fields alike. */
+.draft-setup-config-label,
+.draft-setup-config .civup-field-label {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+/* The scroll area clips anything outside it, so it keeps room for focus rings and lines its content up with the
+   panel heading through matching negative margins. The wider right side holds the scrollbar. */
+@media (min-width: 1024px) {
+  .draft-setup-config-fields {
+    margin: -6px -12px -6px -6px;
+    padding: 6px 16px 6px 6px;
+  }
+}
+
+.draft-setup-config-draft-mode {
+  text-transform: uppercase;
+}
+
+.draft-setup-workspace.draft-setup-shell {
+  height: auto;
+  min-height: 0;
+  overflow: visible;
+  background: transparent;
+}
+
+.draft-setup-workspace-header {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) 36px;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 0 0 16px;
+}
+
+.draft-setup-workspace-header .draft-setup-header-links {
+  position: static;
+  order: 3;
+}
+
+.draft-setup-workspace-header .draft-setup-header-steam {
+  position: static;
+  order: 1;
+}
+
+.draft-setup-workspace-header .draft-setup-heading {
+  order: 2;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.draft-setup-workspace-header .draft-setup-heading > :first-child,
+.draft-setup-workspace-header .draft-setup-heading > :last-child {
+  display: none;
+}
+
+.draft-setup-workspace-header .draft-setup-lobby-rank {
+  position: static;
+  margin: 4px 0;
+  transform: none;
+}
+
+.draft-setup-workspace .draft-setup-workspace-content {
+  max-width: none;
+  padding: 16px 0 16px 16px;
+  gap: 16px;
+  overflow: visible;
+}
+
+.draft-setup-workspace .draft-setup-workspace-grid {
+  grid-template-columns: minmax(0, 1fr) 320px;
+  grid-template-rows: auto;
+  overflow: visible;
+  align-items: start;
+}
+
+.draft-setup-workspace .draft-setup-roster {
+  padding: 16px 12px;
+  height: auto;
+  overflow: visible;
+}
+
+.draft-setup-workspace .draft-setup-roster-seats {
+  overflow: visible;
+  padding-right: 0;
+}
+
+.draft-setup-workspace .draft-setup-settings-column {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  overflow: visible;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background: var(--bg-subtle);
+}
+
+.draft-setup-workspace .draft-setup-settings-column > .match-settings,
+.draft-setup-workspace .draft-setup-config {
+  margin: 0;
+  padding: 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  height: auto;
+  overflow: visible;
+}
+
+.draft-setup-workspace .draft-setup-settings-column > :not(:first-child) {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.draft-setup-workspace .draft-setup-config {
+  gap: 12px;
+}
+
+/* Two lines are always kept free for messages, so a message covers no setting and moves none. */
+.draft-setup-workspace .draft-setup-config {
+  padding-bottom: 4px;
+}
+
+.draft-setup-workspace .draft-setup-config > :last-child {
+  display: block;
+  min-height: 32px;
+  margin-top: -8px;
+}
+
+.draft-setup-workspace .draft-setup-config > :last-child span {
+  line-height: 16px;
+}
+
+.draft-setup-workspace .draft-setup-config-draft-mode {
+  text-transform: none;
+}
+
+.draft-setup-workspace .draft-setup-config-rows[data-mode='editable'] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 24px;
+}
+
+.draft-setup-workspace .draft-setup-config-rows[data-mode='editable'] > * {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.draft-setup-workspace .draft-setup-config-rows[data-mode='editable'] > [data-paired] {
+  grid-column: auto;
+  display: grid;
+  align-items: center;
+  position: relative;
+}
+
+/* Fields line up at the bottom when a long label wraps beside a short one. */
+.draft-setup-workspace [data-paired]:has(> .civup-field) {
+  align-self: end;
+}
+
+.draft-setup-workspace
+  :is([data-paired], [data-row='rankBounds'], [data-row='duplicateFactions'])
+  :is(.draft-setup-config-label, .civup-field-label) {
+  min-width: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.draft-setup-workspace [data-paired] .justify-between {
+  gap: 6px;
+}
+
+/* A line between two switches on one row, so each reads with its own label. */
+.draft-setup-workspace
+  .draft-setup-config-rows[data-mode='editable']
+  > :is([data-row='leaderDataVersion'], [data-row='hiddenDraft'], [data-row='redDeath'])[data-paired]::before {
+  content: '';
+  position: absolute;
+  inset: 2px auto 2px -12px;
+  width: 1px;
+  background: var(--border);
+}
+
+.draft-setup-workspace .draft-setup-config-rows[data-mode='editable'] > [data-row='redDeath'][data-paired]::before {
+  top: 11px;
+}
+
+/* One line across both columns sets CivBlitz and Red Death apart from the other rules. */
+.draft-setup-workspace
+  .draft-setup-config-rows[data-mode='editable']
+  > :is([data-row='civBlitz'], [data-row='redDeath']) {
+  margin-top: 1px;
+  padding-top: 9px;
+}
+
+.draft-setup-workspace [data-row='civBlitz'] > div {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.draft-setup-workspace [data-row='civBlitz']::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc(200% + 24px);
+  height: 1px;
+  background: var(--border-subtle);
+}
+
+.draft-setup-workspace [data-row='gameMode'] .civup-field {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  gap: 24px;
+}
+
+.draft-setup-workspace .draft-setup-config-rows[data-mode='readonly'] > div,
+.draft-setup-workspace .draft-setup-config-rows[data-mode='readonly'] > .draft-setup-config-row > div {
+  padding: 0;
+  background: transparent;
+  font-size: 13px;
+}
+
+.draft-setup-workspace [data-row='rankBounds']:has(> :nth-child(2)) {
+  display: grid;
+  gap: 8px;
+}
+
+.draft-setup-workspace .draft-setup-config-fields {
+  overflow: visible;
+  margin: 0;
+  padding: 0;
+}
+
+.draft-setup-workspace .draft-setup-workspace-actions {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.draft-setup-workspace .draft-setup-roster-footer {
+  margin-top: 16px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 16px;
+}
+
+.draft-setup-workspace .draft-setup-roster-footer .match-chat {
+  margin: 0;
+}
+
+/* Every seat has one height, whoever is on it, so the rows of both columns line up. */
+.draft-setup-workspace .draft-setup-seat {
+  container-type: inline-size;
+  height: 64px;
+  min-height: 0;
+  padding: 0 10px 0 12px;
+  gap: 10px;
+  border-color: var(--border-subtle);
+  border-radius: 9px;
+  background: var(--bg-muted);
+}
+
+.draft-setup-workspace .draft-setup-seat-anchor {
+  display: block;
+}
+
+.draft-setup-workspace .draft-setup-seat-avatar,
+.draft-setup-workspace .draft-setup-seat-avatar img {
+  width: 36px;
+  height: 36px;
+}
+
+.draft-setup-workspace .draft-setup-seat-avatar:not(:has(img)) {
+  border-radius: 50%;
+  background: rgb(255 255 255 / 5%);
+}
+
+.draft-setup-seat.border-dashed {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-muted));
+}
+
+.draft-setup-workspace .draft-setup-seat-actions {
+  opacity: 1;
+}
+
+.draft-setup-workspace .draft-setup-seat-name {
+  font-weight: 600;
+}
+
+.draft-setup-seat-line {
+  display: flex;
+  align-items: center;
+  height: 18px;
+  margin-top: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.draft-setup-seat-line.cu-scout-empty {
+  display: block;
+  line-height: 18px;
+}
+
+.draft-setup-seat-line .cu-scout-rank {
+  gap: 6px;
+}
+
+.draft-setup-seat-record {
+  flex: none;
+  width: 56px;
+}
+
+.draft-setup-seat-record .cu-record {
+  flex-direction: column-reverse;
+  align-items: flex-end;
+  gap: 1px;
+  display: flex;
+  line-height: 18px;
+}
+
+.draft-setup-seat-record .cu-record-rate {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.draft-setup-seat-leaders {
+  display: flex;
+  flex: none;
+  gap: 3px;
+  width: 78px;
+}
+
+.draft-setup-seat-slots {
+  display: grid;
+  flex: none;
+  grid-template-columns: 18px 24px 24px;
+  gap: 2px;
+}
+
+.draft-setup-seat-slots > span {
+  display: grid;
+  place-items: center end;
+  height: 24px;
+}
+
+/* A touch screen shows the ready tick beside the X. */
+@media not ((hover: hover) and (pointer: fine) and (not (any-pointer: coarse))) {
+  .draft-setup-seat-slots {
+    grid-template-columns: 18px 24px 52px;
+  }
+}
+
+/* What a narrow seat leaves out is in the player's card. */
+@container (max-width: 380px) {
+  .draft-setup-seat-leaders,
+  .draft-setup-seat-line .cu-rank-label {
+    display: none;
+  }
+}
+
+.cu-hover-card.draft-setup-player-card {
+  gap: 12px;
+  width: 320px;
+  max-width: calc(100vw - 16px);
+  overflow-y: auto;
+  border-radius: 12px;
+  background: var(--bg-subtle);
+}
+
+.draft-setup-player-more {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.draft-setup-player-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.draft-setup-player-row > :first-child,
+.draft-setup-player-note,
+.draft-setup-player-leaders li > :nth-child(2),
+.draft-setup-player-badges li > :last-child {
+  color: var(--fg-muted);
+}
+
+.draft-setup-player-more strong {
+  font-weight: 600;
+}
+
+.draft-setup-player-note {
+  text-align: right;
+}
+
+.draft-setup-player-rank {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.draft-setup-player-row .cu-form > span {
+  width: 12px;
+  height: 16px;
+}
+
+.draft-setup-player-leaders,
+.draft-setup-player-badges {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.draft-setup-player-leaders {
+  margin-top: 6px;
+}
+
+.draft-setup-player-leaders li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 44px;
+  align-items: center;
+  gap: 10px;
+  line-height: 16px;
+}
+
+.draft-setup-player-leaders a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.draft-setup-player-leaders a:focus-visible {
+  border-radius: 4px;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.draft-setup-player-leaders strong {
+  font-size: 13px;
+  text-align: right;
+}
+
+.draft-setup-player-badges {
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.draft-setup-player-badges li {
+  display: grid;
+  grid-template-columns: 14px auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+  line-height: 18px;
+}
+
+.draft-setup-player-badges .cu-badge-icon {
+  align-self: center;
+}
+
+.draft-setup-player-badges li > :last-child {
+  text-align: right;
+}
+
+@media (max-width: 1000px) {
+  .draft-setup-workspace .draft-setup-workspace-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .draft-setup-workspace .draft-setup-team-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

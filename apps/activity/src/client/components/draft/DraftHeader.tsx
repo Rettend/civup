@@ -1,6 +1,8 @@
+import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import { formatMapVoteResultLabel, formatMapVoteResultTitle, MAP_SCRIPT_BY_ID, MAP_TYPE_BY_ID } from '@civup/game'
-import { createEffect, createSignal, For, on, onCleanup, Show } from 'solid-js'
+import { t } from '~/client/client/i18n'
 import { cn } from '~/client/lib/css'
+import { teamIndexToken } from '~/client/lib/result-placements'
 import { getVisualSeatOrder } from '~/client/lib/seat-order'
 import {
   clearFfaPlacements,
@@ -35,31 +37,48 @@ import {
   userId,
 } from '~/client/stores'
 import { Button, HorizontalScroller } from '../ui'
+import { IconButton } from '../ui/IconButton'
+import { Tooltip } from '../ui/Tooltip'
 import { BanSquare } from './BanSquare'
-import { SteamLobbyButton } from './SteamLobbyButton'
+import { visibleDraftBans } from './draftAvailability'
+import { DraftCornerActions } from './DraftCornerActions'
 
 interface DraftHeaderProps {
+  presentation?: 'activity' | 'workspace'
+  resultMode?: boolean
   steamLobbyLink?: string | null
   onSaveSteamLink?: (link: string | null) => void
   savePending?: boolean
   onSwitchTarget?: () => void
-  reportResultStatus?: 'idle' | 'submitting' | 'done'
+  reportResultStatus?: 'idle' | 'checking' | 'submitting' | 'done'
+  /** Unranked games are reported without rating changes. */
+  unranked?: boolean
   onReportStarted?: (matchId: string) => void
-  onReportComplete?: (matchId: string) => void
+  onReportComplete?: (matchId: string, held?: boolean) => void
   onReportFailed?: (matchId: string) => void
 }
 
-type ResultStatus = 'idle' | 'submitting:result' | 'processing:result' | 'submitting:scrub' | 'submitting:revert' | 'done'
-type ResultNotice = { message: string, tone: 'info' | 'error' }
+type ResultStatus =
+  | 'idle'
+  | 'submitting:result'
+  | 'processing:result'
+  | 'submitting:scrub'
+  | 'submitting:revert'
+  | 'done'
+interface ResultNotice {
+  message: string
+  tone: 'info' | 'error'
+}
 
 /** Header bar: bans on left/right, phase label centered, timer with shrinking line */
 export function DraftHeader(props: DraftHeaderProps) {
   type DraftHostAction = 'scrub' | 'revert'
 
   const state = () => draftStore.state
-  const accent = () => isMapVotePhase() ? ('gold' as const) : phaseAccent()
-  const accentColor = () => isMapVotePhase() ? 'var(--accent)' : phaseAccentColor()
-  const headerBg = () => isComplete() ? 'bg-bg-subtle' : isMapVotePhase() ? 'bg-bg-subtle' : phaseHeaderBg()
+  const workspace = () => props.presentation === 'workspace'
+  const accent = () => (isMapVotePhase() ? ('gold' as const) : phaseAccent())
+  const accentColor = () => (isMapVotePhase() ? 'var(--accent)' : phaseAccentColor())
+  const headerBg = () => (isComplete() ? 'bg-bg-subtle' : isMapVotePhase() ? 'bg-bg-subtle' : phaseHeaderBg())
   const amHost = () => userId() === draftStore.hostId
   const isParticipant = () => {
     const uid = userId()
@@ -71,14 +90,16 @@ export function DraftHeader(props: DraftHeaderProps) {
   const [armedHostAction, setArmedHostAction] = createSignal<DraftHostAction | null>(null)
   const [pendingHostAction, setPendingHostAction] = createSignal<DraftHostAction | null>(null)
   let phaseFlashTimeout: ReturnType<typeof setTimeout> | null = null
-  let armedHostActionTimeout: ReturnType<typeof setTimeout> | null = null
 
-  const isTeamMode = () => state()?.seats.some(s => s.team != null) ?? false
-  const teamCount = () => new Set((state()?.seats ?? []).flatMap(seat => seat.team == null ? [] : [seat.team])).size
+  const teamIndices = createMemo(() =>
+    [...new Set((state()?.seats ?? []).flatMap(seat => (seat.team == null ? [] : [seat.team])))].sort((a, b) => a - b),
+  )
+  const teamCount = () => teamIndices().length
+  const isTeamMode = () => teamCount() > 0
   const isComplete = () => state()?.status === 'complete'
   const seatCount = () => state()?.seats.length ?? 0
 
-  const displayPhaseLabel = () => isMapVotePhase() ? 'MAP VOTING' : phaseLabel()
+  const displayPhaseLabel = () => (isMapVotePhase() ? 'MAP VOTING' : phaseLabel())
   const winningMapTypeOption = () => {
     const id = mapVoteWinningType()
     return id ? MAP_TYPE_BY_ID[id] : null
@@ -88,7 +109,8 @@ export function DraftHeader(props: DraftHeaderProps) {
     return id ? MAP_SCRIPT_BY_ID[id] : null
   }
   const hasWinningMap = () => winningMapTypeOption() != null && winningMapScriptOption() != null
-  const showWinningMapBadge = () => hasWinningMap() && !isMapVotePhase() && (state()?.status === 'active' || state()?.status === 'complete')
+  const showWinningMapBadge = () =>
+    hasWinningMap() && !isMapVotePhase() && (state()?.status === 'active' || state()?.status === 'complete')
   const showHostActions = () => amHost() && (state()?.status === 'active' || isMapVotePhase())
 
   const clearPhaseFlashTimeout = () => {
@@ -97,100 +119,99 @@ export function DraftHeader(props: DraftHeaderProps) {
     phaseFlashTimeout = null
   }
 
-  const clearArmedHostActionTimeout = () => {
-    if (armedHostActionTimeout == null) return
-    clearTimeout(armedHostActionTimeout)
-    armedHostActionTimeout = null
-  }
-
   const disarmHostAction = () => {
-    clearArmedHostActionTimeout()
     setArmedHostAction(null)
   }
+  createEffect(armedHostAction, action => {
+    if (!action) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') disarmHostAction()
+    }
+    // The mobile button's tooltip handles Escape during document capture.
+    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('blur', disarmHostAction)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('blur', disarmHostAction)
+    }
+  })
 
-  const armHostAction = (action: DraftHostAction) => {
-    clearArmedHostActionTimeout()
-    setArmedHostAction(action)
-    armedHostActionTimeout = setTimeout(() => {
-      setArmedHostAction(null)
-      armedHostActionTimeout = null
-    }, 4000)
-  }
-
-  const visibleBanSelections = () => {
+  const visibleBanSelections = createMemo(() => {
     const s = state()
-    return s ? [...s.bans, ...s.pendingBlindBans] : []
-  }
+    return s ? visibleDraftBans(s) : []
+  })
   const allBans = () => visibleBanSelections().map(b => b.civId)
-  const ffaSplitIndex = () => Math.ceil(allBans().length / 2)
-
-  /** Bans for team A or the first half of FFA bans. */
-  const leftBans = () => {
-    const s = state()
-    if (!s) return [] as string[]
-    if (isTeamMode()) return visibleBanSelections().filter(b => b.seatIndex === 0).map(b => b.civId)
-    return allBans().slice(0, ffaSplitIndex())
+  const teamBans = createMemo(() => {
+    const seats = state()?.seats ?? []
+    const groups = new Map<number, string[]>()
+    for (const ban of visibleBanSelections()) {
+      const team = seats[ban.seatIndex]?.team
+      if (team == null) continue
+      const bans = groups.get(team) ?? []
+      bans.push(ban.civId)
+      groups.set(team, bans)
+    }
+    return groups
+  })
+  const teamsOnSide = (side: 'left' | 'right') =>
+    teamIndices().filter((team, column) => column % 2 === (side === 'left' ? 0 : 1) && teamBans().has(team))
+  const ffaBansOnSide = (side: 'left' | 'right') => {
+    const bans = allBans()
+    const split = Math.ceil(bans.length / 2)
+    return side === 'left' ? bans.slice(0, split) : bans.slice(split)
   }
 
-  /** Bans for team B or the second half of FFA bans. */
-  const rightBans = () => {
-    const s = state()
-    if (!s) return [] as string[]
-    if (isTeamMode()) return visibleBanSelections().filter(b => b.seatIndex === 1).map(b => b.civId)
-    return allBans().slice(ffaSplitIndex())
-  }
-
-  const [remaining, setRemaining] = createSignal(0)
+  const [secondsLeft, setSecondsLeft] = createSignal(0)
   const timerEndsAt = () => {
     if (!isMapVotePhase()) return draftStore.timerEndsAt
     return mapVotePhase() === 'voting' ? mapVoteVotingEndsAt() : mapVoteRevealEndsAt()
   }
 
-  createEffect(() => {
-    const endsAt = timerEndsAt()
-    if (endsAt == null) {
-      setRemaining(0)
-      return
-    }
-    const nextEndsAt = endsAt
+  createEffect(
+    () => ({ endsAt: timerEndsAt(), now: draftNow() }),
+    ({ endsAt, now }) => {
+      if (endsAt == null) {
+        setSecondsLeft(0)
+        return
+      }
+      const nextEndsAt = endsAt
 
-    function tick() { setRemaining(Math.max(0, nextEndsAt - draftNow())) }
-    tick()
-    const interval = setInterval(tick, 100)
-    onCleanup(() => clearInterval(interval))
-  })
+      function tick() {
+        setSecondsLeft(Math.ceil(Math.max(0, nextEndsAt - draftNow()) / 1000))
+      }
+      setSecondsLeft(Math.ceil(Math.max(0, nextEndsAt - now) / 1000))
+      const interval = setInterval(tick, 100)
+      return () => clearInterval(interval)
+    },
+  )
 
-  const seconds = () => Math.ceil(remaining() / 1000)
   const duration = () => {
     if (!isMapVotePhase()) return currentStepDuration()
     return mapVotePhase() === 'voting' ? MAP_VOTE_VOTING_DURATION_SECONDS : MAP_VOTE_REVEAL_DURATION_SECONDS
   }
-  const progress = () => {
-    if (!timerEndsAt() || duration() <= 0) return 0
-    return Math.min(1, remaining() / (duration() * 1000))
-  }
 
   const usesDangerTimerState = () => !isMapVotePhase()
-  const isUrgent = () => usesDangerTimerState() && seconds() <= 10 && seconds() > 5
-  const isCritical = () => usesDangerTimerState() && seconds() <= 5 && seconds() > 0
-  const isExpired = () => timerEndsAt() != null && remaining() <= 0
+  const isUrgent = () => usesDangerTimerState() && secondsLeft() <= 10 && secondsLeft() > 5
+  const isCritical = () => usesDangerTimerState() && secondsLeft() <= 5 && secondsLeft() > 0
+  const isExpired = () => timerEndsAt() != null && secondsLeft() <= 0
 
   // Brief phase flash on ban/pick transitions
-  createEffect(on(accent, (next, prev) => {
-    const s = state()
-    if (!prev || prev === next || !s || s.status !== 'active') return
+  createEffect(
+    () => ({ accent: accent(), active: state()?.status === 'active' }),
+    (next, prev) => {
+      if (!prev || prev.accent === next.accent || !next.active) return
 
-    clearPhaseFlashTimeout()
-    setPhaseFlash(true)
-    phaseFlashTimeout = setTimeout(() => {
-      setPhaseFlash(false)
-      phaseFlashTimeout = null
-    }, 220)
-  }, { defer: true }))
+      clearPhaseFlashTimeout()
+      setPhaseFlash(true)
+      phaseFlashTimeout = setTimeout(() => {
+        setPhaseFlash(false)
+        phaseFlashTimeout = null
+      }, 220)
+    },
+  )
 
-  onCleanup(() => {
+  onSettled(() => () => {
     clearPhaseFlashTimeout()
-    clearArmedHostActionTimeout()
     setResultSelectionsLocked(false)
   })
 
@@ -199,53 +220,66 @@ export function DraftHeader(props: DraftHeaderProps) {
   const [resultNotice, setResultNotice] = createSignal<ResultNotice | null>(null)
   const visibleResultStatus = () => {
     if (props.reportResultStatus === 'done') return 'done'
-    if (props.reportResultStatus === 'submitting' && resultStatus() !== 'submitting:scrub' && resultStatus() !== 'submitting:revert' && resultStatus() !== 'processing:result') return 'submitting:result'
+    if (
+      props.reportResultStatus === 'submitting' &&
+      resultStatus() !== 'submitting:scrub' &&
+      resultStatus() !== 'submitting:revert' &&
+      resultStatus() !== 'processing:result'
+    )
+      return 'submitting:result'
     return resultStatus()
   }
   const resultLocked = () => visibleResultStatus() !== 'idle'
 
-  createEffect(() => {
-    setResultSelectionsLocked(resultLocked())
-    if (visibleResultStatus() === 'done') setResultNotice(null)
-  })
+  createEffect(
+    () => ({ locked: resultLocked(), status: visibleResultStatus() }),
+    ({ locked, status }) => {
+      setResultSelectionsLocked(locked)
+      if (status === 'done') setResultNotice(null)
+    },
+  )
 
-  let lastResultMatchId = state()?.matchId ?? null
-  createEffect(() => {
-    const matchId = state()?.matchId ?? null
-    if (matchId === lastResultMatchId) return
-    lastResultMatchId = matchId
-    setResultStatus('idle')
-    setResultNotice(null)
-    setPendingHostAction(null)
-    clearResultSelections()
-    clearHiddenDraftLeaderSelections()
-    disarmHostAction()
-  })
+  let lastResultMatchId = untrack(() => state()?.matchId ?? null)
+  createEffect(
+    () => state()?.matchId ?? null,
+    matchId => {
+      if (matchId === lastResultMatchId) return
+      lastResultMatchId = matchId
+      setResultStatus('idle')
+      setResultNotice(null)
+      setPendingHostAction(null)
+      clearResultSelections()
+      clearHiddenDraftLeaderSelections()
+      disarmHostAction()
+    },
+  )
 
   let hasTrackedResultStatus = false
-  let lastDraftStatus = state()?.status
-  createEffect(() => {
-    const status = state()?.status
-    if (hasTrackedResultStatus && status === lastDraftStatus) return
-    hasTrackedResultStatus = true
-    lastDraftStatus = status
-    if (status === 'complete') return
-    setResultStatus('idle')
-    setResultNotice(null)
-    setPendingHostAction(null)
-    clearResultSelections()
-    clearHiddenDraftLeaderSelections()
-  })
+  let lastDraftStatus = untrack(() => state()?.status)
+  createEffect(
+    () => state()?.status,
+    status => {
+      if (hasTrackedResultStatus && status === lastDraftStatus) return
+      hasTrackedResultStatus = true
+      lastDraftStatus = status
+      if (status === 'complete') return
+      setResultStatus('idle')
+      setResultNotice(null)
+      setPendingHostAction(null)
+      clearResultSelections()
+      clearHiddenDraftLeaderSelections()
+    },
+  )
 
-  createEffect(on(
-    () => `${state()?.status ?? 'none'}:${state()?.currentStepIndex ?? -1}:${isMapVotePhase() ? mapVotePhase() : 'draft'}`,
-    () => disarmHostAction(),
-    { defer: true },
-  ))
+  const handleReportSuccess = (matchId: string, held?: boolean) => {
+    setResultStatus(held && props.onReportComplete ? 'idle' : 'done')
+    setResultNotice(null)
+    props.onReportComplete?.(matchId, held)
+  }
 
   const handleReportFailure = (
     matchId: string,
-    result: { error: string, reason?: 'processing' | 'finalizing' },
+    result: { error: string; reason?: 'processing' | 'finalizing' },
     clearSelectionsAfterFailure?: () => void,
   ) => {
     props.onReportFailed?.(matchId)
@@ -272,9 +306,7 @@ export function DraftHeader(props: DraftHeaderProps) {
     const teamToken = teamIndexToken(team)
     const res = await reportMatchResult(matchId, uid, teamToken, hiddenDraftLeaderAssignmentPayload())
     if (res.ok) {
-      setResultStatus('done')
-      setResultNotice(null)
-      props.onReportComplete?.(matchId)
+      handleReportSuccess(matchId, res.held)
       return
     }
     handleReportFailure(matchId, res)
@@ -293,9 +325,7 @@ export function DraftHeader(props: DraftHeaderProps) {
     const placements = order.map(teamIndexToken).join('\n')
     const res = await reportMatchResult(matchId, uid, placements, hiddenDraftLeaderAssignmentPayload())
     if (res.ok) {
-      setResultStatus('done')
-      setResultNotice(null)
-      props.onReportComplete?.(matchId)
+      handleReportSuccess(matchId, res.held)
       return
     }
 
@@ -315,11 +345,10 @@ export function DraftHeader(props: DraftHeaderProps) {
     const placements = order.map(idx => `<@${s.seats[idx]!.playerId}>`).join('\n')
     const res = await reportMatchResult(matchId, uid, placements, hiddenDraftLeaderAssignmentPayload())
     if (res.ok) {
-      setResultStatus('done')
-      setResultNotice(null)
-      props.onReportComplete?.(matchId)
+      handleReportSuccess(matchId, res.held)
+    } else {
+      handleReportFailure(matchId, res, clearFfaPlacements)
     }
-    else { handleReportFailure(matchId, res, clearFfaPlacements) }
   }
 
   const confirmResult = async () => {
@@ -353,29 +382,27 @@ export function DraftHeader(props: DraftHeaderProps) {
     if (sendScrub() === false) setPendingHostAction(null)
   }
 
-  const confirmCompleteScrub = () => {
-    if (!amHost() || !isComplete() || pendingHostAction() != null || resultLocked()) return
-    if (armedHostAction() !== 'scrub') {
-      armHostAction('scrub')
-      return
-    }
-
-    disarmHostAction()
-    void scrubMatch()
-  }
-
   const revertDraft = () => {
     const s = state()
-    if (!amHost() || !s || pendingHostAction() != null || resultLocked() || (s.status !== 'active' && !isMapVotePhase())) return
+    if (
+      !amHost() ||
+      !s ||
+      pendingHostAction() != null ||
+      resultLocked() ||
+      (s.status !== 'active' && !isMapVotePhase())
+    )
+      return
 
     setPendingHostAction('revert')
     if (sendRevert() === false) setPendingHostAction(null)
   }
 
-  const confirmHostAction = (action: DraftHostAction) => {
-    if (!canManageDraftPhase()) return
+  const confirmHostAction = (action: DraftHostAction, button: HTMLButtonElement) => {
+    const context = hostActionContext()
+    if (!context || (context === 'result' && action !== 'scrub')) return
     if (armedHostAction() !== action) {
-      armHostAction(action)
+      button.focus({ preventScroll: true })
+      setArmedHostAction(action)
       return
     }
 
@@ -399,10 +426,12 @@ export function DraftHeader(props: DraftHeaderProps) {
     const s = state()
     if (!isHiddenDraftComplete() || !s) return undefined
     const selections = hiddenDraftLeaderSelections()
-    return Object.fromEntries(getVisualSeatOrder(s.seats).map((seatIndex, selectionIndex) => [
-      s.seats[seatIndex]!.playerId,
-      selections[selectionIndex]!,
-    ]))
+    return Object.fromEntries(
+      getVisualSeatOrder(s.seats).map((seatIndex, selectionIndex) => [
+        s.seats[seatIndex]!.playerId,
+        selections[selectionIndex]!,
+      ]),
+    )
   }
   const resultSelectionReady = () => {
     if (!hiddenDraftLeaderSelectionReady()) return false
@@ -410,72 +439,80 @@ export function DraftHeader(props: DraftHeaderProps) {
     if (teamCount() > 2) return teamPlacementOrder().length === teamCount()
     return selectedWinningTeam() != null
   }
+  const canShowResultActions = () => isParticipant() && (!workspace() || props.resultMode)
+  const hostActionContext = createMemo(() => {
+    if (pendingHostAction() != null) return null
+    if (canManageDraftPhase()) return 'draft'
+    if (isComplete() && canShowResultActions() && canManageDraft() && props.reportResultStatus !== 'checking')
+      return 'result'
+    return null
+  })
+  createEffect(hostActionContext, disarmHostAction, { defer: true })
   const showMobileActionRow = () => {
     if (!isMobileLayout()) return false
     if (showHostActions()) return true
-    if (isComplete()) return isParticipant()
-    return false
+    return isComplete() && canShowResultActions()
   }
-  const showLeftNoBans = () => state()?.status !== 'waiting' && (isTeamMode() ? leftBans().length === 0 : allBans().length === 0)
-  const showRightNoBans = () => state()?.status !== 'waiting' && isTeamMode() && rightBans().length === 0
-  const hasSteamLobbyButton = () => true
+  const hasSteamLobbyButton = () => props.presentation !== 'workspace'
   const hasOverviewButton = () => Boolean(props.onSwitchTarget)
-  const rightHeaderButtonCount = () => Number(hasOverviewButton())
-  const mobileRailInsetCount = () => Number(hasSteamLobbyButton()) + rightHeaderButtonCount()
-  const desktopRightInsetClass = () => rightHeaderButtonCount() > 1 ? 'pr-24' : 'pr-12'
-
-  const renderOverviewButton = () => (
-    <Show when={props.onSwitchTarget}>
-      <button
-        type="button"
-        class="text-fg-muted border border-border rounded-md flex shrink-0 h-8 w-8 cursor-pointer transition-colors items-center justify-center hover:text-fg hover:bg-bg-muted"
-        title="Lobby Overview"
-        aria-label="Lobby Overview"
-        onClick={() => props.onSwitchTarget?.()}
-      >
-        <span class="i-ph-squares-four-bold text-sm" />
-      </button>
-    </Show>
-  )
-
-  const renderSteamLobbyButton = (sizeClass: string) => (
-    <SteamLobbyButton
-      steamLobbyLink={props.steamLobbyLink ?? null}
-      onSaveSteamLink={props.onSaveSteamLink}
-      savePending={props.savePending}
-      class={sizeClass}
-    />
-  )
+  // The rail stays centred, so it leaves room for a corner button on both sides.
+  const mobileRailInset = () => (hasSteamLobbyButton() || hasOverviewButton() ? '7rem' : '0rem')
 
   const confirmationHint = () => {
-    if (armedHostAction() === 'revert') return { line1: 'Revert will return everyone to the lobby.', line2: 'Click again to confirm.' }
-    if (armedHostAction() === 'scrub') return { line1: 'Scrub will cancel the draft completely.', line2: 'Click again to confirm.' }
+    if (workspace() && armedHostAction()) {
+      return {
+        line1: t(armedHostAction() === 'revert' ? 'match_workspace_return_confirm' : 'match_workspace_scrap_confirm'),
+        line2: t('match_workspace_click_confirm'),
+      }
+    }
+    if (armedHostAction() === 'revert')
+      return { line1: 'Revert will return everyone to the lobby.', line2: 'Click again to confirm.' }
+    if (armedHostAction() === 'scrub')
+      return { line1: 'Scrub will cancel the draft completely.', line2: 'Click again to confirm.' }
     return null
   }
 
-  function HostActionButton(props: { action: DraftHostAction, label: string, iconClass: string, iconOnly: boolean }) {
-    const loadingLabel = props.action === 'revert' ? 'Reverting' : 'Scrubbing'
+  function HostActionButton(props: { action: DraftHostAction; label: string; iconClass: string; iconOnly: boolean }) {
+    const loadingLabel = () =>
+      workspace()
+        ? t(props.action === 'revert' ? 'match_workspace_returning' : 'match_workspace_scrapping')
+        : props.action === 'revert'
+          ? 'Reverting'
+          : 'Scrubbing'
+    const pending = () => pendingHostAction() === props.action
+    const armed = () => armedHostAction() === props.action || pending()
+    const label = () => (pending() ? loadingLabel() : props.label)
+    const disabled = () => pendingHostAction() != null || !canManageDraftPhase()
 
     return (
-      <button
-        type="button"
-        class={cn(
-          'border rounded-full bg-bg-muted/30 cursor-pointer whitespace-nowrap transition-colors',
-          'disabled:opacity-50 disabled:pointer-events-none',
-          props.iconOnly ? 'flex h-9 w-9 items-center justify-center px-0 py-0 text-sm' : 'px-3 py-1.5 text-xs text-fg-muted',
-          armedHostAction() === props.action || pendingHostAction() === props.action
-            ? 'border-danger/70 bg-danger/20 text-danger hover:border-danger hover:bg-danger/25'
-            : 'border-border text-fg-muted hover:border-border-hover hover:bg-bg-muted/50',
-        )}
-        disabled={pendingHostAction() != null || !canManageDraftPhase()}
-        title={pendingHostAction() === props.action ? loadingLabel : props.label}
-        aria-label={pendingHostAction() === props.action ? loadingLabel : props.label}
-        onClick={() => confirmHostAction(props.action)}
+      <Show
+        when={props.iconOnly}
+        fallback={
+          <Button
+            size="sm"
+            variant={armed() ? 'danger' : 'secondary'}
+            disabled={disabled()}
+            aria-label={label()}
+            onBlur={disarmHostAction}
+            onClick={event => confirmHostAction(props.action, event.currentTarget)}
+          >
+            <span class={pending() ? 'i-gg:spinner animate-spin' : props.iconClass} aria-hidden="true" />
+            {label()}
+          </Button>
+        }
       >
-        <Show when={props.iconOnly} fallback={pendingHostAction() === props.action ? loadingLabel : props.label}>
-          <span class={pendingHostAction() === props.action ? 'i-gg:spinner text-sm text-accent animate-spin' : cn(props.iconClass, 'text-sm')} />
-        </Show>
-      </button>
+        <IconButton
+          label={label()}
+          tooltip={label()}
+          variant="outline"
+          tone={armed() ? 'danger' : 'neutral'}
+          disabled={disabled()}
+          onBlur={disarmHostAction}
+          onClick={event => confirmHostAction(props.action, event.currentTarget)}
+        >
+          <span class={pending() ? 'i-gg:spinner text-sm animate-spin' : cn(props.iconClass, 'text-sm')} />
+        </IconButton>
+      </Show>
     )
   }
 
@@ -483,8 +520,18 @@ export function DraftHeader(props: DraftHeaderProps) {
     return (
       <div class="flex gap-2 items-center relative">
         <div class="flex gap-2 items-center">
-          <HostActionButton action="revert" label="Revert" iconClass="i-ph-arrow-u-up-left-bold" iconOnly={props.iconOnly} />
-          <HostActionButton action="scrub" label="Scrub" iconClass="i-ph-x-bold" iconOnly={props.iconOnly} />
+          <HostActionButton
+            action="revert"
+            label={workspace() ? t('match_workspace_return_lobby') : 'Revert'}
+            iconClass="i-ph-arrow-u-up-left-bold"
+            iconOnly={props.iconOnly}
+          />
+          <HostActionButton
+            action="scrub"
+            label={workspace() ? t('match_workspace_scrap_draft') : 'Scrub'}
+            iconClass="i-ph-x-bold"
+            iconOnly={props.iconOnly}
+          />
         </div>
         <Show when={confirmationHint()}>
           {hint => (
@@ -506,39 +553,69 @@ export function DraftHeader(props: DraftHeaderProps) {
     )
   }
 
+  const unrankedTag = () => (
+    <Show when={props.unranked}>
+      <span class="text-xs text-fg-muted tracking-widest font-bold uppercase">{t('normal')}</span>
+    </Show>
+  )
   const renderResultActions = () => (
     <Show
-      when={visibleResultStatus() !== 'done'}
-      fallback={(
-        <span class="text-sm text-accent tracking-widest font-bold uppercase sm:text-lg">Result reported</span>
-      )}
+      when={props.reportResultStatus !== 'checking' && visibleResultStatus() !== 'done'}
+      fallback={
+        visibleResultStatus() === 'done' && (
+          <span class="flex flex-wrap gap-2 items-baseline justify-center">
+            <span class="text-sm text-accent tracking-widest font-bold uppercase sm:text-lg">Result reported</span>
+            {unrankedTag()}
+          </span>
+        )
+      }
     >
-      <div class="flex flex-col gap-1.5 items-center justify-center">
-        <div class="flex flex-wrap gap-2 items-center justify-center">
+      <div class="flex flex-wrap gap-2 items-center justify-center">
+        {unrankedTag()}
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={!canSubmitResult() || !resultSelectionReady()}
+          onClick={confirmResult}
+        >
+          <Show when={workspace()}>
+            <span class="i-ph-flag-checkered-bold" aria-hidden="true" />
+          </Show>
+          {visibleResultStatus() === 'submitting:result'
+            ? workspace()
+              ? t('match_workspace_reporting')
+              : 'Submitting'
+            : visibleResultStatus() === 'processing:result'
+              ? workspace()
+                ? t('match_bar_finalizing')
+                : 'Finalizing'
+              : props.presentation === 'workspace'
+                ? t('match_workspace_report_result')
+                : 'Confirm Result'}
+        </Button>
+        <Show when={amHost()}>
           <Button
             size="sm"
-            disabled={!canSubmitResult() || !resultSelectionReady()}
-            onClick={confirmResult}
+            variant="danger"
+            disabled={!canManageDraft()}
+            onBlur={disarmHostAction}
+            onClick={event => confirmHostAction('scrub', event.currentTarget)}
           >
-            {visibleResultStatus() === 'submitting:result' ? 'Submitting' : visibleResultStatus() === 'processing:result' ? 'Finalizing' : 'Confirm Result'}
+            <Show when={workspace()}>
+              <span class="i-ph-trash" aria-hidden="true" />
+            </Show>
+            {visibleResultStatus() === 'submitting:scrub'
+              ? workspace()
+                ? t('match_workspace_scrapping')
+                : 'Submitting'
+              : armedHostAction() === 'scrub'
+                ? workspace()
+                  ? t('match_workspace_confirm_scrap')
+                  : 'Confirm Scrub'
+                : workspace()
+                  ? t('scrap_match')
+                  : 'Scrub'}
           </Button>
-          <Show when={amHost()}>
-            <Button
-              size="sm"
-              variant="redOutline"
-              disabled={!canManageDraft()}
-              onClick={confirmCompleteScrub}
-            >
-              {visibleResultStatus() === 'submitting:scrub' ? 'Submitting' : armedHostAction() === 'scrub' ? 'Confirm Scrub' : 'Scrub'}
-            </Button>
-          </Show>
-        </div>
-        <Show when={resultNotice()}>
-          {notice => (
-            <div class={cn('max-w-[18rem] text-center text-xs', notice().tone === 'error' ? 'text-danger' : 'text-fg-muted')}>
-              {notice().message}
-            </div>
-          )}
         </Show>
       </div>
     </Show>
@@ -547,23 +624,40 @@ export function DraftHeader(props: DraftHeaderProps) {
   const renderBanItems = (bans: string[], showPlaceholder: boolean) => (
     <Show
       when={bans.length > 0}
-      fallback={showPlaceholder
-        ? <span class="text-xs text-fg-muted/30 whitespace-nowrap">No bans</span>
-        : null}
+      fallback={showPlaceholder ? <span class="text-xs text-fg-muted/30 whitespace-nowrap">No bans</span> : null}
     >
-      <For each={bans}>
-        {civId => <BanSquare civId={civId} />}
-      </For>
+      <For each={bans}>{civId => <BanSquare civId={civId} />}</For>
     </Show>
   )
 
-  const renderBanRail = (side: 'left' | 'right', bans: string[], showPlaceholder: boolean) => (
+  const renderTeamBans = (side: 'left' | 'right') => (
+    <div class="flex shrink-0 gap-3 items-center">
+      <For each={teamsOnSide(side)} fallback={renderBanItems([], state()?.status !== 'waiting')}>
+        {team => (
+          <div
+            role="group"
+            aria-label={t('draft_setup_team_letter', { letter: teamIndexToken(team) })}
+            class="flex shrink-0 gap-1.5 items-center"
+          >
+            {renderBanItems(teamBans().get(team) ?? [], false)}
+          </div>
+        )}
+      </For>
+    </div>
+  )
+
+  const renderBanRail = (side: 'left' | 'right') => (
     <div class={cn('flex min-w-0 flex-1 overflow-hidden', side === 'left' ? 'justify-start' : 'justify-end')}>
       <HorizontalScroller
         class="max-w-full w-fit"
         contentClass="flex flex-nowrap items-center gap-1.5 whitespace-nowrap"
       >
-        {renderBanItems(bans, showPlaceholder)}
+        <Show
+          when={isTeamMode()}
+          fallback={renderBanItems(ffaBansOnSide(side), side === 'left' && state()?.status !== 'waiting')}
+        >
+          {renderTeamBans(side)}
+        </Show>
       </HorizontalScroller>
     </div>
   )
@@ -571,9 +665,9 @@ export function DraftHeader(props: DraftHeaderProps) {
   const renderMobileBanRail = () => (
     <HorizontalScroller
       class="mx-auto max-w-full"
-      style={{ width: `calc(100% - ${mobileRailInsetCount() * 2.75}rem)` }}
+      style={{ width: `calc(100% - ${mobileRailInset()})` }}
       contentClass={cn(
-        'flex min-w-full items-center whitespace-nowrap',
+        'flex w-max min-w-full items-center whitespace-nowrap',
         isTeamMode() ? 'justify-between gap-2' : 'justify-center gap-1.5',
       )}
     >
@@ -582,13 +676,9 @@ export function DraftHeader(props: DraftHeaderProps) {
         fallback={renderBanItems(allBans(), state()?.status !== 'waiting' && allBans().length === 0)}
       >
         <>
-          <div class="flex gap-1.5 whitespace-nowrap items-center">
-            {renderBanItems(leftBans(), state()?.status !== 'waiting' && leftBans().length === 0)}
-          </div>
+          {renderTeamBans('left')}
           <div class="shrink-0 h-8 w-8" />
-          <div class="flex gap-1.5 whitespace-nowrap items-center">
-            {renderBanItems(rightBans(), state()?.status !== 'waiting' && rightBans().length === 0)}
-          </div>
+          {renderTeamBans('right')}
         </>
       </Show>
     </HorizontalScroller>
@@ -596,6 +686,7 @@ export function DraftHeader(props: DraftHeaderProps) {
 
   const renderDesktopActiveCenterCluster = () => (
     <div
+      data-draft-header-center
       data-testid="draft-header-desktop-phase-cluster"
       class="gap-4 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-stretch"
     >
@@ -606,26 +697,24 @@ export function DraftHeader(props: DraftHeaderProps) {
       </div>
 
       <div class="flex flex-col gap-0.5 items-center justify-center">
-        <span class={cn(
-          'text-xs font-bold tracking-widest uppercase',
-          accent() === 'red' ? 'text-danger' : 'text-accent',
-        )}
+        <span
+          class={cn('text-xs font-bold tracking-widest uppercase', accent() === 'red' ? 'text-danger' : 'text-accent')}
         >
           {displayPhaseLabel()}
         </span>
 
         <div class="flex min-h-6 items-center justify-center">
           <Show when={timerEndsAt() != null}>
-            <span class={cn(
-              'font-mono text-lg font-bold tabular-nums leading-none',
-              isExpired() && 'text-fg-subtle',
-              isCritical() && 'text-danger animate-pulse',
-              isUrgent() && !isCritical() && 'text-danger',
-              !isUrgent() && !isCritical() && !isExpired() && 'text-fg',
-            )}
+            <span
+              class={cn(
+                'font-mono text-lg font-bold tabular-nums leading-none',
+                isExpired() && 'text-fg-subtle',
+                isCritical() && 'text-danger animate-pulse',
+                isUrgent() && !isCritical() && 'text-danger',
+                !isUrgent() && !isCritical() && !isExpired() && 'text-fg',
+              )}
             >
-              {seconds()}
-              s
+              {secondsLeft()}s
             </span>
           </Show>
         </div>
@@ -640,23 +729,34 @@ export function DraftHeader(props: DraftHeaderProps) {
   )
 
   return (
-    <header class={cn('relative z-30 flex flex-col shrink-0 overflow-x-clip', headerBg(), 'transition-colors duration-200')}>
+    <header
+      class={cn('relative z-30 flex flex-col shrink-0 overflow-x-clip', headerBg(), 'transition-colors duration-200')}
+    >
       <Show when={phaseFlash()}>
-        <div class={cn(
-          'pointer-events-none absolute inset-0 z-0 anim-phase-flash',
-          accent() === 'red' ? 'bg-danger/20' : 'bg-accent/20',
-        )}
+        <div
+          class={cn(
+            'pointer-events-none absolute inset-0 z-0 anim-phase-flash',
+            accent() === 'red' ? 'bg-danger/20' : 'bg-accent/20',
+          )}
         />
       </Show>
+
+      <DraftCornerActions
+        steamLobbyLink={hasSteamLobbyButton() ? (props.steamLobbyLink ?? null) : undefined}
+        onSaveSteamLink={props.onSaveSteamLink}
+        savePending={props.savePending}
+        onSwitchTarget={props.onSwitchTarget}
+      />
 
       <Show when={isMobileLayout()}>
         <div class="flex flex-col relative z-10">
           <div class="px-12 pb-1.5 pt-2 text-center flex flex-col pointer-events-none items-center justify-center">
             <div class="flex gap-2 min-h-4 items-center justify-center">
-              <span class={cn(
-                'text-xs font-bold tracking-widest uppercase',
-                accent() === 'red' ? 'text-danger' : 'text-accent',
-              )}
+              <span
+                class={cn(
+                  'text-xs font-bold tracking-widest uppercase',
+                  accent() === 'red' ? 'text-danger' : 'text-accent',
+                )}
               >
                 {displayPhaseLabel()}
               </span>
@@ -664,30 +764,22 @@ export function DraftHeader(props: DraftHeaderProps) {
 
             <div class="flex min-h-5 items-center justify-center relative">
               <Show when={timerEndsAt() != null}>
-                <span class={cn(
-                  'font-mono text-base font-bold tabular-nums leading-none',
-                  isExpired() && 'text-fg-subtle',
-                  isCritical() && 'text-danger animate-pulse',
-                  isUrgent() && !isCritical() && 'text-danger',
-                  !isUrgent() && !isCritical() && !isExpired() && 'text-fg',
-                )}
+                <span
+                  class={cn(
+                    'font-mono text-base font-bold tabular-nums leading-none',
+                    isExpired() && 'text-fg-subtle',
+                    isCritical() && 'text-danger animate-pulse',
+                    isUrgent() && !isCritical() && 'text-danger',
+                    !isUrgent() && !isCritical() && !isExpired() && 'text-fg',
+                  )}
                 >
-                  {seconds()}
-                  s
+                  {secondsLeft()}s
                 </span>
               </Show>
             </div>
           </div>
 
-          <div class="px-3 pb-2 min-h-8 relative">
-            {renderMobileBanRail()}
-            <div class="flex items-center left-3 top-1/2 justify-start absolute z-20 -translate-y-1/2">
-              {renderSteamLobbyButton('h-8 w-8')}
-            </div>
-            <div class="flex gap-2 items-center right-3 top-1/2 justify-end absolute z-20 -translate-y-1/2">
-              {renderOverviewButton()}
-            </div>
-          </div>
+          <div class="px-3 pb-2 min-h-8 relative">{renderMobileBanRail()}</div>
 
           <Show when={showMobileActionRow()}>
             <div class="px-3 pb-2 flex justify-center">
@@ -708,35 +800,28 @@ export function DraftHeader(props: DraftHeaderProps) {
       </Show>
 
       <Show when={!isMobileLayout()}>
-        {/* Main row */}
-        <div class="px-4 py-2.5 relative z-10">
-          <div class="left-4 top-1/2 absolute z-20 -translate-y-1/2">
-            {renderSteamLobbyButton('h-8 w-8')}
-          </div>
-          <div class="flex gap-2 items-center right-4 top-1/2 absolute z-20 -translate-y-1/2">
-            {renderOverviewButton()}
-          </div>
-
-          <div class={cn(
-            'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4',
-            hasSteamLobbyButton() && 'pl-12',
-            desktopRightInsetClass(),
-          )}
+        {/* The Activity row shares the corner buttons' top inset and height. */}
+        <div class={cn('px-4 pb-2.5 relative z-10', workspace() ? 'pt-2.5' : 'pt-4')}>
+          <div
+            class={cn(
+              'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4 pr-16',
+              hasSteamLobbyButton() && 'h-9 grid-rows-1 pl-16',
+            )}
           >
-            {renderBanRail('left', leftBans(), showLeftNoBans())}
+            {renderBanRail('left')}
 
             {/* Center: phase + timer / post-draft controls */}
             <Show
               when={!isComplete()}
-              fallback={(
-                <div class="flex gap-3 items-center relative">
+              fallback={
+                <div data-draft-header-center class="flex gap-3 items-center relative">
                   <Show when={showWinningMapBadge()}>
                     <div class="mr-3 min-w-0 right-full top-1/2 absolute -translate-y-1/2">
                       <WinningMapBadge />
                     </div>
                   </Show>
                   <Show
-                    when={isParticipant()}
+                    when={canShowResultActions()}
                     fallback={
                       <span class="text-lg text-accent tracking-widest font-bold uppercase">{phaseLabel()}</span>
                     }
@@ -744,28 +829,37 @@ export function DraftHeader(props: DraftHeaderProps) {
                     {renderResultActions()}
                   </Show>
                 </div>
-              )}
+              }
             >
               {renderDesktopActiveCenterCluster()}
             </Show>
 
-            {renderBanRail('right', rightBans(), showRightNoBans())}
+            {renderBanRail('right')}
           </div>
         </div>
+      </Show>
+
+      <Show when={isComplete() && canShowResultActions() && visibleResultStatus() !== 'done' && resultNotice()}>
+        {notice => (
+          <div
+            class={cn(
+              'relative z-10 mx-auto max-w-[18rem] px-3 pb-2 text-center text-xs',
+              notice().tone === 'error' ? 'text-danger' : 'text-fg-muted',
+            )}
+          >
+            {notice().message}
+          </div>
+        )}
       </Show>
 
       {/* Shrinking timer line */}
       <Show when={timerEndsAt() != null && !isExpired()}>
         <div class="flex h-0.5 w-full items-center justify-center relative z-0">
-          <div
-            class={cn(
-              'h-full transition-[width] duration-100 ease-linear rounded-full',
-              isCritical() && 'animate-pulse',
-            )}
-            style={{
-              'width': `${progress() * 100}%`,
-              'background-color': isCritical() || isUrgent() ? 'var(--danger)' : accentColor(),
-            }}
+          <TimerLine
+            endsAt={timerEndsAt()!}
+            durationMs={duration() * 1000}
+            class={cn('h-full rounded-full', isCritical() && 'animate-pulse')}
+            color={isCritical() || isUrgent() ? 'var(--danger)' : accentColor()}
           />
         </div>
       </Show>
@@ -773,8 +867,31 @@ export function DraftHeader(props: DraftHeaderProps) {
   )
 }
 
-function teamIndexToken(team: number): string {
-  return String.fromCharCode(65 + team)
+/**
+ * The timer shows time left, so it moves every frame instead of in CSS transition steps. That keeps it smooth
+ * when animations are off, which turns off transitions too.
+ */
+export function TimerLine(props: { endsAt: number; durationMs: number; color: string; class?: string }) {
+  let bar: HTMLDivElement | undefined
+
+  createEffect(
+    () => ({ endsAt: props.endsAt, durationMs: props.durationMs }),
+    ({ endsAt, durationMs }) => {
+      let frame = 0
+      const draw = () => {
+        if (!bar) return
+        const left = Math.max(0, endsAt - untrack(draftNow))
+        bar.style.width = durationMs > 0 ? `${Math.min(1, left / durationMs) * 100}%` : '0%'
+        if (left > 0) frame = requestAnimationFrame(draw)
+      }
+      draw()
+      return () => cancelAnimationFrame(frame)
+    },
+  )
+
+  return (
+    <div ref={bar} data-testid="draft-timer-line" class={props.class} style={{ 'background-color': props.color }} />
+  )
 }
 
 /**
@@ -786,17 +903,27 @@ function WinningMapBadge(props: { compact?: boolean }) {
   const title = () => formatMapVoteResultTitle(mapVoteWinningType(), mapVoteWinningScript())
 
   return (
-    <div
-      class={cn(
-        'rounded-full bg-bg/60 border border-border flex max-w-full items-center overflow-hidden',
-        props.compact ? 'max-w-[calc(50vw-3rem)] px-2 py-0.5' : 'mt-0.5 max-w-[14rem] px-2.5 py-0.5',
+    <Tooltip content={title()}>
+      {trigger => (
+        <div
+          {...trigger}
+          tabindex="0"
+          class={cn(
+            'rounded-full bg-bg/60 border border-border flex max-w-full items-center overflow-hidden',
+            props.compact ? 'max-w-[calc(50vw-3rem)] px-2 py-0.5' : 'mt-0.5 max-w-[14rem] px-2.5 py-0.5',
+          )}
+          aria-label={title()}
+        >
+          <span
+            class={cn(
+              'block truncate whitespace-nowrap text-fg font-medium tracking-wide',
+              props.compact ? 'text-[10px]' : 'text-[11px]',
+            )}
+          >
+            {label()}
+          </span>
+        </div>
       )}
-      title={title()}
-      aria-label={title()}
-    >
-      <span class={cn('block truncate whitespace-nowrap text-fg font-medium tracking-wide', props.compact ? 'text-[10px]' : 'text-[11px]')}>
-        {label()}
-      </span>
-    </div>
+    </Tooltip>
   )
 }

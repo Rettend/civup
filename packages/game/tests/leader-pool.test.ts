@@ -1,5 +1,14 @@
 import { describe, expect, test } from 'bun:test'
-import { formatLeaderPoolRankLabel, getDefaultLeaderPoolSize, getMaxLeaderPoolSize, getMinimumLeaderPoolSize, MAX_LEADER_POOL_SIZE, resolveAverageLeaderPoolRankTier, resolveLeaderPoolSize, sampleLeaderPool } from '../src/leader-pool.ts'
+import {
+  formatLeaderPoolRankLabel,
+  getDefaultLeaderPoolSize,
+  getMaxLeaderPoolSize,
+  getMinimumLeaderPoolSize,
+  MAX_LEADER_POOL_SIZE,
+  resolveAverageLeaderPoolRankTier,
+  resolveLeaderPoolSize,
+  sampleLeaderPool,
+} from '../src/leader-pool.ts'
 import { getLeaderIds } from '../src/leader-registry.ts'
 
 describe('leader pool helpers', () => {
@@ -42,6 +51,12 @@ describe('leader pool helpers', () => {
     expect(getMinimumLeaderPoolSize('3v3', 6)).toBe(12)
     expect(getMinimumLeaderPoolSize('4v4', 8)).toBe(14)
     expect(getMinimumLeaderPoolSize('ffa', 7)).toBe(21)
+    expect(getMinimumLeaderPoolSize('ffa', 7, 3)).toBe(28)
+    expect(getMinimumLeaderPoolSize('1v1', 2, 2)).toBe(6)
+    expect(getMinimumLeaderPoolSize('ffa', 12, 5)).toBe(72)
+    expect(getDefaultLeaderPoolSize('ffa', 12, 'live', 'tier1', 5)).toBe(72)
+    expect(getMinimumLeaderPoolSize('2v2', 8, 5)).toBe(28)
+    expect(getMinimumLeaderPoolSize('4v4', 8, 0)).toBe(8)
   })
 
   test('resolves explicit overrides over defaults', () => {
@@ -64,25 +79,22 @@ describe('leader pool helpers', () => {
     expect(pool.every(id => typeof id === 'string' && id.length > 0)).toBe(true)
   })
 
-  test('samples beta-only leaders when using beta data', () => {
+  test('samples the full beta roster in live leader order', () => {
     const liveLeaderIds = getLeaderIds('live')
-    const betaOnlyLeaderIds = getLeaderIds('beta').filter(id => !liveLeaderIds.includes(id))
+    const betaLeaderIds = getLeaderIds('beta')
     const pool = sampleLeaderPool(getMaxLeaderPoolSize('beta'), () => 0, 'beta')
 
     expect(MAX_LEADER_POOL_SIZE).toBe(getMaxLeaderPoolSize('beta'))
-    expect(betaOnlyLeaderIds).toEqual([
-      'austria-maria-theresa',
-      'goths-theodoric',
-      'poland-stanislaw-ii',
-      'taino-anacaona',
-    ])
-    expect(betaOnlyLeaderIds.every(id => pool.includes(id))).toBe(true)
+    expect(betaLeaderIds).toEqual(liveLeaderIds)
+    expect(pool).toEqual(liveLeaderIds)
   })
 
   test('rejects invalid sample sizes', () => {
     const liveMaxLeaderPoolSize = getMaxLeaderPoolSize('live')
 
     expect(() => sampleLeaderPool(0)).toThrow(`Leader pool size must be between 1 and ${liveMaxLeaderPoolSize}.`)
-    expect(() => sampleLeaderPool(liveMaxLeaderPoolSize + 1)).toThrow(`Leader pool size must be between 1 and ${liveMaxLeaderPoolSize}.`)
+    expect(() => sampleLeaderPool(liveMaxLeaderPoolSize + 1)).toThrow(
+      `Leader pool size must be between 1 and ${liveMaxLeaderPoolSize}.`,
+    )
   })
 })

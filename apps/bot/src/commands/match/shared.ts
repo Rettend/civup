@@ -1,25 +1,66 @@
+import type { lobbyComponents } from '../../embeds/match.ts'
+import type { LobbyState } from '../../services/lobby/index.ts'
 import type { createDb } from '@civup/db'
 import type { GameMode, QueueEntry } from '@civup/game'
 import type { Embed } from 'discord-hono'
-import type { lobbyComponents } from '../../embeds/match.ts'
-import type { DeferredOpenLobbyTransferSource, LobbyState } from '../../services/lobby/index.ts'
-import { createDb as createCivupDb, matches, matchParticipants } from '@civup/db'
-import { competitiveTierMeetsMaximum, competitiveTierMeetsMinimum, formatModeLabel, isTeamMode } from '@civup/game'
 import { Option } from 'discord-hono'
-import { and, desc, eq, inArray, or, sql } from 'drizzle-orm'
+import { and, eq, notExists, sql } from 'drizzle-orm'
+import { createDb as createCivupDb, heldMatchReports, matches, matchParticipants } from '@civup/db'
+import { formatModeLabel, isTeamMode } from '@civup/game'
+import * as m from '@civup/i18n/messages'
 import { getKvStore } from '../../services/kv/batch.ts'
-import { filterQueueEntriesForLobby, finalizeDeferredOpenLobbyTransferSource, getLobbyById, leaveOpenLobbyForLobbyJoin, mapLobbySlotsToEntries, normalizeLobbySlots, restoreDeferredOpenLobbyTransferSourceAdmission, rollbackDeferredOpenLobbyTransferTarget, sameLobbySlots, setLobbyRoster } from '../../services/lobby/index.ts'
+import {
+  filterQueueEntriesForLobby,
+  isSessionVersionStaleError,
+  leaveOpenLobbyForLobbyJoin,
+  mapLobbySlotsToEntries,
+  normalizeLobbySlots,
+  restoreOpenLobbyTransferSource,
+  sameLobbySlots,
+  setLobbyRoster,
+} from '../../services/lobby/index.ts'
 import { syncLobbyDerivedState } from '../../services/lobby/live-snapshot.ts'
+import { getLobbyRankGateError } from '../../services/lobby/rank-gate.ts'
 import { buildOpenLobbyRenderPayload } from '../../services/lobby/render.ts'
-import { buildRankedRoleVisuals, fetchGuildMemberRoleIds, getRankedRoleConfig, resolveCurrentCompetitiveTierFromRoleIds } from '../../services/ranked/roles.ts'
-import { formatSessionAdmissionError, getCurrentSessionLobbyProjectionsForPlayers, getOpenSessionLobbyProjectionForPlayer, getOpenSessionLobbyProjectionHostedBy, getOpenSessionLobbyProjectionsByMode, isSessionAdmissionError } from '../../services/session/index.ts'
+import { getStoredGameModeContext } from '../../services/match/draft-data.ts'
+import { loadPlayerRankAssignments } from '../../services/ranked/player-ranks.ts'
+import { resolveRankGuildId } from '../../services/ranked/rank-source.ts'
+import {
+  emptyRankedRoleConfig,
+  fetchGuildMemberRoleIds,
+  getRankedRoleConfig,
+  resolveCurrentCompetitiveTierFromRoleIds,
+} from '../../services/ranked/roles.ts'
+import {
+  formatSessionAdmissionError,
+  getCurrentSessionLobbyProjectionsForPlayers,
+  getOpenSessionLobbyProjectionForPlayer,
+  getOpenSessionLobbyProjectionHostedBy,
+  getOpenSessionLobbyProjectionsByMode,
+  isSessionAdmissionError,
+} from '../../services/session/index.ts'
 import { buildTournamentReservedSlotLabels, listOpenTournamentSessionIds } from '../../services/tournament/index.ts'
 import { getSessionRecord } from '../../session-runtime/session-do-client.ts'
 import { buildSessionRosterQueueEntries } from '../../session-runtime/session-record.ts'
 
 export { getIdentity, getIdentityByUserId } from '../identity.ts'
 
-const ALL_FFA_PLACEMENT_KEYS = ['second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth'] as const
+const LOBBY_CHANGED_ERROR = 'Someone else changed the lobby at the same time. Check the lobby and try again.'
+const LOBBY_CHANGE_ATTEMPTS = 4
+
+const ALL_FFA_PLACEMENT_KEYS = [
+  'second',
+  'third',
+  'fourth',
+  'fifth',
+  'sixth',
+  'seventh',
+  'eighth',
+  'ninth',
+  'tenth',
+  'eleventh',
+  'twelfth',
+] as const
 const FFA_PLACEMENT_LABELS: Record<(typeof ALL_FFA_PLACEMENT_KEYS)[number], string> = {
   second: '2nd place',
   third: '3rd place',
@@ -38,7 +79,7 @@ export const FFA_PLACEMENT_KEYS = ALL_FFA_PLACEMENT_KEYS
 export type FfaPlacementKey = (typeof FFA_PLACEMENT_KEYS)[number]
 
 export const LOBBY_STATUS_LABELS = {
-  open: 'Lobby Open',
+  open: 'Public lobby',
   drafting: 'Drafting',
   active: 'Draft Complete',
   completed: 'Result Reported',
@@ -93,13 +134,14 @@ export async function joinLobbyAndMaybeStartMatch(
     liveMatchPlayerIds?: ReadonlySet<string>
     includeTournamentLobbies?: boolean
   },
+  attempt = 1,
 ): Promise<
   | {
-    stage: 'open'
-    lobby: LobbyState
-    embeds: [Embed]
-    components: ReturnType<typeof lobbyComponents>
-  }
+      stage: 'open'
+      lobby: LobbyState
+      embeds: [Embed]
+      components: ReturnType<typeof lobbyComponents>
+    }
   | { error: string }
 > {
   if (requestedEntries.length === 0) {
@@ -117,13 +159,17 @@ export async function joinLobbyAndMaybeStartMatch(
   const kv = getKvStore(c.env)
   if (!c.env.DB) return { error: 'D1 binding is not configured.' }
   const db = createCivupDb(c.env.DB)
-  let openLobbies = (await getOpenSessionLobbyProjectionsByMode(db, mode))
-    .filter(lobby => lobby.memberPlayerIds.length > 0)
+  let openLobbies = (await getOpenSessionLobbyProjectionsByMode(db, mode)).filter(
+    lobby => lobby.memberPlayerIds.length > 0,
+  )
   if (options?.includeTournamentLobbies !== true) {
     const tournamentSessionIds = await listOpenTournamentSessionIds(db)
     openLobbies = openLobbies.filter(lobby => !tournamentSessionIds.has(lobby.id))
   }
-  const currentLobbiesByPlayerId = await getCurrentSessionLobbyProjectionsForPlayers(db, requestedEntries.map(entry => entry.playerId))
+  const currentLobbiesByPlayerId = await getCurrentSessionLobbyProjectionsForPlayers(
+    db,
+    requestedEntries.map(entry => entry.playerId),
+  )
   let currentOpenLobby: LobbyState | null = null
 
   for (const entry of requestedEntries) {
@@ -134,7 +180,8 @@ export async function joinLobbyAndMaybeStartMatch(
     const currentLobby = currentLobbiesByPlayerId.get(entry.playerId) ?? null
     if (!currentLobby) continue
     if (currentLobby.status !== 'open') return { error: `<@${entry.playerId}> is already in a live match.` }
-    if (currentOpenLobby && currentOpenLobby.id !== currentLobby.id) return { error: 'Requested players are already split across different open lobbies.' }
+    if (currentOpenLobby && currentOpenLobby.id !== currentLobby.id)
+      return { error: 'Requested players are already split across different open lobbies.' }
     currentOpenLobby = currentLobby
   }
 
@@ -152,20 +199,21 @@ export async function joinLobbyAndMaybeStartMatch(
     return { error: `No open ${formatModeLabel(mode)} lobby. Use \`/match create\` first.` }
   }
 
-  const candidateLobbies = preferredLobbyId
-    ? openLobbies.filter(lobby => lobby.id === preferredLobbyId)
-    : openLobbies
+  const candidateLobbies = preferredLobbyId ? openLobbies.filter(lobby => lobby.id === preferredLobbyId) : openLobbies
   const rankedRoleConfigByGuildId = new Map<string, Awaited<ReturnType<typeof getRankedRoleConfig>>>()
   const memberRoleIdsByKey = new Map<string, string[]>()
 
-  const candidateResults = await Promise.all(candidateLobbies
-    .map(async (lobby) => {
+  const candidateResults = await Promise.all(
+    candidateLobbies.map(async lobby => {
       const candidateLobbyMemberPlayerIds = lobby.memberPlayerIds
       const candidateRosterEntries = await getOpenLobbyRosterEntries(c.env.SessionDO, lobby)
-      const candidateLobbyQueueEntries = filterQueueEntriesForLobby({
-        ...lobby,
-        memberPlayerIds: candidateLobbyMemberPlayerIds,
-      }, candidateRosterEntries)
+      const candidateLobbyQueueEntries = filterQueueEntriesForLobby(
+        {
+          ...lobby,
+          memberPlayerIds: candidateLobbyMemberPlayerIds,
+        },
+        candidateRosterEntries,
+      )
       const candidateCurrentSlots = normalizeLobbySlots(mode, lobby.slots, candidateLobbyQueueEntries)
       const candidateLobby = {
         ...lobby,
@@ -175,6 +223,7 @@ export async function joinLobbyAndMaybeStartMatch(
 
       const gateError = await getRoleGateErrorForLobby(
         c.env.DISCORD_TOKEN,
+        db,
         kv,
         candidateLobby,
         requestedEntries,
@@ -195,25 +244,32 @@ export async function joinLobbyAndMaybeStartMatch(
         slots: placement.slots,
         score: scoreLobbyCandidate(candidateLobby, candidateCurrentSlots, placement.slots, requestedEntries.length),
       }
-    }))
+    }),
+  )
 
   const scoredCandidates = candidateResults
-    .filter((candidate): candidate is { lobby: LobbyState, queueEntries: QueueEntry[], slots: (string | null)[], score: string } => candidate != null && 'lobby' in candidate)
+    .filter(
+      (
+        candidate,
+      ): candidate is { lobby: LobbyState; queueEntries: QueueEntry[]; slots: (string | null)[]; score: string } =>
+        candidate != null && 'lobby' in candidate,
+    )
     .sort((left, right) => left.score.localeCompare(right.score))
 
   const chosen = scoredCandidates[0]
   if (!chosen) {
-    const gateError = candidateResults.find((result): result is { gateError: string } => result != null && 'gateError' in result)?.gateError
+    const gateError = candidateResults.find(
+      (result): result is { gateError: string } => result != null && 'gateError' in result,
+    )?.gateError
     if (gateError) return { error: gateError }
     return { error: 'No compatible open lobby could fit this join.' }
   }
 
-  const targetLobbyBeforeTransfer = chosen.lobby
-  const targetQueueEntriesBeforeTransfer = [...chosen.queueEntries]
-  let transferSource: { lobby: LobbyState, queueEntries: QueueEntry[] } | null = null
-  let deferredTransferSource: DeferredOpenLobbyTransferSource | null = null
+  let transferSource: { lobby: LobbyState; queueEntries: QueueEntry[] } | null = null
   if (currentOpenLobby && currentOpenLobby.id !== chosen.lobby.id) {
-    const sourceRosterEntries = await getOpenLobbyRosterEntries(c.env.SessionDO, currentOpenLobby)
+    // Moving without the names would save "Unknown" over the players who stay.
+    const sourceRosterEntries = await readOpenLobbyRosterEntries(c.env.SessionDO, currentOpenLobby)
+    if (!sourceRosterEntries) return { error: 'Could not join the lobby. Try again shortly.' }
     transferSource = { lobby: currentOpenLobby, queueEntries: sourceRosterEntries }
     const transferResult = await leaveOpenLobbyForLobbyJoin(
       kv,
@@ -226,11 +282,18 @@ export async function joinLobbyAndMaybeStartMatch(
         sessionNamespace: c.env.SessionDO,
         queueEntries: sourceRosterEntries,
       },
-    )
+    ).catch(error => {
+      if (!isSessionVersionStaleError(error)) throw error
+      return null
+    })
+    // Nothing has moved yet, so check the whole join again on the current lobbies, as the Activity does.
+    if (!transferResult) {
+      if (attempt >= LOBBY_CHANGE_ATTEMPTS) return { error: LOBBY_CHANGED_ERROR }
+      return joinLobbyAndMaybeStartMatch(c, mode, requestedEntries, options, attempt + 1)
+    }
     if (!transferResult.ok) {
       return { error: transferResult.error }
     }
-    deferredTransferSource = transferResult.deferredSource ?? null
   }
 
   let nextLobby = chosen.lobby
@@ -242,10 +305,16 @@ export async function joinLobbyAndMaybeStartMatch(
   const chosenPlacement = placeRequestedEntries(mode, nextLobby.slots, requestedEntries)
   if ('error' in chosenPlacement) return { error: chosenPlacement.error }
   const nextSlots = chosenPlacement.slots
-  const nextMemberPlayerIds = [...new Set([...nextLobby.memberPlayerIds, ...requestedEntries.map(entry => entry.playerId)])]
+  const nextMemberPlayerIds = [
+    ...new Set([...nextLobby.memberPlayerIds, ...requestedEntries.map(entry => entry.playerId)]),
+  ]
   const addedNewPlayers = nextMemberPlayerIds.length !== nextLobby.memberPlayerIds.length
 
-  if (nextMemberPlayerIds.length !== nextLobby.memberPlayerIds.length || !sameLobbySlots(nextSlots, nextLobby.slots) || addedNewPlayers) {
+  if (
+    nextMemberPlayerIds.length !== nextLobby.memberPlayerIds.length ||
+    !sameLobbySlots(nextSlots, nextLobby.slots) ||
+    addedNewPlayers
+  ) {
     nextLobby = {
       ...nextLobby,
       memberPlayerIds: nextMemberPlayerIds,
@@ -255,60 +324,49 @@ export async function joinLobbyAndMaybeStartMatch(
       revision: nextLobby.revision + 1,
     }
     try {
-      nextLobby = await setLobbyRoster(kv, nextLobby.id, {
-        memberPlayerIds: nextMemberPlayerIds,
-        slots: nextSlots,
-        lastActivityAt: addedNewPlayers ? now : nextLobby.lastActivityAt,
-        now,
-      }, chosen.lobby, {
-        db: c.env.DB ? createCivupDb(c.env.DB) : null,
-        sessionNamespace: c.env.SessionDO,
-        queueEntries: requestedRosterEntries,
-      }) ?? nextLobby
-    }
-    catch (error) {
-      if (deferredTransferSource) {
-        const restoredAdmission = await restoreDeferredOpenLobbyTransferSourceAdmission(deferredTransferSource, {
-          db: c.env.DB ? createCivupDb(c.env.DB) : null,
-          sessionNamespace: c.env.SessionDO,
-          queueEntries: deferredTransferSource.queueEntries,
-        })
-        if (!restoredAdmission.ok) return { error: restoredAdmission.error }
-      }
+      nextLobby =
+        (await setLobbyRoster(
+          kv,
+          nextLobby.id,
+          {
+            memberPlayerIds: nextMemberPlayerIds,
+            slots: nextSlots,
+            lastActivityAt: addedNewPlayers ? now : nextLobby.lastActivityAt,
+            now,
+          },
+          chosen.lobby,
+          {
+            db: c.env.DB ? createCivupDb(c.env.DB) : null,
+            sessionNamespace: c.env.SessionDO,
+            queueEntries: requestedRosterEntries,
+          },
+        )) ?? nextLobby
+    } catch (error) {
       if (transferSource) {
-        const restored = await restoreOpenLobbyTransferSource(kv, c.env, transferSource.lobby, transferSource.queueEntries, now)
+        const restored = await restoreOpenLobbyTransferSource(
+          kv,
+          c.env.DISCORD_TOKEN,
+          transferSource,
+          requestedEntries.map(entry => entry.playerId),
+          now,
+          { db: c.env.DB ? createCivupDb(c.env.DB) : null, sessionNamespace: c.env.SessionDO },
+        )
         if (!restored.ok) return { error: restored.error }
       }
-      if (isSessionAdmissionError(error)) return { error: formatSessionAdmissionError(error) }
-      if (isSessionVersionStaleError(error)) return { error: 'Lobby changed; please retry.' }
+      // The first requested player is the one who asked to join.
+      if (isSessionAdmissionError(error))
+        return { error: formatSessionAdmissionError(error, requestedEntries[0]!.playerId, id => `<@${id}>`) }
+      if (isSessionVersionStaleError(error)) return { error: LOBBY_CHANGED_ERROR }
       throw error
     }
   }
 
-  if (deferredTransferSource) {
-    const finalized = await finalizeDeferredOpenLobbyTransferSource(kv, c.env.DISCORD_TOKEN, deferredTransferSource, {
-      db: c.env.DB ? createCivupDb(c.env.DB) : null,
-      sessionNamespace: c.env.SessionDO,
-      queueEntries: deferredTransferSource.queueEntries,
-    })
-    if (!finalized.ok) {
-      const rolledBack = await rollbackDeferredOpenLobbyTransferTarget(kv, deferredTransferSource, {
-        lobby: targetLobbyBeforeTransfer,
-        queueEntries: targetQueueEntriesBeforeTransfer,
-        at: now,
-      }, {
-        db: c.env.DB ? createCivupDb(c.env.DB) : null,
-        sessionNamespace: c.env.SessionDO,
-        queueEntries: targetQueueEntriesBeforeTransfer,
-      })
-      if (!rolledBack.ok) return { error: `${finalized.error} Transfer rollback also failed: ${rolledBack.error}` }
-      return { error: `${finalized.error} Transfer was rolled back; please try again.` }
-    }
-  }
-
-  const finalQueueEntries = await getOpenLobbyRosterEntries(c.env.SessionDO, nextLobby, [...chosen.queueEntries, ...requestedRosterEntries])
+  const finalQueueEntries = await getOpenLobbyRosterEntries(c.env.SessionDO, nextLobby, [
+    ...chosen.queueEntries,
+    ...requestedRosterEntries,
+  ])
   const finalSlots = normalizeLobbySlots(mode, nextLobby.slots, finalQueueEntries)
-  await syncLobbyDerivedState(kv, nextLobby, {
+  await syncLobbyDerivedState(c.env.DB ? createCivupDb(c.env.DB) : null, kv, nextLobby, {
     queueEntries: finalQueueEntries,
     slots: finalSlots,
   })
@@ -325,39 +383,15 @@ export async function joinLobbyAndMaybeStartMatch(
   }
 }
 
-function isSessionVersionStaleError(error: unknown): boolean {
-  return error instanceof Error && error.message.includes('Session version is stale')
-}
-
-async function restoreOpenLobbyTransferSource(
-  kv: KVNamespace,
-  env: { DB?: D1Database, SessionDO?: DurableObjectNamespace },
-  sourceLobby: LobbyState,
-  queueEntries: QueueEntry[],
-  at: number,
-): Promise<{ ok: true } | { ok: false, error: string }> {
-  const currentSource = await getLobbyById(kv, sourceLobby.id)
-  if (!currentSource || currentSource.status !== 'open') {
-    return { ok: false, error: 'Could not restore your previous lobby after the transfer failed. Please refresh and try again.' }
-  }
-  try {
-    const restored = await setLobbyRoster(kv, sourceLobby.id, {
-      memberPlayerIds: sourceLobby.memberPlayerIds,
-      slots: sourceLobby.slots,
-      lastActivityAt: Math.max(sourceLobby.lastActivityAt, at),
-      now: Date.now(),
-    }, currentSource, {
-      db: env.DB ? createCivupDb(env.DB) : null,
-      sessionNamespace: env.SessionDO,
-      queueEntries,
-    }) ?? currentSource
-    await syncLobbyDerivedState(kv, restored, { queueEntries })
-    return { ok: true }
-  }
-  catch (error) {
-    const detail = error instanceof Error ? error.message : String(error)
-    return { ok: false, error: `Could not restore your previous lobby after the transfer failed: ${detail}` }
-  }
+async function readOpenLobbyRosterEntries(
+  namespace: DurableObjectNamespace | null | undefined,
+  lobby: LobbyState,
+): Promise<QueueEntry[] | null> {
+  const record = await getSessionRecord(namespace, lobby.id).catch(error => {
+    console.warn('[lobby] could not read the lobby roster', { lobbyId: lobby.id }, error)
+    return null
+  })
+  return record ? buildSessionRosterQueueEntries(record) : null
 }
 
 async function getOpenLobbyRosterEntries(
@@ -365,106 +399,76 @@ async function getOpenLobbyRosterEntries(
   lobby: LobbyState,
   fallbackEntries: QueueEntry[] = [],
 ): Promise<QueueEntry[]> {
-  const record = await getSessionRecord(namespace, lobby.id).catch(() => null)
-  return record ? buildSessionRosterQueueEntries(record) : filterQueueEntriesForLobby(lobby, fallbackEntries)
+  return (await readOpenLobbyRosterEntries(namespace, lobby)) ?? filterQueueEntriesForLobby(lobby, fallbackEntries)
 }
 
 const DRAFT_COMPLETED_AT_SQL = sql<number | null>`json_extract(${matches.draftData}, '$.completedAt')`
-
-export async function findBlockingDraftMatchIdsForPlayers(
-  db: ReturnType<typeof createDb>,
-  playerIds: string[],
-): Promise<Map<string, string>> {
-  const uniquePlayerIds = [...new Set(playerIds)]
-  if (uniquePlayerIds.length === 0) return new Map()
-
-  const rows = await db
-    .select({
-      playerId: matchParticipants.playerId,
-      matchId: matchParticipants.matchId,
-    })
-    .from(matchParticipants)
-    .innerJoin(matches, eq(matchParticipants.matchId, matches.id))
-    .where(and(
-      inArray(matchParticipants.playerId, uniquePlayerIds),
-      or(
-        eq(matches.status, 'drafting'),
-        and(
-          eq(matches.status, 'active'),
-          sql`${DRAFT_COMPLETED_AT_SQL} is null`,
-        ),
-      ),
-    ))
-    .orderBy(desc(matches.createdAt))
-
-  const blockingMatchIdByPlayerId = new Map<string, string>()
-  for (const row of rows) {
-    if (!blockingMatchIdByPlayerId.has(row.playerId)) {
-      blockingMatchIdByPlayerId.set(row.playerId, row.matchId)
-    }
-  }
-  return blockingMatchIdByPlayerId
-}
-
-export async function findReportableMatchIdsForPlayers(
-  db: ReturnType<typeof createDb>,
-  playerIds: string[],
-): Promise<Map<string, string[]>> {
-  const uniquePlayerIds = [...new Set(playerIds)]
-  if (uniquePlayerIds.length === 0) return new Map()
-
-  const rows = await db
-    .select({
-      playerId: matchParticipants.playerId,
-      matchId: matchParticipants.matchId,
-    })
-    .from(matchParticipants)
-    .innerJoin(matches, eq(matchParticipants.matchId, matches.id))
-    .where(and(
-      inArray(matchParticipants.playerId, uniquePlayerIds),
-      eq(matches.status, 'active'),
-      sql`${DRAFT_COMPLETED_AT_SQL} is not null`,
-    ))
-    .orderBy(desc(matches.createdAt))
-
-  const reportableMatchIdsByPlayerId = new Map<string, string[]>()
-  for (const row of rows) {
-    const existing = reportableMatchIdsByPlayerId.get(row.playerId)
-    if (existing) {
-      existing.push(row.matchId)
-      continue
-    }
-
-    reportableMatchIdsByPlayerId.set(row.playerId, [row.matchId])
-  }
-
-  return reportableMatchIdsByPlayerId
-}
 
 export async function resolveReportableMatchIdForPlayer(
   db: ReturnType<typeof createDb>,
   playerId: string,
   requestedMatchId?: string | null,
-): Promise<{ matchId: string | null, error: string | null }> {
+): Promise<{ matchId: string | null; error: string | null; moreMatches?: string[] }> {
   const matchId = requestedMatchId?.trim() ?? null
   if (matchId) return { matchId, error: null }
 
-  const reportableMatchIds = (await findReportableMatchIdsForPlayers(db, [playerId])).get(playerId) ?? []
-  if (reportableMatchIds.length > 1) {
+  const reportableMatches = await db
+    .select({
+      id: matches.id,
+      gameMode: matches.gameMode,
+      draftData: matches.draftData,
+      startedAt: DRAFT_COMPLETED_AT_SQL,
+    })
+    .from(matchParticipants)
+    .innerJoin(matches, eq(matchParticipants.matchId, matches.id))
+    .where(
+      and(
+        eq(matchParticipants.playerId, playerId),
+        eq(matches.status, 'active'),
+        notExists(db.select().from(heldMatchReports).where(eq(heldMatchReports.matchId, matches.id))),
+        sql`${DRAFT_COMPLETED_AT_SQL} is not null`,
+      ),
+    )
+    .orderBy(DRAFT_COMPLETED_AT_SQL, matches.id)
+
+  if (reportableMatches.length > 1) {
+    const listed = reportableMatches.map(match =>
+      m.bot_match_report_list_entry({
+        mode: getStoredGameModeContext(match.gameMode, match.draftData)?.label ?? formatModeLabel(match.gameMode),
+        timestamp: Math.floor(Number(match.startedAt) / 1000),
+        matchId: match.id,
+      }),
+    )
+    const first = m.bot_match_report_choose_match({ count: listed.length, matches: formatList(listed) })
+    if (first.length <= 4096) return { matchId: null, error: first }
+
+    // Keep each follow-up below Discord's embed description limit.
+    const pages = ['']
+    for (const entry of listed) {
+      const current = pages.at(-1)!
+      if (current.length + entry.length + 1 > 3900) pages.push(entry)
+      else pages[pages.length - 1] = current ? `${current}\n${entry}` : entry
+    }
     return {
       matchId: null,
-      error: 'You have multiple draft-complete matches to report. Pass `match_id` to pick the right one.',
+      error: m.bot_match_report_choose_match_long({ count: listed.length, matches: pages[0]! }),
+      moreMatches: pages.slice(1),
     }
   }
 
-  if (reportableMatchIds.length === 0) {
+  if (reportableMatches.length === 0) {
     return {
       matchId: null,
-      error: 'Could not find a draft-complete match for you. You can pass `match_id` explicitly.',
+      error: m.bot_match_report_no_match(),
     }
   }
 
-  return { matchId: reportableMatchIds[0] ?? null, error: null }
+  return { matchId: reportableMatches[0]!.id, error: null }
+}
+
+function formatList(items: string[]): string {
+  if (items.length <= 1) return items.join('')
+  return `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`
 }
 
 export async function preflightMatchCreateSessionState(
@@ -472,8 +476,8 @@ export async function preflightMatchCreateSessionState(
   playerId: string,
 ): Promise<
   | { kind: 'continue' }
-  | { kind: 'reuse-hosted-open-lobby', lobby: LobbyState }
-  | { kind: 'block-open-lobby', lobby: LobbyState }
+  | { kind: 'reuse-hosted-open-lobby'; lobby: LobbyState }
+  | { kind: 'block-open-lobby'; lobby: LobbyState }
 > {
   const [hostedOpenLobby, currentOpenLobby] = await Promise.all([
     getOpenSessionLobbyProjectionHostedBy(db, playerId),
@@ -489,6 +493,7 @@ export async function preflightMatchCreateSessionState(
 
 async function getRoleGateErrorForLobby(
   token: string | undefined,
+  db: ReturnType<typeof createDb>,
   kv: KVNamespace,
   lobby: LobbyState,
   requestedEntries: MatchJoinEntry[],
@@ -498,7 +503,22 @@ async function getRoleGateErrorForLobby(
 ): Promise<string | null> {
   if (skipMatchmakingRankGate) return null
   if (!lobby.minRole && !lobby.maxRole) return null
-  if (!lobby.guildId) return 'This lobby is not linked to a Discord server, so rank limits cannot be checked.'
+  if (!lobby.guildId) {
+    // Lobbies made in the app use the shared ladder, not the clicking member's Discord roles.
+    const rankGuildId = await resolveRankGuildId(db, kv, null)
+    const config = rankGuildId ? await getRankedRoleConfig(kv, rankGuildId) : emptyRankedRoleConfig()
+    const joiningIds = requestedEntries
+      .map(entry => entry.playerId)
+      .filter(playerId => !lobby.memberPlayerIds.includes(playerId))
+    const assignments = await loadPlayerRankAssignments(db, kv, null, joiningIds)
+    for (const playerId of joiningIds) {
+      const assignment = assignments.byPlayerId[playerId]
+      const tier = assignment && !assignment.unranked ? assignment.tier : null
+      const error = getLobbyRankGateError(lobby, config, tier)
+      if (error) return error
+    }
+    return null
+  }
   if (!token) return 'The bot cannot check rank limits right now. Ask a server admin to check its settings.'
 
   let config = rankedRoleConfigByGuildId.get(lobby.guildId)
@@ -506,14 +526,6 @@ async function getRoleGateErrorForLobby(
     config = await getRankedRoleConfig(kv, lobby.guildId)
     rankedRoleConfigByGuildId.set(lobby.guildId, config)
   }
-
-  const visuals = buildRankedRoleVisuals(config)
-  const minGateLabel = lobby.minRole
-    ? (visuals.find(option => option.tier === lobby.minRole)?.label ?? 'that ranked role')
-    : null
-  const maxGateLabel = lobby.maxRole
-    ? (visuals.find(option => option.tier === lobby.maxRole)?.label ?? 'that ranked role')
-    : null
 
   for (const entry of requestedEntries) {
     if (lobby.memberPlayerIds.includes(entry.playerId)) continue
@@ -526,8 +538,8 @@ async function getRoleGateErrorForLobby(
     }
 
     const currentTier = resolveCurrentCompetitiveTierFromRoleIds(roleIds, config)
-    if (!competitiveTierMeetsMinimum(currentTier, lobby.minRole)) return `This lobby requires at least ${minGateLabel}.`
-    if (!competitiveTierMeetsMaximum(currentTier, lobby.maxRole)) return `This lobby allows up to ${maxGateLabel}.`
+    const error = getLobbyRankGateError(lobby, config, currentTier)
+    if (error) return error
   }
 
   return null

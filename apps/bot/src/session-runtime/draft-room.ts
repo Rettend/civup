@@ -1,3 +1,7 @@
+import type { DraftLifecyclePayload } from './draft-lifecycle-events.ts'
+import type { RoomEffect, RoomRecord } from './draft-room-domain.ts'
+import type { StoredMapVoteState } from './map-vote-room-state.ts'
+import type { Connection, ConnectionContext, WSMessage } from './socket-server.ts'
 import type {
   CivBlitzPartialKit,
   DraftEvent,
@@ -8,10 +12,6 @@ import type {
   MapVoteSnapshot,
 } from '@civup/game'
 import type { DraftRuntimeConfig, SessionClientMessage, SessionServerMessage } from '@civup/session'
-import type { DraftLifecyclePayload } from './draft-lifecycle-events.ts'
-import type { RoomEffect, RoomRecord } from './draft-room-domain.ts'
-import type { StoredMapVoteState } from './map-vote-room-state.ts'
-import type { Connection, ConnectionContext, WSMessage } from './socket-server.ts'
 import {
   createDraft,
   DEFAULT_MAP_VOTE_SELECTION,
@@ -20,25 +20,27 @@ import {
   getCivBlitzRegistry,
   getCivBlitzStepCategories,
   getCurrentStep,
+  getDraftBanCount,
   getPickSeatForPlayer,
+  isBanCount,
   isCivBlitzFormatId,
   isDraftError,
   isMapVoteSupportedForMode,
   isRedDeathFormatId,
-  MAP_VOTE_MAP_IDS,
+  isTeamMode,
+  getMapVoteTiles,
   MAX_TIMER_SECONDS,
   normalizeMapVoteEnabled,
   normalizeMapVoteSelection,
   processDraftInput,
+  getRankedSettingsStartError,
+  validateRankedSettings,
   swapSeatDraftChoices,
 } from '@civup/game'
-import {
-  CIVUP_ACTIVITY_USER_ID_HEADER,
-  isAuthorizedInternalRequest,
-  verifySessionAccessToken,
-} from '@civup/utils'
+import { CIVUP_ACTIVITY_USER_ID_HEADER, isAuthorizedInternalRequest, verifySessionAccessToken } from '@civup/utils'
 import {
   applyDraftPreview,
+  canViewTeamSubmission,
   censorDraftPreviews,
   censorSanitizedDraftPreviews,
   createEmptyDraftPreviews,
@@ -60,7 +62,6 @@ import {
   normalizeRoomSwapState,
   normalizeStoredRoomRecord,
   ROOM_RECORD_KEY,
-
   setSwapDisconnectFinalizeAtCommand,
   startMapVoteCommand,
   updateConfigCommand,
@@ -72,13 +73,8 @@ import {
   isMapVoteInProgress,
   isMapVoteVoting,
   isValidMapVoteSelectionInput,
-
 } from './map-vote-room-state.ts'
-import {
-  buildHiddenDraftResult,
-  buildRandomDraftResult,
-  pickRandomDistinct,
-} from './random-draft.ts'
+import { buildHiddenDraftResult, buildRandomDraftResult, pickRandomDistinct } from './random-draft.ts'
 import { syncSessionDraftLifecyclePayload } from './session-do-client.ts'
 import { SessionSocketServer } from './socket-server.ts'
 import {
@@ -98,6 +94,11 @@ export interface DraftRuntimeEnv extends Cloudflare.Env {
 }
 
 // ── Connection State ─────────────────────────────────────────
+
+interface MapVoteReply {
+  sender: Connection
+  requestId: number
+}
 
 interface ConnectionState {
   playerId: string | null
@@ -153,8 +154,7 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
 
     try {
       await this.initializeDraftRuntime(config, { existing })
-    }
-    catch (error) {
+    } catch (error) {
       return json({ error: error instanceof Error ? error.message : String(error) }, 400)
     }
 
@@ -165,6 +165,7 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
     config: DraftRuntimeConfig,
     options: {
       existing?: RoomRecord | null
+      autoStartAt?: number | null
     } = {},
   ): Promise<RoomRecord> {
     const existing = options.existing ?? null
@@ -184,10 +185,16 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
       throw new Error('Empty civ pool')
     }
 
-    const civBlitzRegistry = config.civBlitz === true || isCivBlitzFormatId(config.formatId)
-      ? getCivBlitzRegistry(config.leaderDataVersion ?? 'live', { excludeBbgExpanded: config.civBlitzExcludeBbgExpanded !== false })
-      : null
+    if (config.banCount !== undefined && !isBanCount(config.banCount)) throw new Error('Invalid ban count')
+
+    const civBlitzRegistry =
+      config.civBlitz === true || isCivBlitzFormatId(config.formatId)
+        ? getCivBlitzRegistry(config.leaderDataVersion ?? 'live', {
+            excludeBbgExpanded: config.civBlitzExcludeBbgExpanded !== false,
+          })
+        : null
     const baseState = createDraft(config.matchId, format, config.seats, config.civPool, {
+      banCount: config.banCount,
       dealOptionsSize: config.dealOptionsSize,
       duplicateFactions: config.duplicateFactions,
       civBlitz: civBlitzRegistry
@@ -199,8 +206,10 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
           }
         : undefined,
     })
-    const mapVoteEnabled = normalizeMapVoteEnabled(format.gameMode, config.mapVoteEnabled === true, { redDeath: format.redDeath })
-    const state = withWaitingTimerConfig(format, baseState, config.timerConfig)
+    const mapVoteEnabled = normalizeMapVoteEnabled(format.gameMode, config.mapVoteEnabled === true, {
+      redDeath: format.redDeath,
+    })
+    const state = withWaitingTimerConfig(baseState, baseState.steps, config.timerConfig)
     const nextConfig: DraftRuntimeConfig = {
       ...config,
       randomDraft: config.hiddenDraft === true ? false : config.randomDraft,
@@ -211,9 +220,11 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
     const room = createRoomRecord(nextConfig, state, mapVote, {
       previews,
       lifecycleEventSequence: existing?.lifecycleEventSequence ?? 0,
+      autoStartAt: options.autoStartAt ?? null,
     })
 
     await this.setRoomRecord(room)
+    if (room.autoStartAt != null) await this.rescheduleRoomAlarm()
 
     return room
   }
@@ -229,11 +240,7 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
       return json({ error: 'Unauthorized' }, 401)
     }
 
-    const requestUrl = new URL(req.url)
-    const hasAccess = await verifySessionAccessToken(this.env.CIVUP_SECRET, requestUrl.searchParams.get('accessToken'), {
-      sessionId: await this.getSessionAccessId(room),
-      userId: activityUserId,
-    })
+    const hasAccess = await this.hasSessionReadAccess(req, activityUserId, room)
     if (!hasAccess) {
       return json({ error: 'Forbidden' }, 403)
     }
@@ -263,6 +270,17 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
     return room.state.matchId
   }
 
+  protected async hasSessionReadAccess(request: Request, playerId: string, room: RoomRecord): Promise<boolean> {
+    return !!(await verifySessionAccessToken(
+      this.env.CIVUP_SECRET,
+      new URL(request.url).searchParams.get('accessToken'),
+      {
+        sessionId: await this.getSessionAccessId(room),
+        userId: playerId,
+      },
+    ))
+  }
+
   protected async requireRoomRecord(): Promise<RoomRecord> {
     const room = await this.getRoomRecord()
     if (!room) {
@@ -285,7 +303,7 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
   }
 
   private async applyRoomTransition(
-    transition: { room: RoomRecord, effects: RoomEffect[] },
+    transition: { room: RoomRecord; effects: RoomEffect[] },
     action: string,
     _details?: Record<string, unknown>,
   ): Promise<RoomRecord> {
@@ -319,13 +337,18 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
           const task = this.syncDraftRuntimeLifecyclePayload(effect.payload, action)
           if (effect.delivery === 'await') {
             await task
-          }
-          else {
-            this.ctx.waitUntil(task.catch((error) => {
-              console.error('[draft-room] room effect failed', buildDraftRoomLogContext(action, room.state, {
-                effect: effect.type,
-              }), error)
-            }))
+          } else {
+            this.ctx.waitUntil(
+              task.catch(error => {
+                console.error(
+                  '[draft-room] room effect failed',
+                  buildDraftRoomLogContext(action, room.state, {
+                    effect: effect.type,
+                  }),
+                  error,
+                )
+              }),
+            )
           }
           break
         }
@@ -339,7 +362,8 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
           break
 
         case 'close-connections':
-          this.closeAllConnections(effect.reason)
+          if (room.state.status !== 'complete' || !this.retainCompletedDraftConnections())
+            this.closeAllConnections(effect.reason)
           break
       }
     }
@@ -349,10 +373,8 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
     }
   }
 
-  protected broadcastRoomRecord(room: RoomRecord, events: DraftEvent[]) {
-    const swapState = room.state.status === 'complete' && room.swapWindowOpen
-      ? this.getNormalizedSwapState(room)
-      : null
+  protected broadcastRoomRecord(room: RoomRecord, events: DraftEvent[], voteReply?: MapVoteReply) {
+    const swapState = room.state.status === 'complete' && room.swapWindowOpen ? this.getNormalizedSwapState(room) : null
 
     this.broadcastUpdate(
       room.state,
@@ -367,6 +389,8 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
       room.config.steamLobbyLink ?? null,
       room.config.permanentAlly === true,
       room.config.hiddenDraft === true,
+      room.config.gameSettings,
+      voteReply,
     )
   }
 
@@ -393,13 +417,9 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
       return
     }
 
-    const requestUrl = new URL(ctx.request.url)
-    const hasAccess = await verifySessionAccessToken(this.env.CIVUP_SECRET, requestUrl.searchParams.get('accessToken'), {
-      sessionId: await this.getSessionAccessId(room),
-      userId: playerId,
-    })
+    const hasAccess = await this.hasSessionReadAccess(ctx.request, playerId, room)
     if (!hasAccess) {
-      this.send(connection, { type: 'error', message: 'Session access token is invalid or expired' })
+      this.send(connection, { type: 'error', message: 'You cannot view this match.' })
       connection.close(4403, 'Forbidden')
       return
     }
@@ -409,14 +429,37 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
       if (connection.readyState >= 2) return
     }
 
+    const seatIndex = this.sendDraftInit(connection, room, playerId)
+
+    if (room.swapWindowOpen && seatIndex >= 0 && room.swapDisconnectFinalizeAt != null) {
+      await this.applyRoomTransition(
+        clearSwapDisconnectFinalizeAtCommand(room, {
+          type: 'clear-swap-disconnect-finalize-at',
+        }),
+        'swap-connect-clear-disconnect',
+        {
+          playerId,
+        },
+      )
+    }
+
+    if (
+      (room.state.status === 'complete' && !room.swapWindowOpen && !this.retainCompletedDraftConnections()) ||
+      room.state.status === 'cancelled'
+    ) {
+      connection.close(1000, 'Draft closed')
+    }
+  }
+
+  /** The caller must authorize this connection before sending its private draft view. */
+  protected sendDraftInit<TState>(connection: Connection<TState>, room: RoomRecord, playerId: string): number {
     const hostId = room.config.hostId ?? room.state.seats[0]?.playerId ?? ''
-    const seatIndex = playerId
-      ? room.state.seats.findIndex(s => s.playerId === playerId)
-      : -1
+    const seatIndex = playerId ? room.state.seats.findIndex(s => s.playerId === playerId) : -1
     const mapVote = this.buildMapVoteSnapshot(room.mapVote, seatIndex, room.state)
 
     this.send(connection, {
       type: 'init',
+      gameSettings: room.config.gameSettings,
       state: this.censorState(room.state, seatIndex),
       mapVote,
       leaderDataVersion: room.config.leaderDataVersion ?? 'live',
@@ -432,17 +475,11 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
       hiddenDraft: room.config.hiddenDraft === true,
     })
 
-    if (room.swapWindowOpen && seatIndex >= 0 && room.swapDisconnectFinalizeAt != null) {
-      await this.applyRoomTransition(clearSwapDisconnectFinalizeAtCommand(room, {
-        type: 'clear-swap-disconnect-finalize-at',
-      }), 'swap-connect-clear-disconnect', {
-        playerId,
-      })
-    }
+    return seatIndex
+  }
 
-    if ((room.state.status === 'complete' && !room.swapWindowOpen) || room.state.status === 'cancelled') {
-      connection.close(1000, 'Draft closed')
-    }
+  protected retainCompletedDraftConnections(): boolean {
+    return false
   }
 
   // ── WebSocket: Messages ────────────────────────────────────
@@ -453,8 +490,7 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
     let msg: SessionClientMessage
     try {
       msg = JSON.parse(message)
-    }
-    catch {
+    } catch {
       this.send(sender, { type: 'error', message: 'Invalid JSON' })
       return
     }
@@ -497,24 +533,25 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
       }
 
       case 'map-vote-selection': {
+        const requestId = Number.isSafeInteger(msg.requestId) ? msg.requestId : undefined
         if (seatIndex < 0) {
-          this.send(sender, { type: 'error', message: 'Not a participant' })
+          this.send(sender, { type: 'error', mapVoteRequestId: requestId, message: 'Not a participant' })
           return
         }
         if (!isValidMapVoteSelectionInput(msg.selection)) {
-          this.send(sender, { type: 'error', message: 'Invalid map vote selection' })
+          this.send(sender, { type: 'error', mapVoteRequestId: requestId, message: 'Invalid map vote selection' })
           return
         }
         const nextMapVote = await this.updateMapVoteSelection(state, config, seatIndex, msg.selection)
         if (nextMapVote === 'inactive') {
-          this.send(sender, { type: 'error', message: 'Map voting is not active' })
+          this.send(sender, { type: 'error', mapVoteRequestId: requestId, message: 'Map voting is not active' })
           return
         }
         if (nextMapVote === 'locked') {
-          this.send(sender, { type: 'error', message: 'Map vote already confirmed' })
+          this.send(sender, { type: 'error', mapVoteRequestId: requestId, message: 'Map vote already confirmed' })
           return
         }
-        await this.broadcastRoomState(state, config, [])
+        await this.broadcastRoomState(requestId == null ? undefined : { sender, requestId })
         break
       }
 
@@ -543,11 +580,7 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
           this.send(sender, { type: 'error', message: 'civIds must be an array' })
           return
         }
-        const result = processDraftInput(
-          state,
-          { type: 'BAN', seatIndex, civIds: msg.civIds },
-          format.blindBans,
-        )
+        const result = processDraftInput(state, { type: 'BAN', seatIndex, civIds: msg.civIds }, format.blindBans)
         if (isDraftError(result)) {
           this.send(sender, { type: 'error', message: result.error })
           return
@@ -565,10 +598,7 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
           this.send(sender, { type: 'error', message: 'civId must be a string' })
           return
         }
-        const previews = sanitizeDraftPreviews(
-          state,
-          room.previews,
-        )
+        const previews = sanitizeDraftPreviews(state, room.previews)
         const pickSeatIndex = getPickSeatForPlayer(state, seatIndex) ?? seatIndex
         const result = resolvePickSubmissionWithPreviews(
           state,
@@ -613,10 +643,7 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
           return
         }
 
-        const previews = sanitizeDraftPreviews(
-          state,
-          room.previews,
-        )
+        const previews = sanitizeDraftPreviews(state, room.previews)
         const nextPreviews = applyDraftPreview(state, previews, seatIndex, msg.action, msg.civIds)
         if ('error' in nextPreviews) {
           this.send(sender, { type: 'error', message: nextPreviews.error })
@@ -643,16 +670,16 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
           return
         }
 
-        if (msg.reason === 'revert' && state.status !== 'active' && !isMapVoteInProgress(await this.getStoredMapVoteState())) {
+        if (
+          msg.reason === 'revert' &&
+          state.status !== 'active' &&
+          !isMapVoteInProgress(await this.getStoredMapVoteState())
+        ) {
           this.send(sender, { type: 'error', message: 'Draft can only be reverted during an active draft' })
           return
         }
 
-        const result = processDraftInput(
-          state,
-          { type: 'CANCEL', reason: msg.reason },
-          format.blindBans,
-        )
+        const result = processDraftInput(state, { type: 'CANCEL', reason: msg.reason }, format.blindBans)
         if (isDraftError(result)) {
           this.send(sender, { type: 'error', message: result.error })
           return
@@ -686,14 +713,18 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
           completedSwaps: [...swapState.completedSwaps, { fromSeat: seatIndex, toSeat: msg.toSeat }],
         }
 
-        await this.applyRoomTransition(applyLeaderSwapCommand(room, {
-          type: 'apply-leader-swap',
-          nextState: swappedState,
-          swapState: nextSwapState,
-        }), 'leader-swap', {
-          fromSeat: seatIndex,
-          toSeat: msg.toSeat,
-        })
+        await this.applyRoomTransition(
+          applyLeaderSwapCommand(room, {
+            type: 'apply-leader-swap',
+            nextState: swappedState,
+            swapState: nextSwapState,
+          }),
+          'leader-swap',
+          {
+            fromSeat: seatIndex,
+            toSeat: msg.toSeat,
+          },
+        )
         break
       }
 
@@ -715,18 +746,26 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
         }
 
         const timerConfig = { banTimerSeconds, pickTimerSeconds }
-        const nextState = withWaitingTimerConfig(format, state, timerConfig)
+        const nextState = withWaitingTimerConfig(
+          state,
+          format.getSteps(state.seats.length, config.banCount ?? getDraftBanCount(state)),
+          timerConfig,
+        )
         const nextConfig = {
           ...config,
           timerConfig,
         } satisfies DraftRuntimeConfig
-        await this.applyRoomTransition(updateConfigCommand(room, {
-          type: 'update-config',
-          nextState,
-          nextConfig,
-        }), 'config-update', {
-          actor: playerId,
-        })
+        await this.applyRoomTransition(
+          updateConfigCommand(room, {
+            type: 'update-config',
+            nextState,
+            nextConfig,
+          }),
+          'config-update',
+          {
+            actor: playerId,
+          },
+        )
         break
       }
 
@@ -750,12 +789,16 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
     })
     if (nextDisconnectFinalizeAt == null || nextDisconnectFinalizeAt === disconnectFinalizeAt) return
 
-    await this.applyRoomTransition(setSwapDisconnectFinalizeAtCommand(room, {
-      type: 'set-swap-disconnect-finalize-at',
-      disconnectFinalizeAt: nextDisconnectFinalizeAt,
-    }), 'connection-close', {
-      disconnectedPlayerId: (connection.state as ConnectionState | null)?.playerId ?? null,
-    })
+    await this.applyRoomTransition(
+      setSwapDisconnectFinalizeAtCommand(room, {
+        type: 'set-swap-disconnect-finalize-at',
+        disconnectFinalizeAt: nextDisconnectFinalizeAt,
+      }),
+      'connection-close',
+      {
+        disconnectedPlayerId: (connection.state as ConnectionState | null)?.playerId ?? null,
+      },
+    )
   }
 
   override async onError(_connection: Connection, _error: unknown) {
@@ -785,6 +828,11 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
       return true
     }
 
+    const autoStartAt = getPendingAutoStartAt(room)
+    if (autoStartAt != null && autoStartAt <= now + 50) {
+      return this.autoStartWaitingDraft(room)
+    }
+
     if (state.status === 'complete' && room.swapWindowOpen) {
       const disconnectFinalizeAt = room.swapDisconnectFinalizeAt
       const safetyEndsAt = room.swapSafetyEndsAt
@@ -795,13 +843,16 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
         safetyEndsAt,
       })
       if (alarmAction === 'clear-disconnect-grace') {
-        await this.applyRoomTransition(clearSwapDisconnectFinalizeAtCommand(await this.requireRoomRecord(), {
-          type: 'clear-swap-disconnect-finalize-at',
-        }), 'swap-alarm-clear-disconnect', {
-          now,
-        })
-      }
-      else if (alarmAction === 'finalize') {
+        await this.applyRoomTransition(
+          clearSwapDisconnectFinalizeAtCommand(await this.requireRoomRecord(), {
+            type: 'clear-swap-disconnect-finalize-at',
+          }),
+          'swap-alarm-clear-disconnect',
+          {
+            now,
+          },
+        )
+      } else if (alarmAction === 'finalize') {
         await this.finalizeCompletedDraft(state)
         return true
       }
@@ -840,9 +891,12 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
       now: this.now(),
       random: () => this.random(),
     })
-    console.log('[draft-room] transition', buildDraftRoomLogContext('apply-result', transition.room.state, {
-      eventTypes: events.map(event => event.type),
-    }))
+    console.log(
+      '[draft-room] transition',
+      buildDraftRoomLogContext('apply-result', transition.room.state, {
+        eventTypes: events.map(event => event.type),
+      }),
+    )
     await this.applyRoomTransition(transition, 'apply-result', {
       eventTypes: events.map(event => event.type),
     })
@@ -851,27 +905,33 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
   private async recoverFailedDraftTimeout(room: RoomRecord, error: string, blindBans: boolean): Promise<boolean> {
     const state = room.state
     const step = getCurrentStep(state)
-    console.error('[draft-room] timeout resolution failed; cancelling draft to recover stale timer', buildDraftRoomLogContext('alarm-timeout-recovery', state, {
-      error,
-      timerEndsAt: room.timerEndsAt,
-      alarmStepIndex: room.alarmStepIndex,
-      stepAction: step?.action ?? null,
-      stepSeats: step?.seats ?? null,
-      stepCount: step?.count ?? null,
-      mapVotePhase: room.mapVote.phase,
-      mapVoteEndsAt: room.mapVote.endsAt,
-    }))
+    console.error(
+      '[draft-room] timeout resolution failed; cancelling draft to recover stale timer',
+      buildDraftRoomLogContext('alarm-timeout-recovery', state, {
+        error,
+        timerEndsAt: room.timerEndsAt,
+        alarmStepIndex: room.alarmStepIndex,
+        stepAction: step?.action ?? null,
+        stepSeats: step?.seats ?? null,
+        stepCount: step?.count ?? null,
+        mapVotePhase: room.mapVote.phase,
+        mapVoteEndsAt: room.mapVote.endsAt,
+      }),
+    )
 
     const cancelResult = processDraftInput(state, { type: 'CANCEL', reason: 'timeout' }, blindBans)
     if (isDraftError(cancelResult)) {
-      console.error('[draft-room] timeout recovery cancellation failed', buildDraftRoomLogContext('alarm-timeout-recovery', state, {
-        error: cancelResult.error,
-        originalError: error,
-        timerEndsAt: room.timerEndsAt,
-        alarmStepIndex: room.alarmStepIndex,
-        mapVotePhase: room.mapVote.phase,
-        mapVoteEndsAt: room.mapVote.endsAt,
-      }))
+      console.error(
+        '[draft-room] timeout recovery cancellation failed',
+        buildDraftRoomLogContext('alarm-timeout-recovery', state, {
+          error: cancelResult.error,
+          originalError: error,
+          timerEndsAt: room.timerEndsAt,
+          alarmStepIndex: room.alarmStepIndex,
+          mapVotePhase: room.mapVote.phase,
+          mapVoteEndsAt: room.mapVote.endsAt,
+        }),
+      )
       await this.rescheduleRoomAlarm()
       return false
     }
@@ -886,9 +946,7 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
     const step = getCurrentStep(state)
     if (!step) return
 
-    const activeSeats = step.seats === 'all'
-      ? Array.from({ length: state.seats.length }, (_, i) => i)
-      : step.seats
+    const activeSeats = step.seats === 'all' ? Array.from({ length: state.seats.length }, (_, i) => i) : step.seats
 
     let delayMs = DEBUG_ACTIVE_BOT_DELAY_MS
     for (const seatIndex of activeSeats) {
@@ -902,11 +960,17 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
       const scheduledDelayMs = delayMs
       delayMs += DEBUG_ACTIVE_BOT_STAGGER_MS
 
-      this.ctx.waitUntil(this.sleep(scheduledDelayMs)
-        .then(() => this.runBackgroundRoomOperation(() => this.runDebugActiveBotAction(scheduledStepIndex, seatIndex, blindBans)))
-        .catch((error) => {
-          console.error(`Debug active bot action failed for seat ${seatIndex} in match ${state.matchId}:`, error)
-        }))
+      this.ctx.waitUntil(
+        this.sleep(scheduledDelayMs)
+          .then(() =>
+            this.runBackgroundRoomOperation(() =>
+              this.runDebugActiveBotAction(scheduledStepIndex, seatIndex, blindBans),
+            ),
+          )
+          .catch(error => {
+            console.error(`Debug active bot action failed for seat ${seatIndex} in match ${state.matchId}:`, error)
+          }),
+      )
     }
   }
 
@@ -921,11 +985,13 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
       const scheduledDelayMs = delayMs
       delayMs += DEBUG_ACTIVE_BOT_STAGGER_MS
 
-      this.ctx.waitUntil(this.sleep(scheduledDelayMs)
-        .then(() => this.runBackgroundRoomOperation(() => this.runDebugMapVoteBotAction(seatIndex, config)))
-        .catch((error) => {
-          console.error(`Debug map vote bot action failed for seat ${seatIndex} in match ${state.matchId}:`, error)
-        }))
+      this.ctx.waitUntil(
+        this.sleep(scheduledDelayMs)
+          .then(() => this.runBackgroundRoomOperation(() => this.runDebugMapVoteBotAction(seatIndex, config)))
+          .catch(error => {
+            console.error(`Debug map vote bot action failed for seat ${seatIndex} in match ${state.matchId}:`, error)
+          }),
+      )
     }
   }
 
@@ -944,9 +1010,7 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
     const submittedCount = state.submissions[seatIndex]?.length ?? 0
     if (submittedCount >= step.count) return
 
-    let result:
-      | { state: DraftState, events: DraftEvent[] }
-      | { error: string }
+    let result: { state: DraftState; events: DraftEvent[] } | { error: string }
 
     if (step.civBlitz) {
       const kit = buildDebugCivBlitzKit(state, seatIndex, () => this.random())
@@ -956,30 +1020,26 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
         { type: 'CIV_BLITZ_SUBMIT', seatIndex, kit },
         { blindBans, random: () => this.random() },
       )
-    }
-    else if (step.action === 'ban') {
-      const availablePool = [...(state.dealtCivIdsBySeat?.[seatIndex]?.length ? state.dealtCivIdsBySeat[seatIndex]! : state.dealtCivIds?.length ? state.dealtCivIds : state.availableCivIds)]
+    } else if (step.action === 'ban') {
+      const availablePool = [
+        ...(state.dealtCivIdsBySeat?.[seatIndex]?.length
+          ? state.dealtCivIdsBySeat[seatIndex]!
+          : state.dealtCivIds?.length
+            ? state.dealtCivIds
+            : state.availableCivIds),
+      ]
       if (availablePool.length === 0) return
       const remainingCount = Math.min(step.count - submittedCount, availablePool.length)
       if (remainingCount <= 0) return
 
       const civIds = pickRandomDistinct(availablePool, remainingCount, () => this.random())
-      result = processDraftInput(
-        state,
-        { type: 'BAN', seatIndex, civIds },
-        blindBans,
-      )
-    }
-    else {
+      result = processDraftInput(state, { type: 'BAN', seatIndex, civIds }, blindBans)
+    } else {
       const availablePool = getDebugPickPool(state, step, seatIndex)
       if (availablePool.length === 0) return
       const [civId] = pickRandomDistinct(availablePool, 1, () => this.random())
       if (!civId) return
-      result = processDraftInput(
-        state,
-        { type: 'PICK', seatIndex, civId },
-        blindBans,
-      )
+      result = processDraftInput(state, { type: 'PICK', seatIndex, civId }, blindBans)
     }
     if (isDraftError(result)) return
 
@@ -988,18 +1048,26 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
 
     const nextStep = nextState.steps[nextState.currentStepIndex]
     const nextSubmittedCount = nextState.submissions[seatIndex]?.length ?? 0
-    const needsFollowUpOnSameStep = nextState.status === 'active'
-      && nextState.currentStepIndex === stepIndex
-      && nextStep != null
-      && isSeatInStep(nextStep, seatIndex, nextState.seats.length)
-      && nextSubmittedCount < nextStep.count
+    const needsFollowUpOnSameStep =
+      nextState.status === 'active' &&
+      nextState.currentStepIndex === stepIndex &&
+      nextStep != null &&
+      isSeatInStep(nextStep, seatIndex, nextState.seats.length) &&
+      nextSubmittedCount < nextStep.count
 
     if (needsFollowUpOnSameStep) {
-      this.ctx.waitUntil(this.sleep(DEBUG_ACTIVE_BOT_DELAY_MS)
-        .then(() => this.runBackgroundRoomOperation(() => this.runDebugActiveBotAction(stepIndex, seatIndex, blindBans)))
-        .catch((error) => {
-          console.error(`Debug active bot follow-up action failed for seat ${seatIndex} in match ${nextState.matchId}:`, error)
-        }))
+      this.ctx.waitUntil(
+        this.sleep(DEBUG_ACTIVE_BOT_DELAY_MS)
+          .then(() =>
+            this.runBackgroundRoomOperation(() => this.runDebugActiveBotAction(stepIndex, seatIndex, blindBans)),
+          )
+          .catch(error => {
+            console.error(
+              `Debug active bot follow-up action failed for seat ${seatIndex} in match ${nextState.matchId}:`,
+              error,
+            )
+          }),
+      )
     }
   }
 
@@ -1015,16 +1083,20 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
     if (!isMapVoteVoting(mapVoteState) || mapVoteState.confirmations[seatIndex] === true) return
 
     const selection = mapVoteState.selections[seatIndex] ?? DEFAULT_MAP_VOTE_SELECTION
-    const normalizedSelection = normalizeMapVoteSelection(selection)
+    const mode = draftFormatMap.get(state.formatId)?.gameMode ?? 'ffa'
+    const normalizedSelection = normalizeMapVoteSelection(selection, mode)
     const nextSelection: MapVoteSelection = {
-      maps: normalizedSelection.maps.length > 0
-        ? normalizedSelection.maps
-        : pickRandomDistinct([...MAP_VOTE_MAP_IDS], 1 + Math.floor(this.random() * 3), () => this.random()),
+      maps:
+        normalizedSelection.maps.length > 0
+          ? normalizedSelection.maps
+          : pickRandomDistinct(getMapVoteTiles(mode), 1 + Math.floor(this.random() * 3), () => this.random()).map(
+              tile => ({ map: tile.id, position: 'standard' }),
+            ),
     }
 
     const updated = await this.updateMapVoteSelection(state, config, seatIndex, nextSelection)
     if (typeof updated !== 'string') {
-      await this.broadcastRoomState(state, config, [])
+      await this.broadcastRoomState()
     }
 
     await this.confirmMapVote(state, config, seatIndex)
@@ -1044,11 +1116,14 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
     const result = await syncSessionDraftLifecyclePayload(this.env.SessionDO, payload.matchId, payload)
     if (result.ok) return
 
-    console.error('[draft-room] lifecycle sync deferred to session runtime', buildDraftLifecycleLogContext(payload, {
-      action,
-      status: result.status,
-      error: result.error,
-    }))
+    console.error(
+      '[draft-room] lifecycle sync deferred to session runtime',
+      buildDraftLifecycleLogContext(payload, {
+        action,
+        status: result.status,
+        error: result.error,
+      }),
+    )
   }
 
   protected async rescheduleRoomAlarm() {
@@ -1087,7 +1162,11 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
     return transition.response === true
   }
 
-  private async handleStart(state: DraftState, config: DraftRuntimeConfig, format: NonNullable<ReturnType<typeof draftFormatMap.get>>): Promise<string | null> {
+  private async handleStart(
+    state: DraftState,
+    config: DraftRuntimeConfig,
+    format: NonNullable<ReturnType<typeof draftFormatMap.get>>,
+  ): Promise<string | null> {
     if (state.status !== 'waiting') {
       const result = processDraftInput(state, { type: 'START' }, format.blindBans)
       if (isDraftError(result)) return result.error
@@ -1098,10 +1177,13 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
     const room = await this.requireRoomRecord()
     const mapVoteState = room.mapVote
     if (mapVoteState.enabled && mapVoteState.phase === 'idle') {
-      await this.applyRoomTransition(startMapVoteCommand(room, {
-        type: 'start-map-vote',
-        now: this.now(),
-      }), 'start-map-vote')
+      await this.applyRoomTransition(
+        startMapVoteCommand(room, {
+          type: 'start-map-vote',
+          now: this.now(),
+        }),
+        'start-map-vote',
+      )
       return null
     }
 
@@ -1110,6 +1192,31 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
     }
 
     return this.startActualDraft(state, config, format)
+  }
+
+  // The host already chose Start in the lobby. Their client normally sends the
+  // start message right after connecting; this keeps the draft moving if it can't.
+  private async autoStartWaitingDraft(room: RoomRecord): Promise<boolean> {
+    const format = draftFormatMap.get(room.config.formatId)
+    const cleared = await this.setRoomRecord({ ...room, autoStartAt: null })
+    if (!format) {
+      await this.rescheduleRoomAlarm()
+      return false
+    }
+
+    console.warn(
+      '[draft-room] host did not start the draft; starting it automatically',
+      buildDraftRoomLogContext('auto-start', cleared.state),
+    )
+    const error = await this.handleStart(cleared.state, cleared.config, format)
+    if (error) {
+      console.error(
+        '[draft-room] automatic draft start failed',
+        buildDraftRoomLogContext('auto-start', cleared.state, { error }),
+      )
+    }
+    await this.rescheduleRoomAlarm()
+    return true
   }
 
   private async handleMapVoteAlarm(state: DraftState, _config: DraftRuntimeConfig): Promise<boolean> {
@@ -1191,10 +1298,29 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
     const nextRoom = await this.applyRoomTransition(transition, 'map-vote-finish-reveal')
     const format = draftFormatMap.get(nextRoom.config.formatId)
     if (!format) return
-    await this.startActualDraft(nextRoom.state, nextRoom.config, format)
+    const error = await this.startActualDraft(nextRoom.state, nextRoom.config, format)
+    if (error) {
+      for (const connection of this.getConnections()) this.send(connection, { type: 'error', message: error })
+    }
   }
 
-  private async startActualDraft(state: DraftState, config: DraftRuntimeConfig, format: NonNullable<ReturnType<typeof draftFormatMap.get>>): Promise<string | null> {
+  private async startActualDraft(
+    state: DraftState,
+    config: DraftRuntimeConfig,
+    format: NonNullable<ReturnType<typeof draftFormatMap.get>>,
+  ): Promise<string | null> {
+    const room = await this.requireRoomRecord()
+    const settingsError = getRankedSettingsStartError(
+      validateRankedSettings({
+        agreement: config.gameSettings,
+        mode: format.gameMode,
+        roster: state.seats,
+        redDeath: format.redDeath,
+        permanentAlly: config.permanentAlly,
+        mapVoteResult: room.mapVote.result,
+      }),
+    )
+    if (config.gameSettings && settingsError) return settingsError
     if (config.hiddenDraft) {
       const result = buildHiddenDraftResult(state)
       await this.applyResult(result.state, result.events)
@@ -1213,9 +1339,9 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
     return null
   }
 
-  private async broadcastRoomState(_state: DraftState, _config: DraftRuntimeConfig, events: DraftEvent[]) {
+  private async broadcastRoomState(voteReply?: MapVoteReply) {
     const room = await this.requireRoomRecord()
-    this.broadcastRoomRecord(room, events)
+    this.broadcastRoomRecord(room, [], voteReply)
   }
 
   protected async syncDraftRuntimeSteamLobbyLink(steamLobbyLink: string | null): Promise<void> {
@@ -1244,9 +1370,24 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
     return this.buildMapVoteSnapshot(await this.getStoredMapVoteState(), seatIndex, state)
   }
 
-  private buildMapVoteSnapshot(mapVoteState: StoredMapVoteState, seatIndex: number, state?: DraftState): MapVoteSnapshot {
+  private buildMapVoteSnapshot(
+    mapVoteState: StoredMapVoteState,
+    seatIndex: number,
+    state?: DraftState,
+  ): MapVoteSnapshot {
     if (!mapVoteState.enabled) return { ...EMPTY_MAP_VOTE_SNAPSHOT }
+    const mode = state ? (draftFormatMap.get(state.formatId)?.gameMode ?? 'ffa') : undefined
     const resolvedSeatIndex = seatIndex >= 0 ? seatIndex : null
+    const teammatePicks: NonNullable<MapVoteSnapshot['teammatePicks']> = {}
+    if (mapVoteState.phase === 'voting' && state && mode && isTeamMode(mode) && resolvedSeatIndex != null) {
+      for (let index = 0; index < state.seats.length; index++) {
+        if (index === resolvedSeatIndex || !canViewTeamSubmission(state, resolvedSeatIndex, index)) continue
+        const selection = mapVoteState.selections[index]
+        if (!selection) continue
+        const { maps } = normalizeMapVoteSelection(selection, mode)
+        if (maps.length) teammatePicks[index] = maps
+      }
+    }
     const confirmedSeatIndices = Object.entries(mapVoteState.confirmations)
       .filter(([, confirmed]) => confirmed === true)
       .map(([index]) => Number(index))
@@ -1255,19 +1396,28 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
 
     return {
       enabled: mapVoteState.enabled,
-      supported: state ? isMapVoteSupportedForMode(draftFormatMap.get(state.formatId)?.gameMode ?? 'ffa', { redDeath: isRedDeathFormatId(state.formatId) }) : mapVoteState.enabled,
+      supported: state
+        ? isMapVoteSupportedForMode(draftFormatMap.get(state.formatId)?.gameMode ?? 'ffa', {
+            redDeath: isRedDeathFormatId(state.formatId),
+          })
+        : mapVoteState.enabled,
       phase: mapVoteState.phase,
       endsAt: mapVoteState.endsAt,
-      selection: resolvedSeatIndex == null ? null : normalizeMapVoteSelection(mapVoteState.selections[resolvedSeatIndex] ?? DEFAULT_MAP_VOTE_SELECTION),
+      selection:
+        resolvedSeatIndex == null
+          ? null
+          : normalizeMapVoteSelection(mapVoteState.selections[resolvedSeatIndex] ?? DEFAULT_MAP_VOTE_SELECTION, mode),
       hasConfirmed: resolvedSeatIndex == null ? false : mapVoteState.confirmations[resolvedSeatIndex] === true,
+      ...(Object.keys(teammatePicks).length ? { teammatePicks } : {}),
       confirmedSeatIndices,
-      revealedVotes: mapVoteState.phase === 'reveal' || mapVoteState.phase === 'done'
-        ? mapVoteState.revealedVotes?.map(ballot => ({
-            seatIndex: ballot.seatIndex,
-            confirmed: ballot.confirmed,
-            maps: [...normalizeMapVoteSelection(ballot).maps],
-          })) ?? null
-        : null,
+      revealedVotes:
+        mapVoteState.phase === 'reveal' || mapVoteState.phase === 'done'
+          ? (mapVoteState.revealedVotes?.map(ballot => ({
+              seatIndex: ballot.seatIndex,
+              confirmed: ballot.confirmed,
+              maps: [...normalizeMapVoteSelection(ballot, mode).maps],
+            })) ?? null)
+          : null,
       result: mapVoteState.phase === 'reveal' || mapVoteState.phase === 'done' ? mapVoteState.result : null,
     }
   }
@@ -1296,6 +1446,8 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
     steamLobbyLink: string | null,
     permanentAlly: boolean,
     hiddenDraft: boolean,
+    gameSettings?: DraftRuntimeConfig['gameSettings'],
+    voteReply?: MapVoteReply,
   ) {
     const sanitizedPreviews = sanitizeDraftPreviews(state, previews)
     const previewCache = new Map<number, DraftPreviewState>()
@@ -1307,8 +1459,10 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
 
       this.send(conn, {
         type: 'update',
+        mapVoteRequestId: voteReply?.sender === conn ? voteReply.requestId : undefined,
+        gameSettings,
         state: this.censorState(state, seatIndex),
-        mapVote: this.buildMapVoteSnapshot(mapVoteState, seatIndex),
+        mapVote: this.buildMapVoteSnapshot(mapVoteState, seatIndex, state),
         leaderDataVersion: leaderDataVersion ?? 'live',
         hostId,
         events: this.censorEvents(events, seatIndex),
@@ -1352,7 +1506,7 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
 
   /** Censors events for blind bans: hides other players' selections */
   private censorEvents(events: DraftEvent[], seatIndex: number): DraftEvent[] {
-    return events.map((e) => {
+    return events.map(e => {
       if (e.type === 'BAN_SUBMITTED' && e.blind && e.seatIndex !== seatIndex) {
         return { ...e, civIds: [] }
       }
@@ -1368,7 +1522,7 @@ export class SessionDraftRuntime<Env extends DraftRuntimeEnv = DraftRuntimeEnv> 
 
   // ── Internal: Send message ─────────────────────────────────
 
-  private send(connection: Connection, message: SessionServerMessage) {
+  private send<TState>(connection: Connection<TState>, message: SessionServerMessage) {
     this.sendConnectionMessage(connection, JSON.stringify(message))
   }
 
@@ -1390,7 +1544,13 @@ function isDebugActiveBotPlayerId(playerId: string | null | undefined): boolean 
 }
 
 function getDebugPickPool(state: DraftState, step: DraftState['steps'][number], seatIndex: number): string[] {
-  const pool = [...(state.dealtCivIdsBySeat?.[seatIndex]?.length ? state.dealtCivIdsBySeat[seatIndex]! : state.dealtCivIds?.length ? state.dealtCivIds : state.availableCivIds)]
+  const pool = [
+    ...(state.dealtCivIdsBySeat?.[seatIndex]?.length
+      ? state.dealtCivIdsBySeat[seatIndex]!
+      : state.dealtCivIds?.length
+        ? state.dealtCivIds
+        : state.availableCivIds),
+  ]
   if (!step.blind || state.duplicateFactions) return pool
   return pool.filter(civId => !hasSameTeamPickSubmission(state, seatIndex, civId))
 }
@@ -1408,11 +1568,7 @@ function hasSameTeamPickSubmission(state: DraftState, seatIndex: number, civId: 
   return false
 }
 
-function buildDebugCivBlitzKit(
-  state: DraftState,
-  seatIndex: number,
-  random: () => number,
-): CivBlitzPartialKit | null {
+function buildDebugCivBlitzKit(state: DraftState, seatIndex: number, random: () => number): CivBlitzPartialKit | null {
   const step = getCurrentStep(state)
   const options = state.civBlitz?.optionsBySeat[seatIndex]
   if (!step?.civBlitz || !options) return null
@@ -1427,7 +1583,11 @@ function buildDebugCivBlitzKit(
   return kit
 }
 
-function getCachedSeatIndex(state: DraftState, cache: Map<string, number>, playerId: string | null | undefined): number {
+function getCachedSeatIndex(
+  state: DraftState,
+  cache: Map<string, number>,
+  playerId: string | null | undefined,
+): number {
   if (!playerId) return -1
   const cached = cache.get(playerId)
   if (cached != null) return cached
@@ -1484,21 +1644,30 @@ function buildDraftLifecycleLogContext(
   })
 }
 
+function getPendingAutoStartAt(room: RoomRecord): number | null {
+  if (room.autoStartAt == null || room.state.status !== 'waiting') return null
+  if (room.mapVote.enabled && room.mapVote.phase !== 'idle') return null
+  return room.autoStartAt
+}
+
 function getNextRoomAlarmAt(room: RoomRecord): number | null {
   const candidates: number[] = []
 
+  const autoStartAt = getPendingAutoStartAt(room)
+  if (autoStartAt != null) candidates.push(autoStartAt)
+
   if (
-    room.state.status === 'active'
-    && room.timerEndsAt != null
-    && room.alarmStepIndex === room.state.currentStepIndex
+    room.state.status === 'active' &&
+    room.timerEndsAt != null &&
+    room.alarmStepIndex === room.state.currentStepIndex
   ) {
     candidates.push(room.timerEndsAt)
   }
 
   if (
-    room.mapVote.enabled
-    && (room.mapVote.phase === 'voting' || room.mapVote.phase === 'reveal')
-    && room.mapVote.endsAt != null
+    room.mapVote.enabled &&
+    (room.mapVote.phase === 'voting' || room.mapVote.phase === 'reveal') &&
+    room.mapVote.endsAt != null
   ) {
     candidates.push(room.mapVote.endsAt)
   }
@@ -1534,7 +1703,7 @@ export function censorDraftStateForSeat(state: DraftState, seatIndex: number): D
     const submissions: DraftState['submissions'] = {}
     for (const [rawSeatIndex, civIds] of Object.entries(state.submissions)) {
       const submittedSeatIndex = Number(rawSeatIndex)
-      submissions[submittedSeatIndex] = canViewBlindPickSubmission(state, seatIndex, submittedSeatIndex)
+      submissions[submittedSeatIndex] = canViewTeamSubmission(state, seatIndex, submittedSeatIndex)
         ? [...civIds]
         : Array.from({ length: civIds.length }, () => '__blind__')
     }
@@ -1548,7 +1717,7 @@ export function censorDraftStateForSeat(state: DraftState, seatIndex: number): D
     const submissions: DraftState['submissions'] = {}
     for (const [rawSeatIndex, civIds] of Object.entries(state.submissions)) {
       const submittedSeatIndex = Number(rawSeatIndex)
-      submissions[submittedSeatIndex] = canViewBlindPickSubmission(state, seatIndex, submittedSeatIndex)
+      submissions[submittedSeatIndex] = canViewTeamSubmission(state, seatIndex, submittedSeatIndex)
         ? [...civIds]
         : Array.from({ length: civIds.length }, () => '__blind__')
     }
@@ -1559,18 +1728,20 @@ export function censorDraftStateForSeat(state: DraftState, seatIndex: number): D
   }
 
   if (state.civBlitz && state.status === 'active') {
-    const ownOptions = seatIndex >= 0 ? state.civBlitz.optionsBySeat[seatIndex] ?? null : null
+    const ownOptions = seatIndex >= 0 ? (state.civBlitz.optionsBySeat[seatIndex] ?? null) : null
     nextState = {
       ...nextState,
       civBlitz: {
         ...state.civBlitz,
         optionsBySeat: ownOptions ? { [seatIndex]: ownOptions } : {},
-        submissions: Object.fromEntries(Object.entries(state.civBlitz.submissions).map(([rawSeatIndex, kit]) => [
-          rawSeatIndex,
-          canViewBlindPickSubmission(state, seatIndex, Number(rawSeatIndex))
-            ? { ...kit }
-            : Object.fromEntries(Object.keys(kit).map(category => [category, '__blind__'])),
-        ])),
+        submissions: Object.fromEntries(
+          Object.entries(state.civBlitz.submissions).map(([rawSeatIndex, kit]) => [
+            rawSeatIndex,
+            canViewTeamSubmission(state, seatIndex, Number(rawSeatIndex))
+              ? { ...kit }
+              : Object.fromEntries(Object.keys(kit).map(category => [category, '__blind__'])),
+          ]),
+        ),
       },
     }
   }
@@ -1578,14 +1749,12 @@ export function censorDraftStateForSeat(state: DraftState, seatIndex: number): D
   if (state.pendingBlindBans.length > 0) {
     nextState = {
       ...nextState,
-      pendingBlindBans: state.pendingBlindBans.filter(
-        b => canViewBlindPickSubmission(state, seatIndex, b.seatIndex),
-      ),
+      pendingBlindBans: state.pendingBlindBans.filter(b => canViewTeamSubmission(state, seatIndex, b.seatIndex)),
     }
   }
 
   if (nextState.dealtCivIdsBySeat) {
-    const ownDealt = seatIndex >= 0 ? nextState.dealtCivIdsBySeat[seatIndex] ?? null : null
+    const ownDealt = seatIndex >= 0 ? (nextState.dealtCivIdsBySeat[seatIndex] ?? null) : null
     nextState = {
       ...nextState,
       dealtCivIds: ownDealt,
@@ -1594,7 +1763,8 @@ export function censorDraftStateForSeat(state: DraftState, seatIndex: number): D
   }
 
   if (seatCanSeeDealtOptions(nextState, seatIndex)) return nextState
-  if (nextState.dealtCivIds == null && nextState.dealtCivIdsBySeat == null && !isRedDeathDraftState(nextState)) return nextState
+  if (nextState.dealtCivIds == null && nextState.dealtCivIdsBySeat == null && !isRedDeathDraftState(nextState))
+    return nextState
 
   return {
     ...nextState,
@@ -1602,16 +1772,6 @@ export function censorDraftStateForSeat(state: DraftState, seatIndex: number): D
     dealtCivIdsBySeat: null,
     availableCivIds: isRedDeathDraftState(nextState) ? [] : nextState.availableCivIds,
   }
-}
-
-function canViewBlindPickSubmission(state: DraftState, viewerSeatIndex: number, submittedSeatIndex: number): boolean {
-  if (viewerSeatIndex === submittedSeatIndex) return true
-
-  const viewerSeat = state.seats[viewerSeatIndex]
-  const submittedSeat = state.seats[submittedSeatIndex]
-  if (!viewerSeat || !submittedSeat) return false
-  if (viewerSeat.team == null || submittedSeat.team == null) return false
-  return viewerSeat.team === submittedSeat.team
 }
 
 function seatCanSeeDealtOptions(state: DraftState, seatIndex: number): boolean {
@@ -1640,11 +1800,10 @@ function json(data: unknown, status = 200): Response {
 }
 
 function withWaitingTimerConfig(
-  format: { getSteps: (seatCount: number) => DraftState['steps'] },
   state: DraftState,
+  baseSteps: DraftState['steps'],
   timerConfig: DraftRuntimeConfig['timerConfig'] | undefined,
 ): DraftState {
-  const baseSteps = format.getSteps(state.seats.length)
   const configuredSteps = applyTimerConfigToSteps(baseSteps, timerConfig)
   return {
     ...state,
@@ -1662,7 +1821,7 @@ function applyTimerConfigToSteps(
   const pickTimer = normalizeTimerSeconds(timerConfig.pickTimerSeconds)
   if (banTimer == null && pickTimer == null) return steps
 
-  return steps.map((step) => {
+  return steps.map(step => {
     if (step.action === 'ban' && banTimer != null) return { ...step, timer: banTimer }
     if (step.action === 'pick' && pickTimer != null) {
       return {

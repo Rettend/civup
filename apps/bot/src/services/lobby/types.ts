@@ -1,4 +1,4 @@
-import type { CompetitiveTier, GameMode, LeaderDataVersion } from '@civup/game'
+import type { CompetitiveTier, GameMode, GameSettingsAgreement, LeaderDataVersion } from '@civup/game'
 
 export type LobbyStatus = 'open' | 'drafting' | 'active' | 'completed' | 'cancelled' | 'scrubbed'
 export type LobbyArrangeStrategy = 'randomize' | 'balance' | 'shuffle-teams'
@@ -9,11 +9,13 @@ export interface LobbyArrangeMarker {
 }
 
 export interface LobbyDraftConfig {
+  gameSettings?: GameSettingsAgreement
   banTimerSeconds: number | null
   pickTimerSeconds: number | null
   leaderPoolSize: number | null
   leaderDataVersion: LeaderDataVersion
   mapVoteEnabled: boolean
+  banCount?: number
   blindBans: boolean
   simultaneousPick: boolean
   permanentAlly: boolean
@@ -27,6 +29,8 @@ export interface LobbyDraftConfig {
   hiddenDraft: boolean
   duplicateFactions: boolean
   closed?: boolean
+  /** Off when the host turned match voice channels off. Missing means on. */
+  matchVoice?: boolean
 }
 
 export interface LobbyState {
@@ -35,8 +39,8 @@ export interface LobbyState {
   status: LobbyStatus
   guildId: string | null
   hostId: string
-  channelId: string
-  messageId: string
+  channelId: string | null
+  messageId: string | null
   matchId: string | null
   steamLobbyLink: string | null
   minRole: CompetitiveTier | null
@@ -53,7 +57,10 @@ export interface LobbyState {
   revision: number
 }
 
-export interface StoredLobbyState extends Omit<LobbyState, 'draftConfig' | 'slots' | 'revision' | 'memberPlayerIds' | 'steamLobbyLink' | 'lastActivityAt' | 'lastArrange'> {
+export interface StoredLobbyState extends Omit<
+  LobbyState,
+  'draftConfig' | 'slots' | 'revision' | 'memberPlayerIds' | 'steamLobbyLink' | 'lastActivityAt' | 'lastArrange'
+> {
   steamLobbyLink?: unknown
   draftConfig?: Partial<LobbyDraftConfig> | null
   slots?: unknown

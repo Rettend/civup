@@ -1,8 +1,9 @@
+import { Database } from 'bun:sqlite'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { Database } from 'bun:sqlite'
+import { civHash, DISTRICT_TYPE_NAMES, GOVERNOR_TYPE_NAMES } from './civ-hash.ts'
 
-const CRC32_TABLE = createCrc32Table()
+export { civHash, crc32 } from './civ-hash.ts'
 
 const CORE_TYPES = [
   'YIELD_FOOD',
@@ -254,26 +255,7 @@ const STATIC_TYPE_NAMES = [
   'BUILDING_ANGKOR_WAT',
   'BUILDING_CONSULATE',
   'BUILDING_CHANCERY',
-  'DISTRICT_CITY_CENTER',
-  'DISTRICT_CAMPUS',
-  'DISTRICT_HOLY_SITE',
-  'DISTRICT_ENCAMPMENT',
-  'DISTRICT_HARBOR',
-  'DISTRICT_COMMERCIAL_HUB',
-  'DISTRICT_ENTERTAINMENT_COMPLEX',
-  'DISTRICT_THEATER',
-  'DISTRICT_INDUSTRIAL_ZONE',
-  'DISTRICT_GOVERNMENT',
-  'DISTRICT_AQUEDUCT',
-  'DISTRICT_WONDER',
-  'DISTRICT_NEIGHBORHOOD',
-  'DISTRICT_SPACEPORT',
-  'DISTRICT_AERODROME',
-  'DISTRICT_PRESERVE',
-  'DISTRICT_DIPLOMATIC_QUARTER',
-  'DISTRICT_CANAL',
-  'DISTRICT_DAM',
-  'DISTRICT_WATER_ENTERTAINMENT_COMPLEX',
+  ...DISTRICT_TYPE_NAMES,
   'IMPROVEMENT_FARM',
   'IMPROVEMENT_MINE',
   'IMPROVEMENT_QUARRY',
@@ -285,14 +267,7 @@ const STATIC_TYPE_NAMES = [
   'IMPROVEMENT_FORT',
   'IMPROVEMENT_OIL_WELL',
   'IMPROVEMENT_SEASIDE_RESORT',
-  'GOVERNOR_THE_AMBASSADOR',
-  'GOVERNOR_THE_BUILDER',
-  'GOVERNOR_THE_CARDINAL',
-  'GOVERNOR_THE_DEFENDER',
-  'GOVERNOR_THE_EDUCATOR',
-  'GOVERNOR_THE_MERCHANT',
-  'GOVERNOR_THE_RESOURCE_MANAGER',
-  'GOVERNOR_IBRAHIM',
+  ...GOVERNOR_TYPE_NAMES,
   'GOVERNOR_PROMOTION_BUILDER_GUILDMASTER',
   'GOVERNOR_PROMOTION_CARDINAL_BISHOP',
   'GOVERNOR_PROMOTION_DEFENSE_LOGISTICS',
@@ -343,17 +318,6 @@ export interface CreateHashResolverOptions {
   loadDefaultTypesDb?: boolean
 }
 
-export function crc32(value: Uint8Array | string): number {
-  const bytes = typeof value === 'string' ? new TextEncoder().encode(value) : value
-  let crc = 0xFFFFFFFF
-  for (const byte of bytes) crc = CRC32_TABLE[(crc ^ byte) & 0xFF]! ^ (crc >>> 8)
-  return (crc ^ 0xFFFFFFFF) >>> 0
-}
-
-export function civHash(type: string): number {
-  return (~crc32(type)) >>> 0
-}
-
 export function resolveCoreType(hash: number): string | null {
   return CORE_TYPE_NAMES.get(hash) ?? null
 }
@@ -377,8 +341,7 @@ export function createHashResolver(options: CreateHashResolverOptions = {}): Has
       addTypes(names, loaded)
       sources.push(dbPath)
       typesDbPath = dbPath
-    }
-    catch {
+    } catch {
       sources.push(`${dbPath} (failed)`)
     }
   }
@@ -402,16 +365,6 @@ export function formatHash(hash: number): string {
   return `0x${hash.toString(16).padStart(8, '0')}`
 }
 
-function createCrc32Table(): Uint32Array {
-  const table = new Uint32Array(256)
-  for (let index = 0; index < table.length; index += 1) {
-    let crc = index
-    for (let bit = 0; bit < 8; bit += 1) crc = crc & 1 ? 0xEDB88320 ^ (crc >>> 1) : crc >>> 1
-    table[index] = crc >>> 0
-  }
-  return table
-}
-
 function addTypes(names: Map<number, string>, types: Iterable<string>) {
   for (const type of types) names.set(civHash(type), type)
 }
@@ -419,7 +372,7 @@ function addTypes(names: Map<number, string>, types: Iterable<string>) {
 function findDefaultTypesDbPath(): string | null {
   const localAppData = process.env.LOCALAPPDATA
   if (!localAppData) return null
-  return join(localAppData, 'Firaxis Games', 'Sid Meier\'s Civilization VI', 'Cache', 'DebugGameplay.sqlite')
+  return join(localAppData, 'Firaxis Games', "Sid Meier's Civilization VI", 'Cache', 'DebugGameplay.sqlite')
 }
 
 function loadTypesFromSqlite(dbPath: string): string[] {
@@ -427,8 +380,7 @@ function loadTypesFromSqlite(dbPath: string): string[] {
   try {
     const rows = db.query<{ Type: string }, []>('select Type from Types where Type is not null').all()
     return rows.map(row => row.Type).filter(type => type.length > 0)
-  }
-  finally {
+  } finally {
     db.close()
   }
 }

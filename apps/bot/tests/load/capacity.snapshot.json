@@ -1,5 +1,5 @@
 {
-  "version": 9,
+  "version": 10,
   "globals": {
     "stabilitySamples": 3,
     "leaderboardCronRunsPerDay": 96,
@@ -10,13 +10,19 @@
     "estimatedLeaderboardMaintenanceDoGbSecondsPerRun": 0.128,
     "estimatedMaintenanceSyncDoGbSecondsPerRun": 0.128,
     "estimatedMaintenanceRetryDoGbSecondsPerRun": 0.0025,
-    "architectureModel": "target-session-do-v4-hibernating-selected-sockets",
-    "currentArchitectureModel": "current-non-hibernating-selected-session-sockets",
-    "targetArchitectureModel": "target-session-do-v4-hibernating-selected-sockets",
+    "architectureModel": "future-optimized-query-projection-hibernation-capable",
+    "currentArchitectureModel": "current-hibernation-capable-service-baseline",
+    "targetArchitectureModel": "future-optimized-query-projection-hibernation-capable",
     "modeledProductionRatedPlayers": 1000,
     "modeledProductionCompletedMatches": 10000,
     "modeledProductionMatchParticipants": 60000,
-    "estimatedSelectedSessionConnectedSeconds": 1200,
+    "clientActivityScenario": {
+      "selectedRetentionMinutes": 240,
+      "foregroundMinutes": 120,
+      "transport": "activity-proxy"
+    },
+    "clientActivityAccounting": "warm profiles; empty inbox; selected participants; spectators online without session; no auth/profile-refresh, focus/context changes, retries, background leave or other social actions",
+    "doDurationAccounting": "synthetic active-event GB-seconds scalar; not observed awake time or billed duration; socket retention is not added",
     "lobbyWatchMsgsPerConnection": 4,
     "doWebsocketBillingRatio": 1,
     "estimatedDoGbSecondsPerRequest": 0.0025,
@@ -59,14 +65,14 @@
     "workersRequests": 131,
     "botWorkerRequests": 131,
     "activityWorkerRequests": 0,
-    "d1RowsRead": 3008,
-    "d1RowsWritten": 11,
+    "d1RowsRead": 3000,
+    "d1RowsWritten": 0,
     "doSqliteRowsRead": 0,
     "doSqliteRowsWritten": 0,
-    "kvReads": 53,
-    "kvWrites": 2,
+    "kvReads": 0,
+    "kvWrites": 0,
     "kvDeletes": 0,
-    "kvLists": 11,
+    "kvLists": 0,
     "doRequests": 107,
     "doRequestsRaw": 107,
     "doDurationGbSeconds": 12.441
@@ -84,30 +90,33 @@
       "teamPreviewMessages": 13,
       "rankedFinishExtraD1RowsRead": 0,
       "rankedFinishExtraD1RowsWritten": 0,
-      "selectedSessionObjectSeconds": 2400,
-      "selectedSessionObjectHours": 0.6667,
-      "sessionDoDurationGbSeconds": 0.055,
+      "selectedSessionSocketSeconds": 28800,
+      "selectedSessionSocketHours": 8,
+      "foregroundPresenceTicks": 240,
+      "foregroundCanonicalRecordReads": 240,
+      "foregroundD1Statements": 1200,
+      "estimatedActiveDoEventGbSeconds": 0.655,
       "corePerDraft": {
-        "workersRequests": 10,
-        "botWorkerRequests": 6,
-        "activityWorkerRequests": 4,
-        "d1RowsRead": 69,
-        "d1RowsWritten": 65,
-        "doSqliteRowsRead": 18,
+        "workersRequests": 970,
+        "botWorkerRequests": 486,
+        "activityWorkerRequests": 484,
+        "d1RowsRead": 1015,
+        "d1RowsWritten": 283,
+        "doSqliteRowsRead": 258,
         "doSqliteRowsWritten": 14,
-        "kvReads": 28,
+        "kvReads": 21,
         "kvWrites": 0,
         "kvDeletes": 0,
         "kvLists": 0,
-        "doRequests": 18,
-        "doRequestsRaw": 18,
-        "doDurationGbSeconds": 0.045
+        "doRequests": 258,
+        "doRequestsRaw": 258,
+        "doDurationGbSeconds": 0.645
       },
       "openLobbyChurnPerDraft": {
         "workersRequests": 4,
         "botWorkerRequests": 2,
         "activityWorkerRequests": 2,
-        "d1RowsRead": 16,
+        "d1RowsRead": 8,
         "d1RowsWritten": 2,
         "doSqliteRowsRead": 4,
         "doSqliteRowsWritten": 4,
@@ -120,77 +129,77 @@
         "doDurationGbSeconds": 0.01
       },
       "perDraft": {
-        "workersRequests": 14,
-        "botWorkerRequests": 8,
-        "activityWorkerRequests": 6,
-        "d1RowsReadBase": 85,
-        "d1RowsReadPerLeaderboardPlayer": 1,
-        "d1RowsWritten": 67,
-        "doSqliteRowsRead": 22,
+        "workersRequests": 974,
+        "botWorkerRequests": 488,
+        "activityWorkerRequests": 486,
+        "d1RowsReadBase": 1023,
+        "d1RowsReadPerLeaderboardPlayer": 0,
+        "d1RowsWritten": 285,
+        "doSqliteRowsRead": 262,
         "doSqliteRowsWritten": 18,
-        "kvReads": 38,
+        "kvReads": 31,
         "kvWrites": 0,
         "kvDeletes": 0,
         "kvLists": 0,
-        "doRequests": 22,
-        "doRequestsRaw": 22,
-        "doDurationGbSeconds": 0.055
+        "doRequests": 262,
+        "doRequestsRaw": 262,
+        "doDurationGbSeconds": 0.655
       },
       "capacity": {
         "free": {
-          "playsPerDay": 2984,
-          "draftsPerDay": 1492,
-          "bottleneck": "d1RowsWritten"
+          "playsPerDay": 205,
+          "draftsPerDay": 102.5,
+          "bottleneck": "workersRequests"
         },
         "paidIncluded": {
-          "playsPerDay": 3020,
-          "draftsPerDay": 1510,
+          "playsPerDay": 253,
+          "draftsPerDay": 126.5,
           "bottleneck": "doRequests"
         },
         "paid6": {
-          "playsPerDay": 18381,
-          "draftsPerDay": 9190.5,
-          "overageUsd": 0.9997
+          "playsPerDay": 834,
+          "draftsPerDay": 417,
+          "overageUsd": 0.9987
         },
         "paid10": {
-          "playsPerDay": 30339,
-          "draftsPerDay": 15169.5,
-          "overageUsd": 4.9997
+          "playsPerDay": 1638,
+          "draftsPerDay": 819,
+          "overageUsd": 4.9966
         }
       },
       "breakpoints": {
         "free": [
           {
-            "metric": "d1RowsWritten",
-            "playsPerDay": 2984,
-            "draftsPerDay": 1492
+            "metric": "workersRequests",
+            "playsPerDay": 205,
+            "draftsPerDay": 102.5
           },
           {
-            "metric": "kvReads",
-            "playsPerDay": 5260,
-            "draftsPerDay": 2630
+            "metric": "d1RowsWritten",
+            "playsPerDay": 701,
+            "draftsPerDay": 350.5
           },
           {
             "metric": "doRequests",
-            "playsPerDay": 9081,
-            "draftsPerDay": 4540.5
+            "playsPerDay": 762,
+            "draftsPerDay": 381
           }
         ],
         "paidIncluded": [
           {
             "metric": "doRequests",
-            "playsPerDay": 3020,
-            "draftsPerDay": 1510
-          },
-          {
-            "metric": "kvReads",
-            "playsPerDay": 17541,
-            "draftsPerDay": 8770.5
+            "playsPerDay": 253,
+            "draftsPerDay": 126.5
           },
           {
             "metric": "workersRequests",
-            "playsPerDay": 47600,
-            "draftsPerDay": 23800
+            "playsPerDay": 684,
+            "draftsPerDay": 342
+          },
+          {
+            "metric": "d1RowsWritten",
+            "playsPerDay": 11695,
+            "draftsPerDay": 5847.5
           }
         ]
       }
@@ -207,24 +216,279 @@
       "teamPreviewMessages": 13,
       "rankedFinishExtraD1RowsRead": 0,
       "rankedFinishExtraD1RowsWritten": 0,
-      "selectedSessionObjectSeconds": 4800,
-      "selectedSessionObjectHours": 1.3333,
-      "sessionDoDurationGbSeconds": 0.065,
+      "selectedSessionSocketSeconds": 57600,
+      "selectedSessionSocketHours": 16,
+      "foregroundPresenceTicks": 480,
+      "foregroundCanonicalRecordReads": 240,
+      "foregroundD1Statements": 2400,
+      "estimatedActiveDoEventGbSeconds": 0.665,
       "corePerDraft": {
-        "workersRequests": 14,
-        "botWorkerRequests": 8,
-        "activityWorkerRequests": 6,
-        "d1RowsRead": 79,
-        "d1RowsWritten": 65,
-        "doSqliteRowsRead": 22,
+        "workersRequests": 1934,
+        "botWorkerRequests": 968,
+        "activityWorkerRequests": 966,
+        "d1RowsRead": 1987,
+        "d1RowsWritten": 523,
+        "doSqliteRowsRead": 262,
         "doSqliteRowsWritten": 14,
-        "kvReads": 36,
+        "kvReads": 29,
         "kvWrites": 0,
         "kvDeletes": 0,
         "kvLists": 0,
-        "doRequests": 22,
-        "doRequestsRaw": 22,
-        "doDurationGbSeconds": 0.055
+        "doRequests": 262,
+        "doRequestsRaw": 262,
+        "doDurationGbSeconds": 0.655
+      },
+      "openLobbyChurnPerDraft": {
+        "workersRequests": 4,
+        "botWorkerRequests": 2,
+        "activityWorkerRequests": 2,
+        "d1RowsRead": 8,
+        "d1RowsWritten": 2,
+        "doSqliteRowsRead": 4,
+        "doSqliteRowsWritten": 4,
+        "kvReads": 10,
+        "kvWrites": 0,
+        "kvDeletes": 0,
+        "kvLists": 0,
+        "doRequests": 4,
+        "doRequestsRaw": 4,
+        "doDurationGbSeconds": 0.01
+      },
+      "perDraft": {
+        "workersRequests": 1938,
+        "botWorkerRequests": 970,
+        "activityWorkerRequests": 968,
+        "d1RowsReadBase": 1995,
+        "d1RowsReadPerLeaderboardPlayer": 0,
+        "d1RowsWritten": 525,
+        "doSqliteRowsRead": 266,
+        "doSqliteRowsWritten": 18,
+        "kvReads": 39,
+        "kvWrites": 0,
+        "kvDeletes": 0,
+        "kvLists": 0,
+        "doRequests": 266,
+        "doRequestsRaw": 266,
+        "doDurationGbSeconds": 0.665
+      },
+      "capacity": {
+        "free": {
+          "playsPerDay": 103,
+          "draftsPerDay": 51.5,
+          "bottleneck": "workersRequests"
+        },
+        "paidIncluded": {
+          "playsPerDay": 249,
+          "draftsPerDay": 124.5,
+          "bottleneck": "doRequests"
+        },
+        "paid6": {
+          "playsPerDay": 445,
+          "draftsPerDay": 222.5,
+          "overageUsd": 0.9988
+        },
+        "paid10": {
+          "playsPerDay": 874,
+          "draftsPerDay": 437,
+          "overageUsd": 4.9969
+        }
+      },
+      "breakpoints": {
+        "free": [
+          {
+            "metric": "workersRequests",
+            "playsPerDay": 103,
+            "draftsPerDay": 51.5
+          },
+          {
+            "metric": "d1RowsWritten",
+            "playsPerDay": 380,
+            "draftsPerDay": 190
+          },
+          {
+            "metric": "doRequests",
+            "playsPerDay": 751,
+            "draftsPerDay": 375.5
+          }
+        ],
+        "paidIncluded": [
+          {
+            "metric": "doRequests",
+            "playsPerDay": 249,
+            "draftsPerDay": 124.5
+          },
+          {
+            "metric": "workersRequests",
+            "playsPerDay": 343,
+            "draftsPerDay": 171.5
+          },
+          {
+            "metric": "d1RowsWritten",
+            "playsPerDay": 6349,
+            "draftsPerDay": 3174.5
+          }
+        ]
+      }
+    },
+    {
+      "id": "duo-ranked",
+      "label": "2v2",
+      "players": 4,
+      "viewers": 4,
+      "lobbyMutations": 2,
+      "selectedLobbyPushUpdates": 8,
+      "draftMessages": 8,
+      "previewMessages": 18,
+      "teamPreviewMessages": 18,
+      "rankedFinishExtraD1RowsRead": 0,
+      "rankedFinishExtraD1RowsWritten": 0,
+      "selectedSessionSocketSeconds": 57600,
+      "selectedSessionSocketHours": 16,
+      "foregroundPresenceTicks": 480,
+      "foregroundCanonicalRecordReads": 480,
+      "foregroundD1Statements": 2400,
+      "estimatedActiveDoEventGbSeconds": 1.28,
+      "corePerDraft": {
+        "workersRequests": 1935,
+        "botWorkerRequests": 969,
+        "activityWorkerRequests": 966,
+        "d1RowsRead": 2013,
+        "d1RowsWritten": 544,
+        "doSqliteRowsRead": 508,
+        "doSqliteRowsWritten": 20,
+        "kvReads": 32,
+        "kvWrites": 0,
+        "kvDeletes": 0,
+        "kvLists": 0,
+        "doRequests": 508,
+        "doRequestsRaw": 508,
+        "doDurationGbSeconds": 1.27
+      },
+      "openLobbyChurnPerDraft": {
+        "workersRequests": 4,
+        "botWorkerRequests": 2,
+        "activityWorkerRequests": 2,
+        "d1RowsRead": 12,
+        "d1RowsWritten": 2,
+        "doSqliteRowsRead": 4,
+        "doSqliteRowsWritten": 4,
+        "kvReads": 10,
+        "kvWrites": 0,
+        "kvDeletes": 0,
+        "kvLists": 0,
+        "doRequests": 4,
+        "doRequestsRaw": 4,
+        "doDurationGbSeconds": 0.01
+      },
+      "perDraft": {
+        "workersRequests": 1939,
+        "botWorkerRequests": 971,
+        "activityWorkerRequests": 968,
+        "d1RowsReadBase": 2025,
+        "d1RowsReadPerLeaderboardPlayer": 0,
+        "d1RowsWritten": 546,
+        "doSqliteRowsRead": 512,
+        "doSqliteRowsWritten": 24,
+        "kvReads": 42,
+        "kvWrites": 0,
+        "kvDeletes": 0,
+        "kvLists": 0,
+        "doRequests": 512,
+        "doRequestsRaw": 512,
+        "doDurationGbSeconds": 1.28
+      },
+      "capacity": {
+        "free": {
+          "playsPerDay": 206,
+          "draftsPerDay": 51.5,
+          "bottleneck": "workersRequests"
+        },
+        "paidIncluded": {
+          "playsPerDay": 259,
+          "draftsPerDay": 64.75,
+          "bottleneck": "doRequests"
+        },
+        "paid6": {
+          "playsPerDay": 839,
+          "draftsPerDay": 209.75,
+          "overageUsd": 0.9953
+        },
+        "paid10": {
+          "playsPerDay": 1649,
+          "draftsPerDay": 412.25,
+          "overageUsd": 4.9957
+        }
+      },
+      "breakpoints": {
+        "free": [
+          {
+            "metric": "workersRequests",
+            "playsPerDay": 206,
+            "draftsPerDay": 51.5
+          },
+          {
+            "metric": "d1RowsWritten",
+            "playsPerDay": 732,
+            "draftsPerDay": 183
+          },
+          {
+            "metric": "doRequests",
+            "playsPerDay": 780,
+            "draftsPerDay": 195
+          }
+        ],
+        "paidIncluded": [
+          {
+            "metric": "doRequests",
+            "playsPerDay": 259,
+            "draftsPerDay": 64.75
+          },
+          {
+            "metric": "workersRequests",
+            "playsPerDay": 687,
+            "draftsPerDay": 171.75
+          },
+          {
+            "metric": "d1RowsWritten",
+            "playsPerDay": 12210,
+            "draftsPerDay": 3052.5
+          }
+        ]
+      }
+    },
+    {
+      "id": "squad-ranked",
+      "label": "3v3",
+      "players": 6,
+      "viewers": 6,
+      "lobbyMutations": 2,
+      "selectedLobbyPushUpdates": 12,
+      "draftMessages": 10,
+      "previewMessages": 22,
+      "teamPreviewMessages": 22,
+      "rankedFinishExtraD1RowsRead": 0,
+      "rankedFinishExtraD1RowsWritten": 0,
+      "selectedSessionSocketSeconds": 86400,
+      "selectedSessionSocketHours": 24,
+      "foregroundPresenceTicks": 720,
+      "foregroundCanonicalRecordReads": 720,
+      "foregroundD1Statements": 3600,
+      "estimatedActiveDoEventGbSeconds": 1.895,
+      "corePerDraft": {
+        "workersRequests": 2899,
+        "botWorkerRequests": 1451,
+        "activityWorkerRequests": 1448,
+        "d1RowsRead": 3004,
+        "d1RowsWritten": 802,
+        "doSqliteRowsRead": 754,
+        "doSqliteRowsWritten": 22,
+        "kvReads": 38,
+        "kvWrites": 0,
+        "kvDeletes": 0,
+        "kvLists": 0,
+        "doRequests": 754,
+        "doRequestsRaw": 754,
+        "doDurationGbSeconds": 1.885
       },
       "openLobbyChurnPerDraft": {
         "workersRequests": 4,
@@ -243,111 +507,240 @@
         "doDurationGbSeconds": 0.01
       },
       "perDraft": {
-        "workersRequests": 18,
-        "botWorkerRequests": 10,
-        "activityWorkerRequests": 8,
-        "d1RowsReadBase": 95,
-        "d1RowsReadPerLeaderboardPlayer": 1,
-        "d1RowsWritten": 67,
-        "doSqliteRowsRead": 26,
-        "doSqliteRowsWritten": 18,
-        "kvReads": 46,
+        "workersRequests": 2903,
+        "botWorkerRequests": 1453,
+        "activityWorkerRequests": 1450,
+        "d1RowsReadBase": 3020,
+        "d1RowsReadPerLeaderboardPlayer": 0,
+        "d1RowsWritten": 804,
+        "doSqliteRowsRead": 758,
+        "doSqliteRowsWritten": 26,
+        "kvReads": 48,
         "kvWrites": 0,
         "kvDeletes": 0,
         "kvLists": 0,
-        "doRequests": 26,
-        "doRequestsRaw": 26,
-        "doDurationGbSeconds": 0.065
+        "doRequests": 758,
+        "doRequestsRaw": 758,
+        "doDurationGbSeconds": 1.895
       },
       "capacity": {
         "free": {
-          "playsPerDay": 2984,
-          "draftsPerDay": 1492,
-          "bottleneck": "d1RowsWritten"
+          "playsPerDay": 206,
+          "draftsPerDay": 34.3333,
+          "bottleneck": "workersRequests"
         },
         "paidIncluded": {
-          "playsPerDay": 2555,
-          "draftsPerDay": 1277.5,
+          "playsPerDay": 263,
+          "draftsPerDay": 43.8333,
           "bottleneck": "doRequests"
         },
         "paid6": {
-          "playsPerDay": 15238,
-          "draftsPerDay": 7619,
-          "overageUsd": 0.9998
+          "playsPerDay": 842,
+          "draftsPerDay": 140.3333,
+          "overageUsd": 0.9968
         },
         "paid10": {
-          "playsPerDay": 25151,
-          "draftsPerDay": 12575.5,
-          "overageUsd": 4.9997
+          "playsPerDay": 1655,
+          "draftsPerDay": 275.8333,
+          "overageUsd": 4.9992
         }
       },
       "breakpoints": {
         "free": [
           {
-            "metric": "d1RowsWritten",
-            "playsPerDay": 2984,
-            "draftsPerDay": 1492
+            "metric": "workersRequests",
+            "playsPerDay": 206,
+            "draftsPerDay": 34.3333
           },
           {
-            "metric": "kvReads",
-            "playsPerDay": 4345,
-            "draftsPerDay": 2172.5
+            "metric": "d1RowsWritten",
+            "playsPerDay": 746,
+            "draftsPerDay": 124.3333
           },
           {
             "metric": "doRequests",
-            "playsPerDay": 7684,
-            "draftsPerDay": 3842
+            "playsPerDay": 790,
+            "draftsPerDay": 131.6667
           }
         ],
         "paidIncluded": [
           {
             "metric": "doRequests",
-            "playsPerDay": 2555,
-            "draftsPerDay": 1277.5
-          },
-          {
-            "metric": "kvReads",
-            "playsPerDay": 14490,
-            "draftsPerDay": 7245
+            "playsPerDay": 263,
+            "draftsPerDay": 43.8333
           },
           {
             "metric": "workersRequests",
-            "playsPerDay": 37022,
-            "draftsPerDay": 18511
+            "playsPerDay": 688,
+            "draftsPerDay": 114.6667
+          },
+          {
+            "metric": "d1RowsWritten",
+            "playsPerDay": 12437,
+            "draftsPerDay": 2072.8333
           }
         ]
       }
     },
     {
-      "id": "duo-ranked",
-      "label": "2v2",
-      "players": 4,
-      "viewers": 4,
+      "id": "teamer-ranked",
+      "label": "4v4",
+      "players": 8,
+      "viewers": 8,
       "lobbyMutations": 2,
-      "selectedLobbyPushUpdates": 8,
-      "draftMessages": 8,
-      "previewMessages": 18,
-      "teamPreviewMessages": 18,
+      "selectedLobbyPushUpdates": 16,
+      "draftMessages": 12,
+      "previewMessages": 26,
+      "teamPreviewMessages": 26,
       "rankedFinishExtraD1RowsRead": 0,
       "rankedFinishExtraD1RowsWritten": 0,
-      "selectedSessionObjectSeconds": 4800,
-      "selectedSessionObjectHours": 1.3333,
-      "sessionDoDurationGbSeconds": 0.08,
+      "selectedSessionSocketSeconds": 115200,
+      "selectedSessionSocketHours": 32,
+      "foregroundPresenceTicks": 960,
+      "foregroundCanonicalRecordReads": 960,
+      "foregroundD1Statements": 4800,
+      "estimatedActiveDoEventGbSeconds": 2.51,
       "corePerDraft": {
-        "workersRequests": 15,
-        "botWorkerRequests": 9,
-        "activityWorkerRequests": 6,
-        "d1RowsRead": 125,
-        "d1RowsWritten": 98,
-        "doSqliteRowsRead": 28,
-        "doSqliteRowsWritten": 20,
-        "kvReads": 39,
+        "workersRequests": 3863,
+        "botWorkerRequests": 1933,
+        "activityWorkerRequests": 1930,
+        "d1RowsRead": 3995,
+        "d1RowsWritten": 1060,
+        "doSqliteRowsRead": 1000,
+        "doSqliteRowsWritten": 24,
+        "kvReads": 44,
         "kvWrites": 0,
         "kvDeletes": 0,
         "kvLists": 0,
-        "doRequests": 28,
-        "doRequestsRaw": 28,
-        "doDurationGbSeconds": 0.07
+        "doRequests": 1000,
+        "doRequestsRaw": 1000,
+        "doDurationGbSeconds": 2.5
+      },
+      "openLobbyChurnPerDraft": {
+        "workersRequests": 4,
+        "botWorkerRequests": 2,
+        "activityWorkerRequests": 2,
+        "d1RowsRead": 20,
+        "d1RowsWritten": 2,
+        "doSqliteRowsRead": 4,
+        "doSqliteRowsWritten": 4,
+        "kvReads": 10,
+        "kvWrites": 0,
+        "kvDeletes": 0,
+        "kvLists": 0,
+        "doRequests": 4,
+        "doRequestsRaw": 4,
+        "doDurationGbSeconds": 0.01
+      },
+      "perDraft": {
+        "workersRequests": 3867,
+        "botWorkerRequests": 1935,
+        "activityWorkerRequests": 1932,
+        "d1RowsReadBase": 4015,
+        "d1RowsReadPerLeaderboardPlayer": 0,
+        "d1RowsWritten": 1062,
+        "doSqliteRowsRead": 1004,
+        "doSqliteRowsWritten": 28,
+        "kvReads": 54,
+        "kvWrites": 0,
+        "kvDeletes": 0,
+        "kvLists": 0,
+        "doRequests": 1004,
+        "doRequestsRaw": 1004,
+        "doDurationGbSeconds": 2.51
+      },
+      "capacity": {
+        "free": {
+          "playsPerDay": 206,
+          "draftsPerDay": 25.75,
+          "bottleneck": "workersRequests"
+        },
+        "paidIncluded": {
+          "playsPerDay": 264,
+          "draftsPerDay": 33,
+          "bottleneck": "doRequests"
+        },
+        "paid6": {
+          "playsPerDay": 843,
+          "draftsPerDay": 105.375,
+          "overageUsd": 0.9951
+        },
+        "paid10": {
+          "playsPerDay": 1657,
+          "draftsPerDay": 207.125,
+          "overageUsd": 4.996
+        }
+      },
+      "breakpoints": {
+        "free": [
+          {
+            "metric": "workersRequests",
+            "playsPerDay": 206,
+            "draftsPerDay": 25.75
+          },
+          {
+            "metric": "d1RowsWritten",
+            "playsPerDay": 753,
+            "draftsPerDay": 94.125
+          },
+          {
+            "metric": "doRequests",
+            "playsPerDay": 795,
+            "draftsPerDay": 99.375
+          }
+        ],
+        "paidIncluded": [
+          {
+            "metric": "doRequests",
+            "playsPerDay": 264,
+            "draftsPerDay": 33
+          },
+          {
+            "metric": "workersRequests",
+            "playsPerDay": 689,
+            "draftsPerDay": 86.125
+          },
+          {
+            "metric": "d1RowsWritten",
+            "playsPerDay": 12554,
+            "draftsPerDay": 1569.25
+          }
+        ]
+      }
+    },
+    {
+      "id": "ffa-twelve-player",
+      "label": "ffa12",
+      "players": 12,
+      "viewers": 12,
+      "lobbyMutations": 2,
+      "selectedLobbyPushUpdates": 24,
+      "draftMessages": 25,
+      "previewMessages": 61,
+      "teamPreviewMessages": 61,
+      "rankedFinishExtraD1RowsRead": 0,
+      "rankedFinishExtraD1RowsWritten": 0,
+      "selectedSessionSocketSeconds": 172800,
+      "selectedSessionSocketHours": 48,
+      "foregroundPresenceTicks": 1440,
+      "foregroundCanonicalRecordReads": 1440,
+      "foregroundD1Statements": 7200,
+      "estimatedActiveDoEventGbSeconds": 3.805,
+      "corePerDraft": {
+        "workersRequests": 5800,
+        "botWorkerRequests": 2906,
+        "activityWorkerRequests": 2894,
+        "d1RowsRead": 6051,
+        "d1RowsWritten": 1608,
+        "doSqliteRowsRead": 1518,
+        "doSqliteRowsWritten": 54,
+        "kvReads": 101,
+        "kvWrites": 0,
+        "kvDeletes": 0,
+        "kvLists": 0,
+        "doRequests": 1518,
+        "doRequestsRaw": 1518,
+        "doDurationGbSeconds": 3.795
       },
       "openLobbyChurnPerDraft": {
         "workersRequests": 4,
@@ -366,446 +759,77 @@
         "doDurationGbSeconds": 0.01
       },
       "perDraft": {
-        "workersRequests": 19,
-        "botWorkerRequests": 11,
-        "activityWorkerRequests": 8,
-        "d1RowsReadBase": 153,
-        "d1RowsReadPerLeaderboardPlayer": 1,
-        "d1RowsWritten": 100,
-        "doSqliteRowsRead": 32,
-        "doSqliteRowsWritten": 24,
-        "kvReads": 49,
-        "kvWrites": 0,
-        "kvDeletes": 0,
-        "kvLists": 0,
-        "doRequests": 32,
-        "doRequestsRaw": 32,
-        "doDurationGbSeconds": 0.08
-      },
-      "capacity": {
-        "free": {
-          "playsPerDay": 3999,
-          "draftsPerDay": 999.75,
-          "bottleneck": "d1RowsWritten"
-        },
-        "paidIncluded": {
-          "playsPerDay": 4153,
-          "draftsPerDay": 1038.25,
-          "bottleneck": "doRequests"
-        },
-        "paid6": {
-          "playsPerDay": 27980,
-          "draftsPerDay": 6995,
-          "overageUsd": 0.9999
-        },
-        "paid10": {
-          "playsPerDay": 46183,
-          "draftsPerDay": 11545.75,
-          "overageUsd": 5
-        }
-      },
-      "breakpoints": {
-        "free": [
-          {
-            "metric": "d1RowsWritten",
-            "playsPerDay": 3999,
-            "draftsPerDay": 999.75
-          },
-          {
-            "metric": "kvReads",
-            "playsPerDay": 8158,
-            "draftsPerDay": 2039.5
-          },
-          {
-            "metric": "doRequests",
-            "playsPerDay": 12486,
-            "draftsPerDay": 3121.5
-          }
-        ],
-        "paidIncluded": [
-          {
-            "metric": "doRequests",
-            "playsPerDay": 4153,
-            "draftsPerDay": 1038.25
-          },
-          {
-            "metric": "kvReads",
-            "playsPerDay": 27206,
-            "draftsPerDay": 6801.5
-          },
-          {
-            "metric": "d1RowsWritten",
-            "playsPerDay": 66666,
-            "draftsPerDay": 16666.5
-          }
-        ]
-      }
-    },
-    {
-      "id": "squad-ranked",
-      "label": "3v3",
-      "players": 6,
-      "viewers": 6,
-      "lobbyMutations": 2,
-      "selectedLobbyPushUpdates": 12,
-      "draftMessages": 10,
-      "previewMessages": 22,
-      "teamPreviewMessages": 22,
-      "rankedFinishExtraD1RowsRead": 0,
-      "rankedFinishExtraD1RowsWritten": 0,
-      "selectedSessionObjectSeconds": 7200,
-      "selectedSessionObjectHours": 2,
-      "sessionDoDurationGbSeconds": 0.095,
-      "corePerDraft": {
-        "workersRequests": 19,
-        "botWorkerRequests": 11,
-        "activityWorkerRequests": 8,
-        "d1RowsRead": 172,
-        "d1RowsWritten": 128,
-        "doSqliteRowsRead": 34,
-        "doSqliteRowsWritten": 22,
-        "kvReads": 45,
-        "kvWrites": 0,
-        "kvDeletes": 0,
-        "kvLists": 0,
-        "doRequests": 34,
-        "doRequestsRaw": 34,
-        "doDurationGbSeconds": 0.085
-      },
-      "openLobbyChurnPerDraft": {
-        "workersRequests": 4,
-        "botWorkerRequests": 2,
-        "activityWorkerRequests": 2,
-        "d1RowsRead": 40,
-        "d1RowsWritten": 2,
-        "doSqliteRowsRead": 4,
-        "doSqliteRowsWritten": 4,
-        "kvReads": 10,
-        "kvWrites": 0,
-        "kvDeletes": 0,
-        "kvLists": 0,
-        "doRequests": 4,
-        "doRequestsRaw": 4,
-        "doDurationGbSeconds": 0.01
-      },
-      "perDraft": {
-        "workersRequests": 23,
-        "botWorkerRequests": 13,
-        "activityWorkerRequests": 10,
-        "d1RowsReadBase": 212,
-        "d1RowsReadPerLeaderboardPlayer": 1,
-        "d1RowsWritten": 130,
-        "doSqliteRowsRead": 38,
-        "doSqliteRowsWritten": 26,
-        "kvReads": 55,
-        "kvWrites": 0,
-        "kvDeletes": 0,
-        "kvLists": 0,
-        "doRequests": 38,
-        "doRequestsRaw": 38,
-        "doDurationGbSeconds": 0.095
-      },
-      "capacity": {
-        "free": {
-          "playsPerDay": 4614,
-          "draftsPerDay": 769,
-          "bottleneck": "d1RowsWritten"
-        },
-        "paidIncluded": {
-          "playsPerDay": 5246,
-          "draftsPerDay": 874.3333,
-          "bottleneck": "doRequests"
-        },
-        "paid6": {
-          "playsPerDay": 37040,
-          "draftsPerDay": 6173.3333,
-          "overageUsd": 0.9999
-        },
-        "paid10": {
-          "playsPerDay": 61136,
-          "draftsPerDay": 10189.3333,
-          "overageUsd": 4.9999
-        }
-      },
-      "breakpoints": {
-        "free": [
-          {
-            "metric": "d1RowsWritten",
-            "playsPerDay": 4614,
-            "draftsPerDay": 769
-          },
-          {
-            "metric": "kvReads",
-            "playsPerDay": 10903,
-            "draftsPerDay": 1817.1667
-          },
-          {
-            "metric": "doRequests",
-            "playsPerDay": 15772,
-            "draftsPerDay": 2628.6667
-          }
-        ],
-        "paidIncluded": [
-          {
-            "metric": "doRequests",
-            "playsPerDay": 5246,
-            "draftsPerDay": 874.3333
-          },
-          {
-            "metric": "kvReads",
-            "playsPerDay": 36357,
-            "draftsPerDay": 6059.5
-          },
-          {
-            "metric": "d1RowsWritten",
-            "playsPerDay": 76922,
-            "draftsPerDay": 12820.3333
-          }
-        ]
-      }
-    },
-    {
-      "id": "teamer-ranked",
-      "label": "4v4",
-      "players": 8,
-      "viewers": 8,
-      "lobbyMutations": 2,
-      "selectedLobbyPushUpdates": 16,
-      "draftMessages": 12,
-      "previewMessages": 26,
-      "teamPreviewMessages": 26,
-      "rankedFinishExtraD1RowsRead": 0,
-      "rankedFinishExtraD1RowsWritten": 0,
-      "selectedSessionObjectSeconds": 9600,
-      "selectedSessionObjectHours": 2.6667,
-      "sessionDoDurationGbSeconds": 0.11,
-      "corePerDraft": {
-        "workersRequests": 23,
-        "botWorkerRequests": 13,
-        "activityWorkerRequests": 10,
-        "d1RowsRead": 219,
-        "d1RowsWritten": 158,
-        "doSqliteRowsRead": 40,
-        "doSqliteRowsWritten": 24,
-        "kvReads": 51,
-        "kvWrites": 0,
-        "kvDeletes": 0,
-        "kvLists": 0,
-        "doRequests": 40,
-        "doRequestsRaw": 40,
-        "doDurationGbSeconds": 0.1
-      },
-      "openLobbyChurnPerDraft": {
-        "workersRequests": 4,
-        "botWorkerRequests": 2,
-        "activityWorkerRequests": 2,
-        "d1RowsRead": 52,
-        "d1RowsWritten": 2,
-        "doSqliteRowsRead": 4,
-        "doSqliteRowsWritten": 4,
-        "kvReads": 10,
-        "kvWrites": 0,
-        "kvDeletes": 0,
-        "kvLists": 0,
-        "doRequests": 4,
-        "doRequestsRaw": 4,
-        "doDurationGbSeconds": 0.01
-      },
-      "perDraft": {
-        "workersRequests": 27,
-        "botWorkerRequests": 15,
-        "activityWorkerRequests": 12,
-        "d1RowsReadBase": 271,
-        "d1RowsReadPerLeaderboardPlayer": 1,
-        "d1RowsWritten": 160,
-        "doSqliteRowsRead": 44,
-        "doSqliteRowsWritten": 28,
-        "kvReads": 61,
-        "kvWrites": 0,
-        "kvDeletes": 0,
-        "kvLists": 0,
-        "doRequests": 44,
-        "doRequestsRaw": 44,
-        "doDurationGbSeconds": 0.11
-      },
-      "capacity": {
-        "free": {
-          "playsPerDay": 4999,
-          "draftsPerDay": 624.875,
-          "bottleneck": "d1RowsWritten"
-        },
-        "paidIncluded": {
-          "playsPerDay": 6041,
-          "draftsPerDay": 755.125,
-          "bottleneck": "doRequests"
-        },
-        "paid6": {
-          "playsPerDay": 44195,
-          "draftsPerDay": 5524.375,
-          "overageUsd": 0.9999
-        },
-        "paid10": {
-          "playsPerDay": 72946,
-          "draftsPerDay": 9118.25,
-          "overageUsd": 4.9999
-        }
-      },
-      "breakpoints": {
-        "free": [
-          {
-            "metric": "d1RowsWritten",
-            "playsPerDay": 4999,
-            "draftsPerDay": 624.875
-          },
-          {
-            "metric": "kvReads",
-            "playsPerDay": 13107,
-            "draftsPerDay": 1638.375
-          },
-          {
-            "metric": "doRequests",
-            "playsPerDay": 18162,
-            "draftsPerDay": 2270.25
-          }
-        ],
-        "paidIncluded": [
-          {
-            "metric": "doRequests",
-            "playsPerDay": 6041,
-            "draftsPerDay": 755.125
-          },
-          {
-            "metric": "kvReads",
-            "playsPerDay": 43708,
-            "draftsPerDay": 5463.5
-          },
-          {
-            "metric": "d1RowsWritten",
-            "playsPerDay": 83332,
-            "draftsPerDay": 10416.5
-          }
-        ]
-      }
-    },
-    {
-      "id": "ffa-twelve-player",
-      "label": "ffa12",
-      "players": 12,
-      "viewers": 12,
-      "lobbyMutations": 2,
-      "selectedLobbyPushUpdates": 24,
-      "draftMessages": 25,
-      "previewMessages": 61,
-      "teamPreviewMessages": 61,
-      "rankedFinishExtraD1RowsRead": 0,
-      "rankedFinishExtraD1RowsWritten": 0,
-      "selectedSessionObjectSeconds": 14400,
-      "selectedSessionObjectHours": 4,
-      "sessionDoDurationGbSeconds": 0.205,
-      "corePerDraft": {
-        "workersRequests": 40,
-        "botWorkerRequests": 26,
-        "activityWorkerRequests": 14,
-        "d1RowsRead": 507,
-        "d1RowsWritten": 268,
-        "doSqliteRowsRead": 78,
-        "doSqliteRowsWritten": 54,
-        "kvReads": 108,
-        "kvWrites": 0,
-        "kvDeletes": 0,
-        "kvLists": 0,
-        "doRequests": 78,
-        "doRequestsRaw": 78,
-        "doDurationGbSeconds": 0.195
-      },
-      "openLobbyChurnPerDraft": {
-        "workersRequests": 4,
-        "botWorkerRequests": 2,
-        "activityWorkerRequests": 2,
-        "d1RowsRead": 76,
-        "d1RowsWritten": 2,
-        "doSqliteRowsRead": 4,
-        "doSqliteRowsWritten": 4,
-        "kvReads": 10,
-        "kvWrites": 0,
-        "kvDeletes": 0,
-        "kvLists": 0,
-        "doRequests": 4,
-        "doRequestsRaw": 4,
-        "doDurationGbSeconds": 0.01
-      },
-      "perDraft": {
-        "workersRequests": 44,
-        "botWorkerRequests": 28,
-        "activityWorkerRequests": 16,
-        "d1RowsReadBase": 583,
-        "d1RowsReadPerLeaderboardPlayer": 1,
-        "d1RowsWritten": 270,
-        "doSqliteRowsRead": 82,
+        "workersRequests": 5804,
+        "botWorkerRequests": 2908,
+        "activityWorkerRequests": 2896,
+        "d1RowsReadBase": 6079,
+        "d1RowsReadPerLeaderboardPlayer": 0,
+        "d1RowsWritten": 1610,
+        "doSqliteRowsRead": 1522,
         "doSqliteRowsWritten": 58,
-        "kvReads": 118,
+        "kvReads": 111,
         "kvWrites": 0,
         "kvDeletes": 0,
         "kvLists": 0,
-        "doRequests": 82,
-        "doRequestsRaw": 82,
-        "doDurationGbSeconds": 0.205
+        "doRequests": 1522,
+        "doRequestsRaw": 1522,
+        "doDurationGbSeconds": 3.805
       },
       "capacity": {
         "free": {
-          "playsPerDay": 4443,
-          "draftsPerDay": 370.25,
-          "bottleneck": "d1RowsWritten"
+          "playsPerDay": 206,
+          "draftsPerDay": 17.1667,
+          "bottleneck": "workersRequests"
         },
         "paidIncluded": {
-          "playsPerDay": 4862,
-          "draftsPerDay": 405.1667,
+          "playsPerDay": 261,
+          "draftsPerDay": 21.75,
           "bottleneck": "doRequests"
         },
         "paid6": {
-          "playsPerDay": 34494,
-          "draftsPerDay": 2874.5,
-          "overageUsd": 0.9998
+          "playsPerDay": 842,
+          "draftsPerDay": 70.1667,
+          "overageUsd": 0.9975
         },
         "paid10": {
-          "playsPerDay": 56935,
-          "draftsPerDay": 4744.5833,
-          "overageUsd": 4.9999
+          "playsPerDay": 1654,
+          "draftsPerDay": 137.8333,
+          "overageUsd": 4.9956
         }
       },
       "breakpoints": {
         "free": [
           {
-            "metric": "d1RowsWritten",
-            "playsPerDay": 4443,
-            "draftsPerDay": 370.25
+            "metric": "workersRequests",
+            "playsPerDay": 206,
+            "draftsPerDay": 17.1667
           },
           {
-            "metric": "kvReads",
-            "playsPerDay": 10164,
-            "draftsPerDay": 847
+            "metric": "d1RowsWritten",
+            "playsPerDay": 745,
+            "draftsPerDay": 62.0833
           },
           {
             "metric": "doRequests",
-            "playsPerDay": 14618,
-            "draftsPerDay": 1218.1667
+            "playsPerDay": 787,
+            "draftsPerDay": 65.5833
           }
         ],
         "paidIncluded": [
           {
             "metric": "doRequests",
-            "playsPerDay": 4862,
-            "draftsPerDay": 405.1667
+            "playsPerDay": 261,
+            "draftsPerDay": 21.75
           },
           {
-            "metric": "kvReads",
-            "playsPerDay": 33892,
-            "draftsPerDay": 2824.3333
+            "metric": "workersRequests",
+            "playsPerDay": 688,
+            "draftsPerDay": 57.3333
           },
           {
             "metric": "d1RowsWritten",
-            "playsPerDay": 74073,
-            "draftsPerDay": 6172.75
+            "playsPerDay": 12422,
+            "draftsPerDay": 1035.1667
           }
         ]
       }

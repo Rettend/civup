@@ -1,0 +1,4 @@
+Game Turn, Player, Num Cities, Population, Techs, Civics, Land Units, corps, Armies, Naval Units, TILES: Owned, Improved, BALANCE: Gold, Faith, YIELDS: Science, Culture, Gold, Faith, Production, Food
+9, CIVILIZATION_ALPHA, 2, 4, 3, 5, 6, 0, 0, 7, 8, 1, 50, 20, 11, 12, -3, 14, 15, 16
+9, CIVILIZATION_MINOR, 1, 1, 1, 1, 1, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0
+10, CIVILIZATION_ALPHA, 2, 5, 3, 6, 4, 0, 0, 7, 9, 2, 47, 34, 12, 13, 1, 15, 16, 17

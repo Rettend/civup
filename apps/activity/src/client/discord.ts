@@ -1,8 +1,10 @@
 import type { CommandResponse } from '@discord/embedded-app-sdk'
-import { api, ApiError } from '@civup/utils'
 import { DiscordSDK } from '@discord/embedded-app-sdk'
+import { api, ApiError } from '@civup/utils'
 import { cacheActivitySessionToken, clearActivitySessionToken, getActivitySessionToken } from './lib/activity-session'
 import { relayDevLog } from './lib/dev-log'
+import { keepCurrentPage } from './lib/load-chunk'
+import { startupStage } from './lib/startup-diagnostics'
 
 export type Auth = CommandResponse<'authenticate'>
 
@@ -32,17 +34,25 @@ interface AuthorizeErrorPayload {
   message?: string
 }
 
-export const discordSdk = new DiscordSDK(CLIENT_ID)
+let sdk: DiscordSDK | null = null
 let setupInFlight: Promise<Auth> | null = null
 let authenticatedSession: Auth | null = null
+
+/** Constructing the SDK starts its handshake, so importing this file early must not do it. */
+export function getDiscordSdk(): DiscordSDK {
+  if (!sdk) {
+    sdk = new DiscordSDK(CLIENT_ID)
+    keepCurrentPage()
+  }
+  return sdk
+}
 
 function getSessionStorage(): Storage | null {
   if (typeof window === 'undefined') return null
 
   try {
     return window.sessionStorage
-  }
-  catch {
+  } catch {
     return null
   }
 }
@@ -66,9 +76,8 @@ function readCachedTokenFromStorage(storage: Storage | null): CachedToken | null
     }
 
     return cached
-  }
-  catch {
-    storage.removeItem(AUTH_TOKEN_CACHE_KEY)
+  } catch {
+    clearCachedTokenFromStorage(storage)
     return null
   }
 }
@@ -78,8 +87,7 @@ function writeCachedTokenToStorage(storage: Storage | null, payload: CachedToken
 
   try {
     storage.setItem(AUTH_TOKEN_CACHE_KEY, JSON.stringify(payload))
-  }
-  catch {}
+  } catch {}
 }
 
 function clearCachedTokenFromStorage(storage: Storage | null) {
@@ -87,8 +95,7 @@ function clearCachedTokenFromStorage(storage: Storage | null) {
 
   try {
     storage.removeItem(AUTH_TOKEN_CACHE_KEY)
-  }
-  catch {}
+  } catch {}
 }
 
 function readCachedToken(): string | null {
@@ -99,11 +106,8 @@ function readCachedToken(): string | null {
 }
 
 function cacheToken(accessToken: string, expiresIn?: number) {
-  const expiresAt = Date.now() + (
-    typeof expiresIn === 'number' && expiresIn > 0
-      ? expiresIn * 1000
-      : FALLBACK_TOKEN_LIFETIME_MS
-  )
+  const expiresAt =
+    Date.now() + (typeof expiresIn === 'number' && expiresIn > 0 ? expiresIn * 1000 : FALLBACK_TOKEN_LIFETIME_MS)
 
   const payload: CachedToken = { accessToken, expiresAt }
   writeCachedTokenToStorage(getSessionStorage(), payload)
@@ -115,7 +119,7 @@ function clearCachedToken() {
 
 async function authenticateWithToken(accessToken: string): Promise<Auth> {
   relayDevLog('info', 'Authenticating with Discord access token')
-  const auth = await discordSdk.commands.authenticate({ access_token: accessToken })
+  const auth = await getDiscordSdk().commands.authenticate({ access_token: accessToken })
   if (!auth) throw new Error('Discord authenticate command failed')
   return auth
 }
@@ -126,8 +130,7 @@ function describeError(error: unknown): string {
   try {
     const serialized = JSON.stringify(error)
     if (serialized && serialized !== '{}') return serialized
-  }
-  catch {}
+  } catch {}
   return 'Unknown error'
 }
 
@@ -138,11 +141,11 @@ function getRedirectUri(): string {
 
 async function setupDiscordSdkInternal(): Promise<Auth> {
   relayDevLog('info', 'Waiting for Discord SDK ready')
-  await discordSdk.ready()
+  await startupStage('Discord ready', () => getDiscordSdk().ready())
   relayDevLog('info', 'Discord SDK ready', {
-    channelId: discordSdk.channelId,
-    guildId: discordSdk.guildId,
-    instanceId: discordSdk.instanceId,
+    channelId: getDiscordSdk().channelId,
+    guildId: getDiscordSdk().guildId,
+    instanceId: getDiscordSdk().instanceId,
   })
 
   const cachedToken = readCachedToken()
@@ -150,15 +153,13 @@ async function setupDiscordSdkInternal(): Promise<Auth> {
   if (cachedToken && cachedActivitySession) {
     try {
       relayDevLog('info', 'Using cached Discord access token')
-      return await authenticateWithToken(cachedToken)
-    }
-    catch (error) {
+      return await startupStage('Cached authentication', () => authenticateWithToken(cachedToken))
+    } catch (error) {
       relayDevLog('warn', 'Cached Discord access token failed, clearing it', error)
       clearCachedToken()
       clearActivitySessionToken()
     }
-  }
-  else if (cachedToken) {
+  } else if (cachedToken) {
     relayDevLog('info', 'Cached Discord token missing paired activity session, refreshing token exchange')
     clearCachedToken()
     clearActivitySessionToken()
@@ -168,20 +169,20 @@ async function setupDiscordSdkInternal(): Promise<Auth> {
   const redirectUri = getRedirectUri()
   let code: string
   try {
-    const response = await discordSdk.commands.authorize({
-      client_id: CLIENT_ID,
-      response_type: 'code',
-      state: '',
-      prompt: 'none',
-      scope: [
-        'identify',
-        'guilds',
-        'guilds.members.read',
-      ],
-    })
+    const response = await startupStage(
+      'Discord authorization',
+      () =>
+        getDiscordSdk().commands.authorize({
+          client_id: CLIENT_ID,
+          response_type: 'code',
+          state: '',
+          prompt: 'none',
+          scope: ['identify', 'guilds', 'guilds.members.read'],
+        }),
+      90_000,
+    )
     code = response.code
-  }
-  catch (error) {
+  } catch (error) {
     const payload = error as AuthorizeErrorPayload
     relayDevLog('error', 'Discord authorize command failed', {
       redirectUri,
@@ -195,20 +196,24 @@ async function setupDiscordSdkInternal(): Promise<Auth> {
   let payload: TokenExchangeResponse
   try {
     relayDevLog('info', 'Exchanging Discord authorization code for access token')
-    payload = await api.post<TokenExchangeResponse>('/api/token', {
-      code,
-      redirectUri,
-    })
-  }
-  catch (err: unknown) {
+    payload = await startupStage('Token exchange', signal =>
+      api.post<TokenExchangeResponse>(
+        '/api/token',
+        {
+          code,
+          redirectUri,
+        },
+        { signal },
+      ),
+    )
+  } catch (err: unknown) {
     if (!(err instanceof ApiError)) throw err
 
     const errPayload = err.data as TokenExchangeResponse | undefined
     const detail = errPayload?.detail ?? errPayload?.error
     const retryAfter = err.headers?.get('Retry-After') ?? errPayload?.retry_after
-    const rateLimited = err.status === 429
-      || errPayload?.rate_limited === true
-      || (detail ? /rate limit/i.test(detail) : false)
+    const rateLimited =
+      err.status === 429 || errPayload?.rate_limited === true || (detail ? /rate limit/i.test(detail) : false)
 
     if (rateLimited) {
       const retryHint = retryAfter
@@ -217,9 +222,9 @@ async function setupDiscordSdkInternal(): Promise<Auth> {
       throw new Error(`Discord token exchange is rate limited.${retryHint}`)
     }
 
-    throw new Error(detail
-      ? `Token exchange failed: ${err.status} (${detail})`
-      : `Token exchange failed: ${err.status}`)
+    throw new Error(
+      detail ? `Token exchange failed: ${err.status} (${detail})` : `Token exchange failed: ${err.status}`,
+    )
   }
 
   if (!payload.access_token) {
@@ -236,21 +241,25 @@ async function setupDiscordSdkInternal(): Promise<Auth> {
     expiresIn: payload.expires_in ?? null,
     hasActivitySession: true,
   })
+  const auth = await startupStage('Fresh authentication', () => authenticateWithToken(payload.access_token!))
   cacheToken(payload.access_token, payload.expires_in)
   cacheActivitySessionToken(payload.activity_session_token, payload.activity_session_expires_in)
 
-  return authenticateWithToken(payload.access_token)
+  return auth
 }
 
 export async function setupDiscordSdk(): Promise<Auth> {
-  if (authenticatedSession) return authenticatedSession
+  if (authenticatedSession && getActivitySessionToken()) return authenticatedSession
   if (setupInFlight) return setupInFlight
   setupInFlight = setupDiscordSdkInternal()
-    .then((auth) => {
+    .then(auth => {
       authenticatedSession = auth
       return auth
     })
-    .catch((error) => {
+    .catch(error => {
+      authenticatedSession = null
+      clearCachedToken()
+      clearActivitySessionToken()
       relayDevLog('error', 'Discord SDK setup failed', error)
       throw new Error(describeError(error))
     })
@@ -258,4 +267,14 @@ export async function setupDiscordSdk(): Promise<Auth> {
       setupInFlight = null
     })
   return setupInFlight
+}
+
+export async function refreshDiscordSession(): Promise<Auth> {
+  // A successful SDK authenticate does not validate our separately signed Activity token.
+  // Always exchange a new authorization code after the Activity server rejects it.
+  if (setupInFlight) await setupInFlight.catch(() => {})
+  authenticatedSession = null
+  clearCachedToken()
+  clearActivitySessionToken()
+  return setupDiscordSdk()
 }

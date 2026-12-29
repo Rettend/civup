@@ -1,0 +1,192 @@
+/* Results screen: the banner with RP into the division, highlights, and the rank-up celebration. */
+.cu-results-header {
+  display: flex;
+  flex: 1;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  min-height: 200px;
+  padding: 24px;
+}
+.cu-results-title {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.cu-results-title h1 {
+  font-size: 40px;
+}
+.cu-results-header[data-result='win'] h1 {
+  color: var(--win);
+}
+.cu-results-header[data-result='loss'] h1 {
+  color: var(--loss);
+}
+.cu-results-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.cu-results-actions a {
+  text-decoration: none;
+}
+.cu-results-notice {
+  max-width: 520px;
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.cu-results-notice[role='alert'] {
+  color: var(--loss);
+}
+
+.cu-results-rating {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 16px;
+  width: 380px;
+  padding: 14px 18px 14px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  backdrop-filter: blur(6px);
+}
+.cu-results-rating:has(.cu-results-rating-pending) {
+  width: auto;
+  padding: 12px 16px;
+}
+.cu-results-rating-pending {
+  margin: 0;
+  color: var(--fg-muted);
+}
+.cu-results-rp {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.cu-results-rank-label {
+  color: var(--fg-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.cu-results-rp-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.cu-results-rp-value {
+  font-size: 32px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+.cu-results-rp-unit {
+  color: var(--fg-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.cu-results-rp-delta {
+  margin-left: auto;
+  font-size: 18px;
+  font-weight: 600;
+}
+.cu-results-rp-delta[data-tone='win'] {
+  color: var(--win);
+}
+.cu-results-rp-delta[data-tone='loss'] {
+  color: var(--loss);
+}
+.cu-results-division {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+.cu-results-division-track {
+  display: block;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--bg-elevated);
+}
+.cu-results-division-track > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left;
+}
+.cu-results-division-range {
+  display: flex;
+  justify-content: space-between;
+  color: var(--fg-subtle);
+  font-size: 11px;
+}
+
+/* Rank-up: the new emblem over the results */
+.cu-rankup {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, #050507 78%, transparent);
+  backdrop-filter: blur(4px);
+  cursor: pointer;
+  animation: cu-rankup-in 180ms ease-out;
+}
+.cu-rankup:focus {
+  outline: none;
+}
+.cu-rankup-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+}
+.cu-rankup-emblem {
+  position: relative;
+  width: 260px;
+  height: 260px;
+  margin-bottom: 12px;
+}
+.cu-rankup-emblem img,
+.cu-rankup-sweep {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+}
+.cu-rankup-sweep {
+  mask-repeat: no-repeat;
+  mask-size: 100% 100%;
+  pointer-events: none;
+}
+.cu-rankup-band {
+  opacity: 0;
+}
+.cu-rankup-kicker {
+  margin: 0;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.cu-rankup h2 {
+  margin: 0 0 14px;
+  font-size: 34px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+@keyframes cu-rankup-in {
+  from {
+    opacity: 0;
+  }
+}

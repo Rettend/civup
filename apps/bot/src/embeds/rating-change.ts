@@ -1,9 +1,15 @@
 import type { PublicRatingSnapshot } from '@civup/rating'
 import { publicRatingPresentation } from '@civup/rating'
 
+export function formatRankRating(label: string | null | undefined, rating: string): string {
+  if (!label) return rating
+  return /\d$/.test(label) && /^\d/.test(rating) ? `${label}, ${rating}` : `${label} ${rating}`
+}
+
 export function formatPublicRatingSnapshotChange(snapshot: PublicRatingSnapshot): string | null {
   if (snapshot.ratingSystem !== 'rp') return null
-  if (!snapshot.publicRatingReady || snapshot.publicRatingBefore == null || snapshot.publicRatingAfter == null) return '`Rating pending`'
+  if (!snapshot.publicRatingReady || snapshot.publicRatingBefore == null || snapshot.publicRatingAfter == null)
+    return '`Rating pending`'
   const rating = publicRatingPresentation(snapshot.publicRatingBefore, snapshot.publicRatingAfter)
   return formatDisplayRatingChange(rating.before, rating.after)
 }

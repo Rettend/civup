@@ -1,21 +1,27 @@
-import type { CivLeaderboardSnapshot, CivLeaderboardSnapshotRow } from '../services/leaderboard/civ-snapshot.ts'
+import type { CivLeaderboardBoard } from '../services/leaderboard/civ-ranking.ts'
+import type {
+  CivLeaderboardSnapshot,
+  CivLeaderboardSnapshotRow,
+  CivLeaderboardSource,
+} from '../services/leaderboard/civ-snapshot.ts'
 import { Embed } from 'discord-hono'
+import * as m from '@civup/i18n/messages'
 import { leaderEmojiMention } from '../constants/leader-emojis.ts'
-
-export type CivLeaderboardBoard = 'picked' | 'winrate' | 'banned'
+import { civLeaderboardRowsForBoard } from '../services/leaderboard/civ-ranking.ts'
+export { civLeaderboardRowsForBoard } from '../services/leaderboard/civ-ranking.ts'
+export type { CivLeaderboardBoard } from '../services/leaderboard/civ-ranking.ts'
 
 export const CIV_LEADERBOARD_BOARDS: readonly CivLeaderboardBoard[] = ['picked', 'winrate', 'banned']
 export const CIV_LEADERBOARD_PAGE_SIZE = 20
 export const CIV_LEADERBOARD_TOP_LIMIT = 25
-const MIN_WIN_RATE_PICKS = 30
 export const CIV_LEADERBOARD_DESCRIPTION_CHAR_LIMIT = 2100
 
 const DISCORD_EMBEDS_TOTAL_CHAR_LIMIT = 6000
 
 const BOARD_COLORS: Record<CivLeaderboardBoard, number> = {
-  picked: 0x2563EB,
-  winrate: 0x16A34A,
-  banned: 0xDC2626,
+  picked: 0x2563eb,
+  winrate: 0x16a34a,
+  banned: 0xdc2626,
 }
 
 const BOARD_TITLES: Record<CivLeaderboardBoard, string> = {
@@ -62,20 +68,21 @@ export function parseCivLeaderboardBoard(value: string | undefined): CivLeaderbo
   return null
 }
 
+interface CivLeaderboardEmbedOptions {
+  titlePrefix?: string
+  source?: CivLeaderboardSource
+}
+
 export function civLeaderboardEmbeds(
   snapshot: CivLeaderboardSnapshot,
-  options: {
-    titlePrefix?: string
-  } = {},
+  options: CivLeaderboardEmbedOptions = {},
 ): Embed[] {
   return CIV_LEADERBOARD_BOARDS.map(board => civLeaderboardEmbed(board, snapshot, options))
 }
 
 export function civLeaderboardEmbedGroups(
   snapshot: CivLeaderboardSnapshot,
-  options: {
-    titlePrefix?: string
-  } = {},
+  options: CivLeaderboardEmbedOptions = {},
 ): Embed[][] {
   const groups: Embed[][] = []
   let currentGroup: Embed[] = []
@@ -100,12 +107,10 @@ export function civLeaderboardEmbedGroups(
 export function civLeaderboardEmbed(
   board: CivLeaderboardBoard,
   snapshot: CivLeaderboardSnapshot,
-  options: {
-    titlePrefix?: string
-  } = {},
+  options: CivLeaderboardEmbedOptions = {},
 ): Embed {
   const rows = civLeaderboardRowsForBoard(board, snapshot.rows).slice(0, CIV_LEADERBOARD_TOP_LIMIT)
-  const title = formatCivLeaderboardTitle(board, resolveTitleScopeLabel(snapshot, options.titlePrefix))
+  const title = formatCivLeaderboardTitle(board, resolveTitleScopeLabel(snapshot, options))
 
   if (rows.length === 0) {
     return new Embed()
@@ -127,19 +132,18 @@ export function civLeaderboardEmbed(
 export function civLeaderboardPageEmbed(
   board: CivLeaderboardBoard,
   snapshot: CivLeaderboardSnapshot,
-  options: {
+  options: CivLeaderboardEmbedOptions & {
     pageIndex?: number
     pageSize?: number
-    titlePrefix?: string
   } = {},
-): { embed: Embed, pageIndex: number, pageCount: number, totalRows: number } {
+): { embed: Embed; pageIndex: number; pageCount: number; totalRows: number } {
   const pageSize = normalizePageSize(options.pageSize)
   const allRows = civLeaderboardRowsForBoard(board, snapshot.rows)
   const pageCount = Math.max(1, Math.ceil(allRows.length / pageSize))
   const pageIndex = clampPageIndex(options.pageIndex ?? 0, pageCount)
   const startIndex = pageStartIndex(pageIndex, pageCount, allRows.length, pageSize)
   const rows = allRows.slice(startIndex, startIndex + pageSize)
-  const title = formatCivLeaderboardPageTitle(board, resolveTitleScopeLabel(snapshot, options.titlePrefix))
+  const title = formatCivLeaderboardPageTitle(board, resolveTitleScopeLabel(snapshot, options))
 
   if (rows.length === 0) {
     const embed = new Embed()
@@ -157,7 +161,9 @@ export function civLeaderboardPageEmbed(
     .title(title)
     .description(description)
     .color(BOARD_COLORS[board])
-    .footer({ text: `${formatFooter(snapshot)} | Page ${pageIndex + 1}/${pageCount} - ${startRank}-${endRank} of ${allRows.length}` })
+    .footer({
+      text: `${formatFooter(snapshot)} | Page ${pageIndex + 1}/${pageCount} - ${startRank}-${endRank} of ${allRows.length}`,
+    })
 
   return { embed, pageIndex, pageCount, totalRows: allRows.length }
 }
@@ -180,27 +186,6 @@ function formatBoardDescription(
   }
 
   return lines.length > 0 ? lines.join('\n') : emptyDescriptionForBoard(board)
-}
-
-export function civLeaderboardRowsForBoard(
-  board: CivLeaderboardBoard,
-  rows: readonly CivLeaderboardSnapshotRow[],
-): CivLeaderboardSnapshotRow[] {
-  if (board === 'picked') {
-    return [...rows]
-      .filter(row => row.picks > 0)
-      .sort((left, right) => right.picks - left.picks || right.wins - left.wins || left.civId.localeCompare(right.civId))
-  }
-
-  if (board === 'winrate') {
-    return [...rows]
-      .filter(row => row.picks >= MIN_WIN_RATE_PICKS && row.winRatePct != null)
-      .sort((left, right) => (right.winRatePct ?? 0) - (left.winRatePct ?? 0) || right.picks - left.picks || left.civId.localeCompare(right.civId))
-  }
-
-  return [...rows]
-    .filter(row => row.bans > 0 && row.poolGames > 0)
-    .sort((left, right) => right.bans / right.poolGames - left.bans / left.poolGames || right.poolGames - left.poolGames || left.civId.localeCompare(right.civId))
 }
 
 function formatRow(board: CivLeaderboardBoard, row: CivLeaderboardSnapshotRow, rank: number): string {
@@ -234,8 +219,12 @@ function formatCivLeaderboardPageTitle(board: CivLeaderboardBoard, titleScopeLab
   return formatTitleWithScope(baseTitle, titleScopeLabel)
 }
 
-function resolveTitleScopeLabel(snapshot: CivLeaderboardSnapshot, override?: string): string | undefined {
-  return override ?? MODE_SCOPE_TITLE_LABELS[snapshot.modeScope] ?? undefined
+function resolveTitleScopeLabel(
+  snapshot: CivLeaderboardSnapshot,
+  options: CivLeaderboardEmbedOptions,
+): string | undefined {
+  const scope = options.titlePrefix ?? MODE_SCOPE_TITLE_LABELS[snapshot.modeScope] ?? undefined
+  return options.source === 'beta' ? [scope, m.draft_setup_beta()].filter(Boolean).join(', ') : scope
 }
 
 function formatTitleWithScope(baseTitle: string, titleScopeLabel?: string): string {

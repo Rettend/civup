@@ -1,8 +1,16 @@
-import type { DraftState, MapVotePhase, MapVoteSelection, ResolvedMapVoteResult, RevealedMapVoteSeatBallot } from '@civup/game'
+import type {
+  DraftState,
+  GameMode,
+  MapVotePhase,
+  MapVoteSelection,
+  ResolvedMapVoteResult,
+  RevealedMapVoteSeatBallot,
+} from '@civup/game'
 import type { DraftRuntimeConfig } from '@civup/session'
 import {
   DEFAULT_MAP_VOTE_SELECTION,
   draftFormatMap,
+  isMapScriptId,
   isMapVoteMapId,
   isMapVoteSelectionConfirmable,
   MAX_MAP_VOTE_MAP_PICKS,
@@ -40,21 +48,25 @@ export function isMapVoteInProgress(mapVoteState: StoredMapVoteState): boolean {
   return mapVoteState.enabled && (mapVoteState.phase === 'voting' || mapVoteState.phase === 'reveal')
 }
 
-export function isValidMapVoteSelectionInput(selection: { maps?: unknown } | null | undefined): selection is MapVoteSelection {
-  return Array.isArray(selection?.maps)
-    && selection.maps.length <= MAX_MAP_VOTE_MAP_PICKS
-    && selection.maps.every(map => typeof map === 'string' && isMapVoteMapId(map))
-    && new Set(selection.maps).size === selection.maps.length
+export function isValidMapVoteSelectionInput(selection: { maps?: unknown } | null | undefined): boolean {
+  if (!Array.isArray(selection?.maps) || selection.maps.length > MAX_MAP_VOTE_MAP_PICKS) return false
+  if (selection.maps.every(map => typeof map === 'string' && isMapVoteMapId(map)))
+    return new Set(selection.maps).size === selection.maps.length
+  return (
+    selection.maps.every(pick => typeof pick?.map === 'string' && isMapScriptId(pick.map)) &&
+    new Set(selection.maps.map(pick => pick.map)).size === selection.maps.length
+  )
 }
 
 export function applyMapVoteSelectionUpdate(
   mapVoteState: StoredMapVoteState,
   seatIndex: number,
   selection: MapVoteSelection,
+  mode: GameMode,
 ): MapVoteSelectionUpdateResult {
   if (!mapVoteState.enabled || mapVoteState.phase !== 'voting') return 'inactive'
   if (mapVoteState.confirmations[seatIndex] === true) return 'locked'
-  const normalizedSelection = normalizeMapVoteSelection(selection)
+  const normalizedSelection = normalizeMapVoteSelection(selection, mode)
 
   return {
     ...mapVoteState,
@@ -69,8 +81,16 @@ export function applyMapVoteSelectionUpdate(
 
 export { isMapVoteSelectionConfirmable }
 
-export function createInitialMapVoteState(state: DraftState, config: DraftRuntimeConfig, redDeath: boolean): StoredMapVoteState {
-  const enabled = normalizeMapVoteEnabled(draftFormatMap.get(config.formatId)?.gameMode ?? 'ffa', config.mapVoteEnabled === true, { redDeath })
+export function createInitialMapVoteState(
+  state: DraftState,
+  config: DraftRuntimeConfig,
+  redDeath: boolean,
+): StoredMapVoteState {
+  const enabled = normalizeMapVoteEnabled(
+    draftFormatMap.get(config.formatId)?.gameMode ?? 'ffa',
+    config.mapVoteEnabled === true,
+    { redDeath },
+  )
   if (!enabled) return { ...EMPTY_STORED_MAP_VOTE_STATE }
 
   const selections: Record<number, MapVoteSelection> = {}

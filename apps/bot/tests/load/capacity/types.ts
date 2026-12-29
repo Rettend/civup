@@ -1,5 +1,6 @@
-import type { GameMode } from '@civup/game'
+import type { CLIENT_ACTIVITY_SCENARIO } from './client-activity.ts'
 import type { CapacityModel, DailyUsage, MetricBreakpoint } from './model.ts'
+import type { GameMode } from '@civup/game'
 
 export type UsageSample = DailyUsage
 
@@ -42,7 +43,7 @@ export interface ScenarioReport {
 }
 
 export interface CapacitySnapshot {
-  version: 9
+  version: 10
   globals: {
     stabilitySamples: number
     leaderboardCronRunsPerDay: number
@@ -59,7 +60,9 @@ export interface CapacitySnapshot {
     modeledProductionRatedPlayers: number
     modeledProductionCompletedMatches: number
     modeledProductionMatchParticipants: number
-    estimatedSelectedSessionConnectedSeconds: number
+    clientActivityScenario: typeof CLIENT_ACTIVITY_SCENARIO
+    clientActivityAccounting: string
+    doDurationAccounting: string
     lobbyWatchMsgsPerConnection: number
     doWebsocketBillingRatio: number
     estimatedDoGbSecondsPerRequest: number
@@ -114,9 +117,12 @@ export interface CapacitySnapshotScenario {
   teamPreviewMessages: number
   rankedFinishExtraD1RowsRead: number
   rankedFinishExtraD1RowsWritten: number
-  selectedSessionObjectSeconds: number
-  selectedSessionObjectHours: number
-  sessionDoDurationGbSeconds: number
+  selectedSessionSocketSeconds: number
+  selectedSessionSocketHours: number
+  foregroundPresenceTicks: number
+  foregroundCanonicalRecordReads: number
+  foregroundD1Statements: number
+  estimatedActiveDoEventGbSeconds: number
   corePerDraft: UsageSample
   openLobbyChurnPerDraft: UsageSample
   perDraft: CapacityModel['perDraft']

@@ -64,17 +64,33 @@ describe('lobby arrange helpers', () => {
     expect(result.slots).toEqual(['opponent', 'host'])
   })
 
+  test('balances with the temporary newcomer estimate, not the starting RP', () => {
+    const veteran = (m: number) => ({ m, v: 0.3, k: 20, e: 20, last: 0 })
+    const result = arrangeLobbySlots({
+      mode: '2v2',
+      strategy: 'balance',
+      slots: ['a', 'b', 'c', 'd'],
+      queueEntries: ['a', 'b', 'c', 'd'].map(id => entry(id)),
+      placement: {
+        policy: 'placement-v1',
+        startsAt: Date.now(),
+        statesByPlayerId: { a: veteran(3), b: veteran(1), c: veteran(-2) },
+      },
+    })
+    expect(result).toEqual({ slots: ['a', 'c', 'b', 'd'] })
+  })
+
   test('auto-balance keeps teams even for partial lobbies without party constraints', () => {
     const result = arrangeLobbySlots({
       mode: '3v3',
       strategy: 'balance',
       slots: ['a', 'b', 'c', 'd', null, null],
       queueEntries: [entry('a'), entry('b'), entry('c'), entry('d')],
-      ratingsByPlayerId: new Map([
-        ['a', { mu: 40, sigma: 2 }],
-        ['b', { mu: 38, sigma: 2 }],
-        ['c', { mu: 21, sigma: 2 }],
-        ['d', { mu: 20, sigma: 2 }],
+      skillsByPlayerId: new Map([
+        ['a', skill(1.5)],
+        ['b', skill(1.3)],
+        ['c', skill(-0.5)],
+        ['d', skill(-0.6)],
       ]),
     })
 
@@ -93,12 +109,46 @@ describe('lobby arrange helpers', () => {
       mode: '2v2',
       strategy: 'balance',
       slots: ['p1', 'p2', 'p3', 'p4'],
-      queueEntries: [
-        entry('p1', ['p2']),
-        entry('p2', ['p1']),
-        entry('p3'),
-        entry('p4'),
-      ],
+      queueEntries: [entry('p1', ['p2']), entry('p2', ['p1']), entry('p3'), entry('p4')],
+      skillsByPlayerId: new Map([
+        ['p1', skill(1.5)],
+        ['p2', skill(1.4)],
+        ['p3', skill(-0.5)],
+        ['p4', skill(-0.6)],
+      ]),
+    })
+
+    expect('error' in result).toBe(false)
+    if ('error' in result) return
+    expect(result.slots).toEqual(['p1', 'p4', 'p2', 'p3'])
+  })
+
+  test('auto-balance gives an unrated duo player the new player skill', () => {
+    const result = arrangeLobbySlots({
+      mode: '2v2',
+      strategy: 'balance',
+      slots: ['p1', 'p2', 'p3', 'new'],
+      queueEntries: [entry('p1'), entry('p2'), entry('p3'), entry('new')],
+      skillsByPlayerId: new Map([
+        ['p1', skill(1)],
+        ['p2', skill(0)],
+        ['p3', skill(-1)],
+      ]),
+    })
+
+    expect('error' in result).toBe(false)
+    if ('error' in result) return
+    const teamOfP1 = result.slots.slice(0, 2).includes('p1') ? result.slots.slice(0, 2) : result.slots.slice(2, 4)
+    expect(teamOfP1).toContain('p3')
+  })
+
+  test('auto-balance rates Red Death lobbies by their Red Death ratings', () => {
+    const result = arrangeLobbySlots({
+      mode: '2v2',
+      redDeath: true,
+      strategy: 'balance',
+      slots: ['p1', 'p2', 'p3', 'p4'],
+      queueEntries: [entry('p1'), entry('p2'), entry('p3'), entry('p4')],
       ratingsByPlayerId: new Map([
         ['p1', { mu: 40, sigma: 2 }],
         ['p2', { mu: 39, sigma: 2 }],
@@ -143,10 +193,10 @@ describe('lobby arrange helpers', () => {
       strategy: 'balance',
       slots: ['strong', null, 'weak', 'mid', null],
       queueEntries: [entry('strong'), entry('weak'), entry('mid')],
-      ratingsByPlayerId: new Map([
-        ['strong', { mu: 40, sigma: 2 }],
-        ['mid', { mu: 28, sigma: 2 }],
-        ['weak', { mu: 20, sigma: 2 }],
+      skillsByPlayerId: new Map([
+        ['strong', skill(1.5)],
+        ['mid', skill(0.2)],
+        ['weak', skill(-1)],
       ]),
     })
 
@@ -155,6 +205,10 @@ describe('lobby arrange helpers', () => {
     expect(result.slots).toEqual(['weak', 'mid', 'strong', null, null])
   })
 })
+
+function skill(mean: number) {
+  return { mean, variance: 0.2 }
+}
 
 function entry(playerId: string, partyIds?: string[]): QueueEntry {
   return {

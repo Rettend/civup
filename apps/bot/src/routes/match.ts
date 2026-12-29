@@ -1,58 +1,86 @@
-import type { Hono, MiddlewareHandler } from 'hono'
 import type { Env } from '../env.ts'
-import type { CivBlitzKit, CivBlitzPartialKit, LeaderboardMode } from '@civup/game'
 import type { CivBlitzModInput } from '@civup/civ6-mod'
-import { createDb, matches, matchParticipants } from '@civup/db'
+import type { CivBlitzKit, CivBlitzPartialKit } from '@civup/game'
+import type { Hono, MiddlewareHandler } from 'hono'
+import { and, eq, sql } from 'drizzle-orm'
+import { createDb, heldMatchReports, matches, matchParticipants } from '@civup/db'
 import { CIV_BLITZ_CATEGORIES } from '@civup/game'
-import { eq } from 'drizzle-orm'
-import { requestCivBlitzModArchive } from '../maintenance/maintenance-client.ts'
 import { lobbyCancelledEmbed } from '../embeds/match.ts'
+import { requestCivBlitzModArchive, requestPendingRankDelivery } from '../maintenance/maintenance-client.ts'
+import { getCurrentAppModerator } from '../services/account/moderators.ts'
 import { getKvStore } from '../services/kv/batch.ts'
-import { getStoredLeaderboardModeSnapshot } from '../services/leaderboard/snapshot.ts'
-import { markLeaderboardsDirty } from '../services/leaderboard/message.ts'
+import { markResultLeaderboardsChanged } from '../services/leaderboard/message.ts'
 import { upsertLobbyMessage } from '../services/lobby/index.ts'
-import { buildRankByPlayer, cancelMatchByModerator, getCivBlitzFromDraftData, getDraftStateFromDraftData, getHostIdFromDraftData, getLeaderDataVersionFromDraftData, getStoredGameModeContext, releaseReportedMatchProcessingClaim, reportMatch } from '../services/match/index.ts'
+import { getPendingResultError } from '../services/match/held-guard.ts'
+import {
+  cancelMatchByModerator,
+  getCivBlitzFromDraftData,
+  getDraftStateFromDraftData,
+  getLeaderDataVersionFromDraftData,
+  getStoredGameModeContext,
+  reportMatch,
+} from '../services/match/index.ts'
 import { storeMatchMessageMapping } from '../services/match/message.ts'
-import { syncReportedMatchDiscordMessages } from '../services/match/report-discord.ts'
-import { markRankedRolesDirty } from '../services/ranked/role-sync.ts'
+import { publishReportedMatch } from '../services/match/report-projection.ts'
+import { getHeldReport, heldParticipants } from '../services/match/report.ts'
 import { getSessionLobbyProjectionByMatch } from '../services/session/index.ts'
 import { isMatchTournamentLinked, refreshTournamentLeaderboard } from '../services/tournament/index.ts'
-import { queueSessionReportedDiscordSync } from '../session-runtime/session-do-client.ts'
+import { getSessionRecord } from '../session-runtime/session-do-client.ts'
 import { rejectMismatchedActivityUser, requireAuthenticatedActivity } from './auth.ts'
+import { queueBackgroundTask } from './background.ts'
 
 export function registerMatchRoutes(app: Hono<Env>) {
   app.use('/api/match/:matchId/report', keepMatchMutationAlive)
   app.use('/api/match/:matchId/scrub', keepMatchMutationAlive)
-  app.get('/api/match/state/:matchId', async (c) => {
+  app.get('/api/match/state/:matchId', async c => {
     const auth = requireAuthenticatedActivity(c)
     if (!auth.ok) return auth.response
 
     const matchId = c.req.param('matchId')
     const db = createDb(c.env.DB)
 
-    const [match] = await db
-      .select()
-      .from(matches)
-      .where(eq(matches.id, matchId))
-      .limit(1)
+    if (c.req.query('reportOnly') === '1') {
+      const [row] = await db
+        .select({
+          reported: sql<boolean>`(${matches.status} = 'completed' OR ${heldMatchReports.id} IS NOT NULL)`.mapWith(
+            Boolean,
+          ),
+        })
+        .from(matches)
+        .innerJoin(matchParticipants, eq(matchParticipants.matchId, matches.id))
+        .leftJoin(heldMatchReports, eq(heldMatchReports.matchId, matches.id))
+        .where(and(eq(matches.id, matchId), eq(matchParticipants.playerId, auth.identity.userId)))
+      if (!row) return c.json({ error: 'Only match participants can view this match.' }, 403)
+      c.header('Cache-Control', 'no-store')
+      return c.json(row)
+    }
+
+    const [match] = await db.select().from(matches).where(eq(matches.id, matchId)).limit(1)
 
     if (!match) {
       return c.json({ error: 'Match not found' }, 404)
     }
 
-    const participants = await db
-      .select()
-      .from(matchParticipants)
-      .where(eq(matchParticipants.matchId, matchId))
+    const participants = await db.select().from(matchParticipants).where(eq(matchParticipants.matchId, matchId))
 
-    if (!participants.some(participant => participant.playerId === auth.identity.userId)) {
+    if (
+      !participants.some(participant => participant.playerId === auth.identity.userId) &&
+      !(await getCurrentAppModerator(db, auth.identity.userId))
+    ) {
       return c.json({ error: 'Only match participants can view this match.' }, 403)
     }
 
+    if (match.status === 'active') {
+      const held = await getHeldReport(db, match.id)
+      if (held) {
+        const saved = heldParticipants(match, participants, held)
+        if (!('error' in saved)) return c.json({ match, participants: saved.participants, held: true })
+      }
+    }
     return c.json({ match, participants })
   })
 
-  app.get('/api/match/:matchId/civblitz/download', async (c) => {
+  app.get('/api/match/:matchId/civblitz/download', async c => {
     const auth = requireAuthenticatedActivity(c)
     if (!auth.ok) return auth.response
 
@@ -85,7 +113,13 @@ export function registerMatchRoutes(app: Hono<Env>) {
     }
 
     const state = getDraftStateFromDraftData(match.draftData)
-    if (!state || state.status !== 'complete' || !state.civBlitz || !Array.isArray(state.seats) || !isRecord(state.civBlitz.lockedKits)) {
+    if (
+      !state ||
+      state.status !== 'complete' ||
+      !state.civBlitz ||
+      !Array.isArray(state.seats) ||
+      !isRecord(state.civBlitz.lockedKits)
+    ) {
       return c.json({ error: 'The CivBlitz draft is not complete.' }, 409)
     }
 
@@ -108,14 +142,13 @@ export function registerMatchRoutes(app: Hono<Env>) {
 
     try {
       return await requestCivBlitzModArchive(c.env.MaintenanceDO, input)
-    }
-    catch (error) {
+    } catch (error) {
       console.error(`Failed to request CivBlitz mod for match ${matchId}:`, error)
       return c.json({ error: 'Failed to generate the match mod.' }, 500)
     }
   })
 
-  app.post('/api/match/:matchId/report', async (c) => {
+  app.post('/api/match/:matchId/report', async c => {
     const auth = requireAuthenticatedActivity(c)
     if (!auth.ok) return auth.response
 
@@ -123,8 +156,7 @@ export function registerMatchRoutes(app: Hono<Env>) {
     let body: unknown
     try {
       body = await c.req.json()
-    }
-    catch {
+    } catch {
       return c.json({ error: 'Invalid JSON payload' }, 400)
     }
 
@@ -132,7 +164,11 @@ export function registerMatchRoutes(app: Hono<Env>) {
       return c.json({ error: 'Invalid request body' }, 400)
     }
 
-    const { reporterId, placements, leaderAssignments } = body as { reporterId?: string, placements?: string, leaderAssignments?: unknown }
+    const { reporterId, placements, leaderAssignments } = body as {
+      reporterId?: string
+      placements?: string
+      leaderAssignments?: unknown
+    }
     if (typeof reporterId !== 'string' || typeof placements !== 'string') {
       return c.json({ error: 'reporterId and placements are required strings' }, 400)
     }
@@ -145,65 +181,52 @@ export function registerMatchRoutes(app: Hono<Env>) {
 
     const db = createDb(c.env.DB)
     const liveLobbyBeforeReport = await getSessionLobbyProjectionByMatch(db, c.req.param('matchId'))
-    const result = await reportMatch(db, kv, {
-      matchId: c.req.param('matchId'),
-      reporterId: auth.identity.userId,
-      placements,
-      leaderAssignments,
-    }, {
-      sessionNamespace: c.env.SessionDO,
-      rankedRoleGuildId: liveLobbyBeforeReport?.guildId ?? null,
-      minimalResult: true,
-    })
+    const result = await reportMatch(
+      db,
+      kv,
+      {
+        matchId: c.req.param('matchId'),
+        reporterId: auth.identity.userId,
+        placements,
+        leaderAssignments,
+      },
+      {
+        sessionNamespace: c.env.SessionDO,
+        rankedRoleGuildId: liveLobbyBeforeReport?.guildId ?? null,
+        minimalResult: true,
+      },
+    )
 
     if ('error' in result) {
       return c.json({ error: result.error }, 400)
     }
 
     if (result.reportProcessing) {
-      return c.json({ ok: true, reportProcessing: true, reportFinalizing: result.reportFinalizing === true, match: result.match, participants: result.participants })
-    }
-
-    const reportedContext = getStoredGameModeContext(result.match.gameMode, result.match.draftData)
-    if (!reportedContext) {
-      await releaseReportedMatchClaimIfNeeded(c.env.SessionDO, result)
-      return c.json({ error: `Match **${result.match.id}** has unsupported game mode: ${result.match.gameMode}.` }, 400)
-    }
-
-    const isTournamentMatch = result.tournamentLinked === true
-    const lobby = result.idempotent && !isLiveLobbyProjection(liveLobbyBeforeReport) ? null : liveLobbyBeforeReport
-    if (result.idempotent) {
-      console.log('[idempotency] activity report request deduplicated', {
-        matchId: result.match.id,
-        reporterId,
+      return c.json({
+        ok: true,
+        reportProcessing: true,
+        reportFinalizing: result.reportFinalizing === true,
+        match: result.match,
+        participants: result.participants,
       })
     }
 
-    queueActivityReportProjectionTasks(c, {
-      db,
-      kv,
-      matchId: result.match.id,
-      reportClaim: result.reportClaim,
-      reportedContext,
-      isTournamentMatch,
-      historicalSeason: result.historicalSeason,
-      participants: result.participants,
-      matchDraftData: result.match.draftData,
-      lobby,
-      archivePolicy: result.idempotent ? 'if-missing' : 'always',
-      reporter: result.idempotent
-        ? null
-        : {
-            userId: auth.identity.userId,
-            displayName: auth.identity.displayName,
-            avatarUrl: auth.identity.avatarUrl,
-          },
-    })
+    queueBackgroundTask(
+      c,
+      () => publishReportedMatch(c.env, db, kv, result, liveLobbyBeforeReport, auth.identity),
+      `[match-report] failed to publish match ${result.match.id}:`,
+    )
 
-    return c.json({ ok: true, alreadyReported: result.idempotent === true || undefined, match: result.match, participants: result.participants })
+    return c.json({
+      ok: true,
+      held: result.held,
+      alreadyReported: result.idempotent === true || undefined,
+      match: result.match,
+      participants: result.participants,
+    })
   })
 
-  app.post('/api/match/:matchId/scrub', async (c) => {
+  app.post('/api/match/:matchId/scrub', async c => {
     const auth = requireAuthenticatedActivity(c)
     if (!auth.ok) return auth.response
 
@@ -211,8 +234,7 @@ export function registerMatchRoutes(app: Hono<Env>) {
     let body: unknown
     try {
       body = await c.req.json()
-    }
-    catch {
+    } catch {
       return c.json({ error: 'Invalid JSON payload' }, 400)
     }
 
@@ -230,6 +252,8 @@ export function registerMatchRoutes(app: Hono<Env>) {
 
     const matchId = c.req.param('matchId')
     const db = createDb(c.env.DB)
+    const pending = await getPendingResultError(db, matchId)
+    if (pending) return c.json(pending, 409)
 
     const [match] = await db
       .select({
@@ -255,18 +279,40 @@ export function registerMatchRoutes(app: Hono<Env>) {
     }
 
     const lobby = await getSessionLobbyProjectionByMatch(db, matchId)
-    const hostId = lobby?.hostId ?? getHostIdFromDraftData(match.draftData)
-    if (hostId && hostId !== auth.identity.userId) {
+    const record = await getSessionRecord(c.env.SessionDO, matchId)
+    if (!record || record.hostId !== auth.identity.userId) {
       return c.json({ error: 'Only the match host can scrub this match.' }, 403)
     }
 
-    const result = await cancelMatchByModerator(db, kv, {
-      matchId,
-      cancelledAt: Date.now(),
-    }, {
-      sessionNamespace: c.env.SessionDO,
-      rankedRoleGuildId: lobby?.guildId ?? null,
-    })
+    if (match.status === 'completed' || typeof (body as Record<string, unknown>).requestId === 'string') {
+      if (!c.env.SessionDO) return c.json({ error: 'Match changes are unavailable right now.' }, 503)
+      const response = await c.env.SessionDO.get(c.env.SessionDO.idFromName(matchId)).fetch(
+        new Request('https://session.local/commands/match-change', {
+          method: 'POST',
+          body: JSON.stringify({ ...body, actorId: auth.identity.userId, action: 'scrap' }),
+        }),
+      )
+      if (!response.ok) return response
+      const [updated] = await db.select().from(matches).where(eq(matches.id, matchId)).limit(1)
+      const rows = await db.select().from(matchParticipants).where(eq(matchParticipants.matchId, matchId))
+      return c.json({ ...(await response.json<Record<string, unknown>>()), match: updated, participants: rows })
+    }
+    if (record.phase === 'cancelled') return c.json({ error: 'This match was already scrapped.' }, 409)
+
+    const result = await cancelMatchByModerator(
+      db,
+      kv,
+      {
+        matchId,
+        cancelledAt: Date.now(),
+        actorId: auth.identity.userId,
+        reason: 'Match scrapped by the host.',
+      },
+      {
+        sessionNamespace: c.env.SessionDO,
+        rankedRoleGuildId: lobby?.guildId ?? null,
+      },
+    )
 
     if ('error' in result) {
       return c.json({ error: result.error }, 400)
@@ -279,13 +325,29 @@ export function registerMatchRoutes(app: Hono<Env>) {
           displayName: auth.identity.displayName,
           avatarUrl: auth.identity.avatarUrl,
         }
-        const updatedLobby = await upsertLobbyMessage(kv, c.env.DISCORD_TOKEN, lobby, {
-          embeds: [lobbyCancelledEmbed(lobby.mode, result.participants, 'scrub', undefined, lobby.draftConfig.leaderDataVersion, lobby.draftConfig.redDeath, scrubber, lobby.draftConfig.civBlitz)],
-          components: [],
-        }, { db, sessionNamespace: c.env.SessionDO })
+        const updatedLobby = await upsertLobbyMessage(
+          kv,
+          c.env.DISCORD_TOKEN,
+          lobby,
+          {
+            embeds: [
+              lobbyCancelledEmbed(
+                lobby.mode,
+                result.participants,
+                'scrub',
+                undefined,
+                lobby.draftConfig.leaderDataVersion,
+                lobby.draftConfig.redDeath,
+                scrubber,
+                lobby.draftConfig.civBlitz,
+              ),
+            ],
+            components: [],
+          },
+          { db, sessionNamespace: c.env.SessionDO },
+        )
         await storeMatchMessageMapping(db, updatedLobby.messageId, result.match.id)
-      }
-      catch (error) {
+      } catch (error) {
         console.error(`Failed to update scrubbed lobby embed for match ${result.match.id}:`, error)
       }
     }
@@ -294,30 +356,18 @@ export function registerMatchRoutes(app: Hono<Env>) {
       const scrubContext = getStoredGameModeContext(result.match.gameMode, result.match.draftData)
       const isTournamentMatch = await isMatchTournamentLinked(db, result.match.id)
       if (isTournamentMatch) {
-        await refreshTournamentLeaderboard(db, kv, c.env.DISCORD_TOKEN).catch((error) => {
+        await refreshTournamentLeaderboard(db, kv, c.env.DISCORD_TOKEN).catch(error => {
           console.error(`Failed to refresh tournament leaderboard after activity scrub ${result.match.id}:`, error)
         })
       }
-      if (!isTournamentMatch && scrubContext && !scrubContext.redDeath && !scrubContext.civBlitz) {
+      if (!isTournamentMatch && scrubContext) {
         try {
-          await markLeaderboardsDirty(db, `activity-scrub:${result.match.id}`, {
-            civ: true,
-            modes: scrubContext.leaderboardMode ? [scrubContext.leaderboardMode] : [],
-          })
-        }
-        catch (error) {
+          await markResultLeaderboardsChanged(db, kv, `activity-scrub:${result.match.id}`, scrubContext)
+        } catch (error) {
           console.error(`Failed to mark leaderboards dirty after scrub ${result.match.id}:`, error)
         }
       }
-
-      if (!isTournamentMatch && scrubContext?.ranked) {
-        try {
-          await markRankedRolesDirty(kv, `activity-scrub:${result.match.id}`)
-        }
-        catch (error) {
-          console.error(`Failed to mark ranked roles dirty after scrub ${result.match.id}:`, error)
-        }
-      }
+      c.executionCtx.waitUntil(requestPendingRankDelivery(c.env.MaintenanceDO))
     }
 
     return c.json({ ok: true, match: result.match, participants: result.participants })
@@ -325,15 +375,11 @@ export function registerMatchRoutes(app: Hono<Env>) {
 }
 
 /** Keep accepted work alive for the Worker's waitUntil window if the Activity disconnects. */
-const keepMatchMutationAlive: MiddlewareHandler<Env> = async (c, next) => {
+export const keepMatchMutationAlive: MiddlewareHandler<Env> = async (c, next) => {
   const context = c.executionCtx
   const task = next()
   context.waitUntil(task)
   await task
-}
-
-function isLiveLobbyProjection(lobby: { status: string } | null): boolean {
-  return lobby != null && (lobby.status === 'open' || lobby.status === 'drafting' || lobby.status === 'active')
 }
 
 function isStringRecord(value: unknown): value is Record<string, string> {
@@ -346,169 +392,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isCompleteCivBlitzKit(value: CivBlitzPartialKit | undefined): value is CivBlitzKit {
-  return value != null && CIV_BLITZ_CATEGORIES.every(category => typeof value[category] === 'string' && value[category]!.length > 0)
-}
-
-async function releaseReportedMatchClaimIfNeeded(
-  sessionNamespace: DurableObjectNamespace | null | undefined,
-  result: { match: { id: string }, reportClaim?: Parameters<typeof releaseReportedMatchProcessingClaim>[1] },
-): Promise<void> {
-  if (!result.reportClaim) return
-  await releaseReportedMatchProcessingClaim(sessionNamespace, result.reportClaim).catch((error) => {
-    console.error(`Failed to release report claim for match ${result.match.id}:`, error)
-  })
-}
-
-function queueActivityReportProjectionTasks(
-  context: { env: Env['Bindings'], executionCtx: ExecutionContext },
-  input: {
-    db: ReturnType<typeof createDb>
-    kv: KVNamespace
-    matchId: string
-    reportClaim?: Parameters<typeof releaseReportedMatchProcessingClaim>[1]
-    reportedContext: NonNullable<ReturnType<typeof getStoredGameModeContext>>
-    isTournamentMatch: boolean
-    historicalSeason?: boolean
-    participants: Parameters<typeof syncReportedMatchDiscordMessages>[0]['participants']
-    matchDraftData: string | null
-    lobby: Parameters<typeof syncReportedMatchDiscordMessages>[0]['lobby']
-    archivePolicy: Parameters<typeof syncReportedMatchDiscordMessages>[0]['archivePolicy']
-    reporter: Parameters<typeof syncReportedMatchDiscordMessages>[0]['reporter']
-  },
-): void {
-  queueBackgroundTask(context, async () => {
-    let reportClaimReleased = false
-    const releaseReportClaim = async () => {
-      if (reportClaimReleased) return
-      reportClaimReleased = true
-      await releaseReportedMatchClaimIfNeeded(context.env.SessionDO, { match: { id: input.matchId }, reportClaim: input.reportClaim })
-    }
-
-    try {
-      let discordSyncErrors: string[] = []
-      try {
-        const participants = input.historicalSeason ? input.participants : await hydrateLeaderboardRanksForDiscord(input.kv, input.reportedContext.leaderboardMode, input.participants)
-        const discordSync = await syncReportedMatchDiscordMessages({
-          db: input.db,
-          kv: input.kv,
-          token: context.env.DISCORD_TOKEN,
-          matchId: input.matchId,
-          reportedMode: input.reportedContext.mode,
-          reportedRedDeath: input.reportedContext.redDeath,
-          reportedCivBlitz: input.reportedContext.civBlitz,
-          participants,
-          matchDraftData: input.matchDraftData,
-          lobby: input.lobby,
-          sessionNamespace: context.env.SessionDO,
-          reporter: input.reporter,
-          archivePolicy: input.archivePolicy,
-          archiveChannelType: input.isTournamentMatch ? 'tournament-archive' : 'archive',
-        })
-        discordSyncErrors = discordSync.errors
-      }
-      catch (error) {
-        console.error(`Failed to sync reported Discord messages after activity report ${input.matchId}:`, error)
-        discordSyncErrors = [error instanceof Error ? error.message : String(error)]
-      }
-      if (discordSyncErrors.length > 0) {
-        await releaseReportClaim()
-        await queueReportedDiscordRepair(context, input.matchId, discordSyncErrors)
-      }
-      else {
-        await releaseReportClaim()
-      }
-
-      if (input.isTournamentMatch) {
-        await refreshTournamentLeaderboard(input.db, input.kv, context.env.DISCORD_TOKEN).catch((error) => {
-          console.error(`Failed to refresh tournament leaderboard after activity report ${input.matchId}:`, error)
-        })
-        return
-      }
-
-      if (input.historicalSeason) return
-      if (!input.reportedContext.redDeath && !input.reportedContext.civBlitz) {
-        await markLeaderboardsDirty(input.db, `activity-report:${input.matchId}`, {
-          civ: true,
-          modes: input.reportedContext.leaderboardMode ? [input.reportedContext.leaderboardMode] : [],
-        }).catch((error) => {
-          console.error(`Failed to mark leaderboards dirty after match ${input.matchId}:`, error)
-        })
-      }
-
-      if (input.reportedContext.ranked) {
-        await markRankedRolesDirty(input.kv, `activity-report:${input.matchId}`).catch((error) => {
-          console.error(`Failed to mark ranked roles dirty after match ${input.matchId}:`, error)
-        })
-      }
-    }
-    finally {
-      await releaseReportClaim()
-    }
-  }, `[match-report] failed to queue activity report projection work for ${input.matchId}:`)
-}
-
-async function hydrateLeaderboardRanksForDiscord(
-  kv: KVNamespace,
-  leaderboardMode: LeaderboardMode | null,
-  participants: Parameters<typeof syncReportedMatchDiscordMessages>[0]['participants'],
-): Promise<Parameters<typeof syncReportedMatchDiscordMessages>[0]['participants']> {
-  if (!leaderboardMode) return participants
-
-  const snapshot = await getStoredLeaderboardModeSnapshot(kv, leaderboardMode)
-  if (!snapshot) return participants
-
-  const beforeRankByPlayer = buildRankByPlayer(snapshot.rows, leaderboardMode)
-  const rowsByPlayerId = new Map(snapshot.rows.map(row => [row.playerId, row]))
-  for (const participant of participants) {
-    if (participant.ratingAfterMu == null || participant.ratingAfterSigma == null) continue
-    const previous = rowsByPlayerId.get(participant.playerId)
-    rowsByPlayerId.set(participant.playerId, {
-      playerId: participant.playerId,
-      mode: leaderboardMode,
-      mu: participant.ratingAfterMu,
-      sigma: participant.ratingAfterSigma,
-      gamesPlayed: (previous?.gamesPlayed ?? 0) + 1,
-      wins: previous?.wins ?? 0,
-      lastPlayedAt: previous?.lastPlayedAt ?? null,
-    })
-  }
-
-  const afterRankByPlayer = buildRankByPlayer([...rowsByPlayerId.values()], leaderboardMode)
-  return participants.map(participant => ({
-    ...participant,
-    leaderboardBeforeRank: beforeRankByPlayer.get(participant.playerId) ?? null,
-    leaderboardAfterRank: afterRankByPlayer.get(participant.playerId) ?? null,
-    leaderboardEligibleCount: afterRankByPlayer.size,
-  }))
-}
-
-async function queueReportedDiscordRepair(
-  context: { env: Env['Bindings'] },
-  matchId: string,
-  errors: string[],
-): Promise<void> {
-  await queueSessionReportedDiscordSync(context.env.SessionDO, matchId, {
-    matchId,
-    reason: errors.join('; '),
-  }).catch((error) => {
-    console.error(`[match-report] failed to queue reported Discord repair for ${matchId}:`, error)
-  })
-}
-
-function queueBackgroundTask(context: { executionCtx: ExecutionContext }, run: () => Promise<void>, errorMessage: string): void {
-  const task = (async () => {
-    try {
-      await run()
-    }
-    catch (error) {
-      console.error(errorMessage, error)
-    }
-  })()
-
-  try {
-    context.executionCtx.waitUntil(task)
-  }
-  catch {
-    void task
-  }
+  return (
+    value != null &&
+    CIV_BLITZ_CATEGORIES.every(category => typeof value[category] === 'string' && value[category]!.length > 0)
+  )
 }

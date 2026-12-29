@@ -1,6 +1,9 @@
 import type { useDraftSetupState } from './useDraftSetupState'
 import { Show } from 'solid-js'
+import { t } from '~/client/client/i18n'
+import { LobbyOverviewButton } from '~/client/components/draft/LobbyOverviewButton'
 import { SteamLobbyButton } from '~/client/components/draft/SteamLobbyButton'
+import { pageCornerClass } from '~/client/components/ui/page-corner'
 import { cn } from '~/client/lib/css'
 import { buildRolePillStyle } from './helpers'
 
@@ -10,49 +13,48 @@ interface DraftSetupHeaderProps {
   header: DraftSetupHeaderState
   isMobileLayout: boolean
   onSwitchTarget?: () => void
+  presentation?: 'workspace' | 'activity'
 }
 
 export function DraftSetupHeader(props: DraftSetupHeaderProps) {
   const header = () => props.header
   return (
-    <>
-      <div class={cn('flex gap-2 items-center z-20 absolute', props.isMobileLayout ? 'top-12 right-4' : 'top-4 right-6')}>
+    <div
+      class={cn('draft-setup-header', props.presentation === 'workspace' ? 'draft-setup-workspace-header' : 'contents')}
+    >
+      <div class={cn('draft-setup-header-links flex gap-2 items-center', pageCornerClass('end', props.isMobileLayout))}>
         <Show when={props.onSwitchTarget}>
-          <button
-            type="button"
-            class="text-fg-muted border border-border-subtle rounded-md flex h-9 w-9 cursor-pointer transition-colors items-center justify-center hover:text-fg hover:bg-bg-muted"
-            title="Lobby Overview"
-            aria-label="Lobby Overview"
-            onClick={() => props.onSwitchTarget?.()}
-          >
-            <span class="i-ph-squares-four-bold text-base" />
-          </button>
+          <LobbyOverviewButton onClick={() => props.onSwitchTarget?.()} />
         </Show>
       </div>
 
       <SteamLobbyButton
         steamLobbyLink={header().steamLobbyLink()}
         onSaveSteamLink={header().canSaveSteamLobbyLink() ? header().saveSteamLobbyLink : undefined}
-        savePending={header().savePending()}
-        class={cn(
-          'z-20 absolute',
-          props.isMobileLayout ? 'top-12 left-4 h-9 w-9' : 'top-4 left-6 h-9 w-9',
-        )}
+        class={cn('draft-setup-header-steam h-9 w-9', pageCornerClass('start', props.isMobileLayout))}
       />
 
-      <div class="grid grid-cols-[2.25rem_minmax(0,1fr)_2.25rem] items-center">
+      <div
+        class={cn(
+          'draft-setup-heading grid grid-cols-[2.25rem_minmax(0,1fr)_2.25rem] items-center',
+          props.presentation !== 'workspace' && props.isMobileLayout && 'pt-12 px-4',
+        )}
+      >
         <div class="h-9 w-9" />
-        <div class="text-center">
-          <div class="relative inline-flex flex-col items-center sm:inline-block">
-            <h1 class="text-2xl text-heading mb-1">Draft Setup</h1>
+        <div class="text-center min-w-0">
+          <div class="relative inline-flex flex-col items-center max-w-full sm:inline-block">
+            <h1 class="text-xl text-heading mb-1 sm:text-2xl">
+              {props.presentation === 'workspace' ? t('lobby_title') : t('draft_setup_title')}
+            </h1>
             <Show when={header().lobbyRank()}>
               {rank => (
                 <span
-                  class="text-[11px] leading-none font-semibold px-2 py-1 border rounded-full bg-bg-muted/40 inline-flex whitespace-nowrap items-center justify-center max-sm:mb-1 sm:absolute sm:left-full sm:top-1/2 sm:ml-3 sm:-translate-y-[calc(50%+0.125rem)]"
+                  class="draft-setup-lobby-rank text-[11px] leading-none font-semibold px-2 py-1 border rounded-full bg-bg-muted/40 inline-flex whitespace-nowrap items-center justify-center max-sm:mb-1 max-sm:max-w-full sm:absolute sm:left-full sm:top-1/2 sm:ml-3 sm:-translate-y-[calc(50%+0.125rem)]"
                   style={buildRolePillStyle(rank().color)}
-                  title={rank().leaderPoolSize == null ? `Average lobby rank: ${rank().label}` : `Average lobby rank: ${rank().label}. Default leaders: ${rank().leaderPoolSize}`}
                 >
-                  {rank().label} lobby
+                  <span class="truncate">
+                    {rank().label} {t('draft_setup_lobby_rank_suffix')}
+                  </span>
                 </span>
               )}
             </Show>
@@ -61,6 +63,6 @@ export function DraftSetupHeader(props: DraftSetupHeaderProps) {
         </div>
         <div class="h-9 w-9" />
       </div>
-    </>
+    </div>
   )
 }

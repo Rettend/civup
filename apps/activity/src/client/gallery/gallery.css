@@ -1,0 +1,59 @@
+.gallery-index h1 {
+  margin: 0;
+  font-size: 22px;
+}
+.gallery-index section {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.gallery-index h2 {
+  flex-basis: 100%;
+  margin: 8px 0 0;
+  font-size: 14px;
+}
+.gallery-index a {
+  color: var(--fg);
+}
+.gallery-row {
+  display: flex;
+  flex-basis: 100%;
+  gap: 12px;
+}
+.gallery-row > span {
+  width: 140px;
+  color: var(--fg-muted);
+}
+.gallery-section h2 {
+  margin: 0 0 10px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.gallery-items {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+.gallery-column {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 320px;
+}
+.gallery-wide {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+}
+.gallery-narrow {
+  display: inline-flex;
+  max-width: 180px;
+}
+.gallery-bar {
+  display: inline-flex;
+  width: 140px;
+}

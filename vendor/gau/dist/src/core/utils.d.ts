@@ -1,0 +1,10 @@
+export type SessionTokenSource = 'cookie' | 'bearer';
+/**
+ * Extract the session token from a Request.
+ * Prefers Cookie, then falls back to Authorization: Bearer.
+ */
+export declare function getSessionTokenFromRequest(request: Request): {
+    token?: string;
+    source?: SessionTokenSource;
+};
+//# sourceMappingURL=utils.d.ts.map

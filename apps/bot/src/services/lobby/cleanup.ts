@@ -1,14 +1,15 @@
-import type { GameMode } from '@civup/game'
 import type { LobbySessionProjectionOptions } from './mutations.ts'
 import type { LobbyState } from './types.ts'
+import type { GameMode } from '@civup/game'
 import { GAME_MODES, slotToTeamIndex } from '@civup/game'
 import { lobbyTimeoutEmbed } from '../../embeds/match.ts'
-import { getOpenSessionLobbyProjectionsByMode, repairStaleOpenSessionDirectoryMemberships } from '../session/index.ts'
+import { getSessionRecord } from '../../session-runtime/session-do-client.ts'
+import { buildLobbyProjectionFromSessionRecord } from '../../session-runtime/session-record.ts'
+import { getOpenSessionLobbyProjectionsByMode } from '../session/index.ts'
 import { upsertLobbyMessage } from './message.ts'
 import { setLobbyStatus } from './mutations.ts'
 import { filterQueueEntriesForLobby, normalizeLobbySlots } from './slots.ts'
 
-export const LOBBY_TIMEOUT_MESSAGE = 'This lobby timed out due to inactivity.'
 export const LOBBY_INACTIVITY_TIMEOUT_MS = 60 * 60 * 1000 // 1 hour
 
 export interface PrunedInactiveLobby {
@@ -35,23 +36,28 @@ export async function pruneInactiveOpenLobbies(
   const pruned: PrunedInactiveLobby[] = []
   if (!options.db) return pruned
 
-  const currentLobbies = (await Promise.all(GAME_MODES.map(mode => getOpenSessionLobbyProjectionsByMode(options.db!, mode, { includeStale: true })))).flat()
-  for (const lobby of currentLobbies) {
-    if (!isLobbyInactive(lobby, now)) continue
+  const currentLobbies = (
+    await Promise.all(
+      GAME_MODES.map(mode => getOpenSessionLobbyProjectionsByMode(options.db!, mode, { includeStale: true })),
+    )
+  ).flat()
+  for (const candidate of currentLobbies) {
+    if (!isLobbyInactive(candidate, now)) continue
     try {
-      pruned.push(await expireOpenLobby(kv, token, lobby, {
-        db: options.db,
-        sessionNamespace: options.sessionNamespace,
-      }))
-    }
-    catch (error) {
-      console.error(`Failed to expire inactive open lobby ${lobby.id}; applying stale admission fallback:`, error)
-      await repairStaleOpenSessionDirectoryMemberships(options.db, lobby.memberPlayerIds, now, { staleMs: LOBBY_INACTIVITY_TIMEOUT_MS })
-      pruned.push({
-        lobbyId: lobby.id,
-        mode: lobby.mode,
-        removedPlayerIds: [...lobby.memberPlayerIds],
-      })
+      const record = await getSessionRecord(options.sessionNamespace, candidate.id)
+      if (!record) continue
+      const lobby = buildLobbyProjectionFromSessionRecord(record)
+      if (!isLobbyInactive(lobby, now)) continue
+      pruned.push(
+        await expireOpenLobby(kv, token, lobby, {
+          db: options.db,
+          sessionNamespace: options.sessionNamespace,
+        }),
+      )
+    } catch (error) {
+      // A missing acknowledgement may be a concurrent draft start or an outage.
+      // Keep the owner's admission until its serialized cancellation is accepted.
+      console.error(`Failed to expire inactive open lobby ${candidate.id}; cancellation will be retried:`, error)
     }
   }
 
@@ -75,12 +81,25 @@ async function expireOpenLobby(
 
   if (token) {
     try {
-      await upsertLobbyMessage(kv, token, cancelledLobby, {
-        embeds: [lobbyTimeoutEmbed(lobby.mode, buildInactiveLobbyParticipants(lobby.mode, slots), undefined, lobby.draftConfig.redDeath, lobby.draftConfig.civBlitz)],
-        components: [],
-      }, options)
-    }
-    catch (error) {
+      await upsertLobbyMessage(
+        kv,
+        token,
+        cancelledLobby,
+        {
+          embeds: [
+            lobbyTimeoutEmbed(
+              lobby.mode,
+              buildInactiveLobbyParticipants(lobby.mode, slots),
+              undefined,
+              lobby.draftConfig.redDeath,
+              lobby.draftConfig.civBlitz,
+            ),
+          ],
+          components: [],
+        },
+        options,
+      )
+    } catch (error) {
       console.error(`Failed to update inactivity-cancelled lobby embed for lobby ${lobby.id}:`, error)
     }
   }

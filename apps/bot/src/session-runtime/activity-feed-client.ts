@@ -13,6 +13,7 @@ export async function publishActivitySessionUpdate(
   if (!namespace) return
 
   const channelId = record.projectionState.channelId
+  if (!channelId) return
   const headers = new Headers({ 'Content-Type': 'application/json' })
   const secret = internalSecret?.trim() ?? ''
   if (secret.length > 0) headers.set(CIVUP_INTERNAL_SECRET_HEADER, secret)

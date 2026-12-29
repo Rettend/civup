@@ -1,12 +1,20 @@
-/** @jsxImportSource solid-js */
+/** @jsxImportSource @solidjs/web */
 
-import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { screen } from '@solidjs/testing-library'
+import { beforeEach, describe, expect, test } from 'vitest'
 import { getCivBlitzRegistry } from '@civup/game'
-import { beforeEach, describe, expect, test } from 'bun:test'
-import { createActiveDraftState, createCompleteDraftState, TEST_LEADER_IDS } from './ui-fixtures'
-import { resetUiMocks, storeSpies, uiMockState } from './ui-mocks'
+import {
+  createActiveDraftState,
+  createCompleteDraftState,
+  fireUiEvent as fireEvent,
+  renderUi as render,
+  TEST_LEADER_IDS,
+} from './ui-fixtures'
+import { resetUiMocks, storeSpies, uiMockState, updateUiMocks } from './ui-mocks'
 
 const { PlayerSlot } = await import('../src/client/components/draft/PlayerSlot')
+const { ScoutingContext } = await import('../src/client/client/scouting')
+const { fixtureScouting } = await import('../src/client/gallery/fixtures-scouting')
 
 function createTestCivBlitzKit() {
   return {
@@ -31,6 +39,18 @@ function createSingleSeatCivBlitzOptions(kit: ReturnType<typeof createTestCivBli
 describe('PlayerSlot UI', () => {
   beforeEach(() => {
     resetUiMocks()
+  })
+
+  test('keeps the player name visible without a placeholder while scouting loads', () => {
+    uiMockState.draftState = createActiveDraftState()
+    const { container } = render(() => (
+      <ScoutingContext value={fixtureScouting([], 'squad', 'loading')}>
+        <PlayerSlot seatIndex={0} />
+      </ScoutingContext>
+    ))
+
+    expect(screen.getByText('Host Player')).toBeTruthy()
+    expect(container.querySelector('.cu-skeleton')).toBeNull()
   })
 
   test('toggles FFA placement selection when a completed slot is clicked', () => {
@@ -93,13 +113,17 @@ describe('PlayerSlot UI', () => {
     const firstRender = render(() => <PlayerSlot seatIndex={0} />)
     const secondRender = render(() => <PlayerSlot seatIndex={2} />)
 
-    expect(firstRender.container.querySelector('img[alt="Abraham Lincoln"]')?.className).not.toContain('anim-portrait-in')
+    expect(firstRender.container.querySelector('img[alt="Abraham Lincoln"]')?.className).not.toContain(
+      'anim-portrait-in',
+    )
     expect(secondRender.container.querySelector('img[alt="John Curtin"]')?.className).toContain('anim-portrait-in')
   })
 
   test('animates preview portraits when shown', async () => {
     uiMockState.draftState = createActiveDraftState({ formatId: '2v2' })
-    uiMockState.previewPicks[1] = TEST_LEADER_IDS.johnCurtin
+    updateUiMocks(draft => {
+      draft.previewPicks[1] = TEST_LEADER_IDS.johnCurtin
+    })
 
     render(() => <PlayerSlot seatIndex={1} />)
     const image = await screen.findByAltText('John Curtin')
@@ -107,16 +131,64 @@ describe('PlayerSlot UI', () => {
     expect(image.className).toContain('anim-portrait-in')
   })
 
+  for (const formatId of ['2v2', '1v1', 'ffa']) {
+    test.each([3, 4, 5, 6])(`${formatId} shows %i ban selections only during bans`, count => {
+      const ids = Object.values(TEST_LEADER_IDS).slice(0, count)
+      const state = createActiveDraftState({
+        formatId,
+        steps: [
+          { action: 'ban', seats: formatId === '2v2' ? [0, 1] : 'all', count, timer: 120 },
+          { action: 'pick', seats: [0], count: 1, timer: 60 },
+        ],
+      })
+      uiMockState.draftState = state
+      updateUiMocks(draft => {
+        draft.draftPreviewBans[0] = ids
+      })
+      const { container } = render(() => <PlayerSlot seatIndex={0} />)
+      const previews = screen.getAllByTestId('slot-ban-preview')
+      expect(previews).toHaveLength(count)
+      for (const image of previews) expect(image.getAttribute('src')?.includes('leaders-full/')).toBe(count < 4)
+      uiMockState.draftState = {
+        ...state,
+        currentStepIndex: 1,
+        bans: ids.map(civId => ({ civId, seatIndex: 0, stepIndex: 0 })),
+        picks: [{ civId: TEST_LEADER_IDS.johnCurtin, seatIndex: 0, stepIndex: 1 }],
+      }
+      expect(screen.queryByTestId('slot-ban-preview')).toBeNull()
+      expect(screen.getByAltText('John Curtin')).toBeTruthy()
+      expect(container.querySelectorAll('img')).toHaveLength(1)
+    })
+  }
+
+  test('switches between portraits and a grid as selections are added and removed', () => {
+    uiMockState.draftState = createActiveDraftState({
+      steps: [{ action: 'ban', seats: 'all', count: 5, timer: 120 }],
+    })
+    render(() => <PlayerSlot seatIndex={0} compact />)
+    for (const count of [3, 4, 5, 4, 3]) {
+      updateUiMocks(draft => {
+        draft.draftPreviewBans[0] = Object.values(TEST_LEADER_IDS).slice(0, count)
+      })
+      const previews = screen.getAllByTestId('slot-ban-preview')
+      expect(previews).toHaveLength(count)
+      expect(screen.getByTestId('slot-ban-preview-stack').classList.contains('ban-icon-grid')).toBe(count >= 4)
+      for (const image of previews) expect(image.getAttribute('src')?.includes('leaders-full/')).toBe(count < 4)
+    }
+  })
+
   test('stacks ban preview portraits vertically in captain slots on desktop', () => {
     uiMockState.draftState = createActiveDraftState({
       formatId: '2v2',
       steps: [{ action: 'ban', seats: [0, 1], count: 3, timer: 120 }],
     })
-    uiMockState.draftPreviewBans[0] = [
-      TEST_LEADER_IDS.abrahamLincoln,
-      TEST_LEADER_IDS.johnCurtin,
-      TEST_LEADER_IDS.montezuma,
-    ]
+    updateUiMocks(draft => {
+      draft.draftPreviewBans[0] = [
+        TEST_LEADER_IDS.abrahamLincoln,
+        TEST_LEADER_IDS.johnCurtin,
+        TEST_LEADER_IDS.montezuma,
+      ]
+    })
 
     render(() => <PlayerSlot seatIndex={0} />)
 
@@ -135,10 +207,9 @@ describe('PlayerSlot UI', () => {
       formatId: '2v2',
       steps: [{ action: 'ban', seats: [0, 1], count: 3, timer: 120 }],
     })
-    uiMockState.draftPreviewBans[0] = [
-      TEST_LEADER_IDS.abrahamLincoln,
-      TEST_LEADER_IDS.johnCurtin,
-    ]
+    updateUiMocks(draft => {
+      draft.draftPreviewBans[0] = [TEST_LEADER_IDS.abrahamLincoln, TEST_LEADER_IDS.johnCurtin]
+    })
 
     render(() => <PlayerSlot seatIndex={0} />)
 
@@ -151,10 +222,9 @@ describe('PlayerSlot UI', () => {
       formatId: '2v2',
       steps: [{ action: 'ban', seats: [0, 1], count: 3, timer: 120 }],
     })
-    uiMockState.draftPreviewBans[0] = [
-      TEST_LEADER_IDS.abrahamLincoln,
-      TEST_LEADER_IDS.johnCurtin,
-    ]
+    updateUiMocks(draft => {
+      draft.draftPreviewBans[0] = [TEST_LEADER_IDS.abrahamLincoln, TEST_LEADER_IDS.johnCurtin]
+    })
 
     render(() => <PlayerSlot seatIndex={0} />)
     const firstImage = screen.getByAltText('Ban preview: Abraham Lincoln')
@@ -173,7 +243,17 @@ describe('PlayerSlot UI', () => {
   test('shows the inactive user icon without revealing blind-pick submissions', () => {
     uiMockState.draftState = createActiveDraftState({
       formatId: 'default-ffa-blind-pick',
-      steps: [{ action: 'pick', seats: 'all', count: 1, timer: 60, blind: true, blindPickRound: 0, fallbackPickOrder: [0, 1, 2, 3] }],
+      steps: [
+        {
+          action: 'pick',
+          seats: 'all',
+          count: 1,
+          timer: 60,
+          blind: true,
+          blindPickRound: 0,
+          fallbackPickOrder: [0, 1, 2, 3],
+        },
+      ],
       submissions: { 0: ['__blind__'] },
     })
 
@@ -189,7 +269,17 @@ describe('PlayerSlot UI', () => {
   test('shows visible blind-pick submissions as locked teammate portraits', () => {
     uiMockState.draftState = createActiveDraftState({
       formatId: '2v2',
-      steps: [{ action: 'pick', seats: 'all', count: 1, timer: 60, blind: true, blindPickRound: 0, fallbackPickOrder: [0, 1, 2, 3] }],
+      steps: [
+        {
+          action: 'pick',
+          seats: 'all',
+          count: 1,
+          timer: 60,
+          blind: true,
+          blindPickRound: 0,
+          fallbackPickOrder: [0, 1, 2, 3],
+        },
+      ],
       submissions: { 2: [TEST_LEADER_IDS.johnCurtin] },
     })
 
@@ -205,7 +295,18 @@ describe('PlayerSlot UI', () => {
     uiMockState.draftState = createActiveDraftState({
       formatId: 'default-ffa-blind-pick',
       currentStepIndex: 0,
-      steps: [{ action: 'pick', seats: [0, 1], count: 0, timer: 5, reveal: true, blindPickRound: 0, fallbackPickOrder: [0, 1, 2, 3], redraftTimer: 60 }],
+      steps: [
+        {
+          action: 'pick',
+          seats: [0, 1],
+          count: 0,
+          timer: 5,
+          reveal: true,
+          blindPickRound: 0,
+          fallbackPickOrder: [0, 1, 2, 3],
+          redraftTimer: 60,
+        },
+      ],
       picks: [],
       submissions: {},
       blindPickReveal: {
@@ -299,7 +400,18 @@ describe('PlayerSlot UI', () => {
     const kit = createTestCivBlitzKit()
     uiMockState.draftState = createActiveDraftState({
       formatId: 'civblitz-2v2',
-      steps: [{ action: 'pick', seats: [0], count: 1, timer: 60, blind: true, blindPickRound: 1, civBlitz: true, civBlitzCategoriesBySeat: { 0: ['unit'] } }],
+      steps: [
+        {
+          action: 'pick',
+          seats: [0],
+          count: 1,
+          timer: 60,
+          blind: true,
+          blindPickRound: 1,
+          civBlitz: true,
+          civBlitzCategoriesBySeat: { 0: ['unit'] },
+        },
+      ],
       civBlitz: {
         optionCount: 4,
         excludeBbgExpanded: true,
@@ -335,10 +447,74 @@ describe('PlayerSlot UI', () => {
     expect(container.innerHTML).toContain('box-border border border-danger/55 bg-danger/14')
   })
 
+  test('shows live maps in order with neutral position pills on team slots and replaces them at reveal', () => {
+    uiMockState.draftState = createActiveDraftState({ formatId: '2v2', status: 'waiting' })
+    uiMockState.mapVotePhase = 'voting'
+    uiMockState.mapVoteSelectedMaps = ['inland-sea']
+    const maps = [
+      { map: 'pangaea-ultima-no-wrap', position: 'east-vs-west' },
+      { map: 'lakes', position: 'close-teammates' },
+      { map: 'continents', position: 'standard' },
+    ] as const
+    uiMockState.mapVoteTeammatePicks = { 1: [...maps], 2: [...maps] }
+    const { container } = render(() => (
+      <>
+        <PlayerSlot seatIndex={0} />
+        <PlayerSlot seatIndex={1} />
+        <PlayerSlot seatIndex={2} />
+      </>
+    ))
+    const images = () =>
+      [...container.querySelectorAll<HTMLImageElement>('.map-vote-preview img')].map(img => img.src.split('/').pop())
+    expect(images()).toEqual([
+      'Map_Inland_Sea.webp',
+      'Map_Pangaea_Ultima.webp',
+      'Map_Lakes.webp',
+      'Map_Continents.webp',
+    ])
+    const previews = () => [...container.querySelectorAll('.map-vote-preview')]
+    expect(container.querySelectorAll('.map-vote-slot .map-vote-preview .map-vote-icon')).toHaveLength(4)
+    expect(previews().map(node => node.querySelector('.map-vote-title')?.textContent)).toEqual([
+      'Inland Sea',
+      'Pangaea Ultima',
+      'Lakes',
+      'Continents',
+    ])
+    expect(previews()[1]?.querySelector('.map-vote-hint')?.textContent).toBe('No Wrap')
+    expect(container.querySelector('.map-vote-badge')).toBeNull()
+    const pills = screen.getAllByTestId('map-vote-preview-position')
+    expect(pills.map(pill => pill.textContent)).toEqual(['EvW', 'Close'])
+    expect(pills.every(pill => pill.classList.contains('text-fg-muted/80'))).toBe(true)
+    updateUiMocks(draft => {
+      draft.mapVoteTeammatePicks[2] = [{ map: 'lakes', position: 'standard' }]
+    })
+    expect(images()).toEqual(['Map_Inland_Sea.webp', 'Map_Lakes.webp'])
+    expect(screen.queryByTestId('map-vote-preview-position')).toBeNull()
+    updateUiMocks(draft => {
+      draft.mapVotePhase = 'reveal'
+      draft.mapVoteSeatVotes = [{ seatIndex: 2, confirmed: true, maps: [...maps] }]
+    })
+    expect(images()).toEqual([])
+    const reveal = screen.getByTestId('map-vote-reveal-layout')
+    expect(reveal.closest('.map-vote-slot.map-vote-reveal')).toBeTruthy()
+    expect(reveal.querySelector('.map-vote-icon')).toBeTruthy()
+  })
+
+  test('hides even the local map preview in FFA', () => {
+    uiMockState.draftState = createActiveDraftState({ formatId: 'ffa', status: 'waiting' })
+    uiMockState.mapVotePhase = 'voting'
+    uiMockState.mapVoteSelectedMaps = ['lakes']
+    const { container } = render(() => <PlayerSlot seatIndex={0} />)
+    expect(container.querySelector('.map-vote-preview')).toBeNull()
+    expect(container.querySelector('.i-ph-map-trifold-fill')).toBeTruthy()
+  })
+
   test('keeps the map-vote breathing nodes mounted and grays out a confirmed seat during voting', () => {
     uiMockState.userId = 'host-1'
     uiMockState.draftState = createActiveDraftState({ formatId: '2v2' })
-    uiMockState.draftState.status = 'waiting'
+    updateUiMocks(draft => {
+      draft.draftState!.status = 'waiting'
+    })
     uiMockState.mapVotePhase = 'voting'
     uiMockState.mapVoteHasConfirmed = true
     uiMockState.mapVoteConfirmedSeatIndices = [0]
@@ -354,7 +530,9 @@ describe('PlayerSlot UI', () => {
   test('stops the gold breathing glow for other confirmed seats too', () => {
     uiMockState.userId = 'host-1'
     uiMockState.draftState = createActiveDraftState({ formatId: '2v2' })
-    uiMockState.draftState.status = 'waiting'
+    updateUiMocks(draft => {
+      draft.draftState!.status = 'waiting'
+    })
     uiMockState.mapVotePhase = 'voting'
     uiMockState.mapVoteConfirmedSeatIndices = [1]
 
@@ -373,7 +551,9 @@ describe('PlayerSlot UI', () => {
     try {
       uiMockState.userId = 'host-1'
       uiMockState.draftState = createActiveDraftState({ formatId: '2v2' })
-      uiMockState.draftState.status = 'waiting'
+      updateUiMocks(draft => {
+        draft.draftState!.status = 'waiting'
+      })
       uiMockState.mapVotePhase = 'voting'
       uiMockState.mapVoteVotingEndsAt = Date.now() + 90_000
       uiMockState.mapVoteSelectedMaps = []
@@ -389,8 +569,7 @@ describe('PlayerSlot UI', () => {
 
       expect(firstDelay).toContain('animation-delay')
       expect(secondDelay).toBe(firstDelay)
-    }
-    finally {
+    } finally {
       Date.now = realDateNow
     }
   })
@@ -403,7 +582,9 @@ describe('PlayerSlot UI', () => {
     try {
       uiMockState.userId = 'host-1'
       uiMockState.draftState = createActiveDraftState({ formatId: '2v2' })
-      uiMockState.draftState.status = 'waiting'
+      updateUiMocks(draft => {
+        draft.draftState!.status = 'waiting'
+      })
       uiMockState.mapVotePhase = 'voting'
       uiMockState.mapVoteVotingEndsAt = Date.now() + 90_000
 
@@ -414,8 +595,7 @@ describe('PlayerSlot UI', () => {
 
       expect(firstDelay).toContain('animation-delay')
       expect(secondDelay).toBe(firstDelay)
-    }
-    finally {
+    } finally {
       Date.now = realDateNow
     }
   })
@@ -423,10 +603,19 @@ describe('PlayerSlot UI', () => {
   test('shows only the final winning map during reveal and highlights supporting ballots', () => {
     uiMockState.userId = 'host-1'
     uiMockState.draftState = createActiveDraftState({ formatId: '2v2' })
-    uiMockState.draftState.status = 'waiting'
+    updateUiMocks(draft => {
+      draft.draftState!.status = 'waiting'
+    })
     uiMockState.mapVotePhase = 'reveal'
     uiMockState.mapVoteSeatVotes = [
-      { seatIndex: 0, confirmed: true, maps: ['lakes', 'inland-sea-east-vs-west'] },
+      {
+        seatIndex: 0,
+        confirmed: true,
+        maps: [
+          { map: 'lakes', position: 'standard' },
+          { map: 'inland-sea', position: 'east-vs-west' },
+        ],
+      },
       { seatIndex: 1, confirmed: false, maps: [] },
     ]
     uiMockState.mapVoteWinningType = 'east-vs-west'
@@ -438,23 +627,47 @@ describe('PlayerSlot UI', () => {
     const revealLayout = screen.getByTestId('map-vote-reveal-layout')
 
     expect(screen.getByText('Inland Sea')).toBeTruthy()
-    expect(screen.getByText('EvW')).toBeTruthy()
-    expect(screen.getByAltText('Inland Sea EvW')).toBeTruthy()
+    const position = screen.getByTestId('map-vote-reveal-position')
+    expect(position.textContent).toBe('East vs West')
+    expect(screen.getByAltText('Inland Sea')).toBeTruthy()
     expect(screen.queryByText('Lakes')).toBeNull()
     expect(screen.getByText('Inland Sea').className).toContain('text-accent')
-    expect(screen.getByText('EvW').className).toContain('text-accent/80')
+    expect(position.className).toContain('text-accent')
     expect(screen.getAllByTestId('map-vote-reveal-winning-glow')).toHaveLength(1)
     expect(revealLayout.className).toContain('justify-center')
     expect(container.querySelectorAll('.i-ph-map-trifold-fill')).toHaveLength(0)
   })
 
+  test('highlights a winning map but displays the position this seat voted for', () => {
+    uiMockState.draftState = createActiveDraftState({ formatId: '2v2' })
+    updateUiMocks(draft => {
+      draft.draftState!.status = 'waiting'
+    })
+    uiMockState.mapVotePhase = 'reveal'
+    uiMockState.mapVoteSeatVotes = [
+      { seatIndex: 0, confirmed: true, maps: [{ map: 'pangaea', position: 'close-teammates' }] },
+    ]
+    uiMockState.mapVoteWinningType = 'east-vs-west'
+    uiMockState.mapVoteWinningScript = 'pangaea'
+    uiMockState.mapVoteWinningScriptCandidate = 'pangaea'
+
+    render(() => <PlayerSlot seatIndex={0} />)
+
+    expect(screen.getByTestId('map-vote-reveal-winning-glow').contains(screen.getByAltText('Pangaea'))).toBe(true)
+    const position = screen.getByTestId('map-vote-reveal-position')
+    expect(position.textContent).toBe('Close teammates')
+    expect(position.className).toContain('text-fg-muted')
+  })
+
   test('highlights a supporting ballot that ranked the winning map', () => {
     uiMockState.userId = 'host-1'
     uiMockState.draftState = createActiveDraftState({ formatId: '2v2' })
-    uiMockState.draftState.status = 'waiting'
+    updateUiMocks(draft => {
+      draft.draftState!.status = 'waiting'
+    })
     uiMockState.mapVotePhase = 'reveal'
     uiMockState.mapVoteSeatVotes = [
-      { seatIndex: 0, confirmed: true, maps: ['seven-seas'] },
+      { seatIndex: 0, confirmed: true, maps: [{ map: 'seven-seas', position: 'standard' }] },
     ]
     uiMockState.mapVoteWinningType = 'standard'
     uiMockState.mapVoteWinningScript = 'seven-seas'
@@ -464,6 +677,7 @@ describe('PlayerSlot UI', () => {
     render(() => <PlayerSlot seatIndex={0} />)
 
     expect(screen.getByText('Seven Seas').className).toContain('text-accent')
+    expect(screen.queryByTestId('map-vote-reveal-position')).toBeNull()
     expect(screen.getAllByTestId('map-vote-reveal-winning-glow')).toHaveLength(1)
   })
 
@@ -471,10 +685,19 @@ describe('PlayerSlot UI', () => {
     uiMockState.userId = 'host-1'
     uiMockState.isMobileLayout = true
     uiMockState.draftState = createActiveDraftState({ formatId: '2v2' })
-    uiMockState.draftState.status = 'waiting'
+    updateUiMocks(draft => {
+      draft.draftState!.status = 'waiting'
+    })
     uiMockState.mapVotePhase = 'reveal'
     uiMockState.mapVoteSeatVotes = [
-      { seatIndex: 0, confirmed: true, maps: ['lakes', 'inland-sea-east-vs-west'] },
+      {
+        seatIndex: 0,
+        confirmed: true,
+        maps: [
+          { map: 'lakes', position: 'standard' },
+          { map: 'inland-sea', position: 'east-vs-west' },
+        ],
+      },
     ]
     uiMockState.mapVoteWinningType = 'east-vs-west'
     uiMockState.mapVoteWinningScript = 'inland-sea'
@@ -484,17 +707,19 @@ describe('PlayerSlot UI', () => {
     render(() => <PlayerSlot seatIndex={0} compact />)
 
     expect(screen.getByText('Inland Sea')).toBeTruthy()
-    expect(screen.getByText('EvW')).toBeTruthy()
-    expect(screen.getByAltText('Inland Sea EvW')).toBeTruthy()
+    expect(screen.getByTestId('map-vote-reveal-position').textContent).toBe('East vs West')
+    expect(screen.getByAltText('Inland Sea')).toBeTruthy()
   })
 
-  test('shows a non-supporting ballot\'s first-ranked map instead of the final winner', () => {
+  test("shows a non-supporting ballot's first-ranked map instead of the final winner", () => {
     uiMockState.userId = 'host-1'
     uiMockState.draftState = createActiveDraftState({ formatId: '2v2' })
-    uiMockState.draftState.status = 'waiting'
+    updateUiMocks(draft => {
+      draft.draftState!.status = 'waiting'
+    })
     uiMockState.mapVotePhase = 'reveal'
     uiMockState.mapVoteSeatVotes = [
-      { seatIndex: 0, confirmed: true, maps: ['lakes'] },
+      { seatIndex: 0, confirmed: true, maps: [{ map: 'pangaea-ultima-no-wrap', position: 'east-vs-west' }] },
     ]
     uiMockState.mapVoteWinningType = 'east-vs-west'
     uiMockState.mapVoteWinningScript = 'inland-sea'
@@ -503,8 +728,9 @@ describe('PlayerSlot UI', () => {
 
     render(() => <PlayerSlot seatIndex={0} />)
 
-    expect(screen.getByText('Lakes')).toBeTruthy()
-    expect(screen.getByAltText('Lakes')).toBeTruthy()
+    expect(screen.getByText('No Wrap')).toBeTruthy()
+    expect(screen.getByAltText('Pangaea Ultima No Wrap')).toBeTruthy()
+    expect(screen.queryByTestId('map-vote-reveal-position')).toBeNull()
     expect(screen.queryByText('Inland Sea')).toBeNull()
     expect(screen.queryByText('EvW')).toBeNull()
     expect(screen.queryAllByTestId('map-vote-reveal-winning-glow')).toHaveLength(0)
@@ -513,11 +739,11 @@ describe('PlayerSlot UI', () => {
   test('shows the final winner even for seats that did not cast a ballot', () => {
     uiMockState.userId = 'host-1'
     uiMockState.draftState = createActiveDraftState({ formatId: '2v2' })
-    uiMockState.draftState.status = 'waiting'
+    updateUiMocks(draft => {
+      draft.draftState!.status = 'waiting'
+    })
     uiMockState.mapVotePhase = 'reveal'
-    uiMockState.mapVoteSeatVotes = [
-      { seatIndex: 0, confirmed: false, maps: [] },
-    ]
+    uiMockState.mapVoteSeatVotes = [{ seatIndex: 0, confirmed: false, maps: [] }]
     uiMockState.mapVoteWinningType = 'east-vs-west'
     uiMockState.mapVoteWinningScript = 'inland-sea'
     uiMockState.mapVoteWinningTypeCandidate = 'east-vs-west'
@@ -526,8 +752,8 @@ describe('PlayerSlot UI', () => {
     render(() => <PlayerSlot seatIndex={0} />)
 
     expect(screen.getByText('Inland Sea')).toBeTruthy()
-    expect(screen.getByText('EvW')).toBeTruthy()
-    expect(screen.getByAltText('Inland Sea EvW')).toBeTruthy()
+    expect(screen.queryByTestId('map-vote-reveal-position')).toBeNull()
+    expect(screen.getByAltText('Inland Sea')).toBeTruthy()
     expect(screen.queryAllByTestId('map-vote-reveal-winning-glow')).toHaveLength(0)
   })
 })

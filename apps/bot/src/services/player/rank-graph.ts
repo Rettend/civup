@@ -1,21 +1,33 @@
+import type { RankedRoleDisplay } from '../ranked/role-display.ts'
+import type { RankedRoleConfig } from '../ranked/roles.ts'
+import type { SeasonSelection } from '../season/selection.ts'
+import type { RatingHistoryEvent } from './rating-history.ts'
 import type { Database } from '@civup/db'
 import type { CompetitiveTier, LeaderboardMode } from '@civup/game'
-import type { RankedRoleConfig } from '../ranked/roles.ts'
-import { matches, playerRatingEvents, playerRatings, players as playerRows, publicRatingSeeds, seasonRatingStates } from '@civup/db'
-import { formatLeaderboardModeLabel } from '@civup/game'
-import { displayRating, getLeaderboardMinGames, PUBLIC_RATING_BANDS, RANKED_ROLE_MIN_EFFECTIVE_GAMES, roleRating, visiblePublicRating } from '@civup/rating'
 import { initWasm, Resvg } from '@resvg/resvg-wasm'
 import resvgWasm from '@resvg/resvg-wasm/index_bg.wasm'
-import { and, desc, eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
+import { playerRatings, players as playerRows, seasonRatingConfigurations, seasonRatingStates } from '@civup/db'
+import { formatLeaderboardModeLabel } from '@civup/game'
+import {
+  displayRating,
+  getLeaderboardMinGames,
+  PUBLIC_RANK_REQUIREMENTS,
+  PUBLIC_RATING_BANDS,
+  RANKED_ROLE_MIN_EFFECTIVE_GAMES,
+  roleRating,
+} from '@civup/rating'
 import { avatarKey, loadAvatarDataUris } from '../image/avatar.ts'
-import { getConfiguredDivisionLabel, getConfiguredRankedRoleLabel, getRankedRoleDisplayConfig } from '../ranked/roles.ts'
-import type { SeasonSelection } from '../season/selection.ts'
+import { loadRankedRoleDisplay } from '../ranked/role-display.ts'
+import { getConfiguredDivisionLabel, getConfiguredRankedRoleLabel, getRankedRoleConfig } from '../ranked/roles.ts'
 import { resolveSeasonSelection } from '../season/selection.ts'
-import { projectPublicRatingDecay } from '../season/decay.ts'
 import { loadSeasonStandings } from '../season/standings.ts'
+import { loadRatingHistoryEvents, RatingHistoryError, readPublicRatingHistory } from './rating-history.ts'
 
 export const RANK_GRAPH_SCOPES = ['overall', 'duel', 'duo', 'squad', 'ffa'] as const
-export type RankGraphScope = typeof RANK_GRAPH_SCOPES[number]
+export type RankGraphScope = (typeof RANK_GRAPH_SCOPES)[number]
+
+export const RankGraphError = RatingHistoryError
 
 export interface RankGraphPoint {
   x: number
@@ -28,6 +40,8 @@ export interface RankGraphPlayer {
   avatarUrl: string | null
   points: RankGraphPoint[]
   currentRating: number | null
+  provisional?: boolean
+  modeRankLabel?: string | null
   games: number
 }
 
@@ -57,21 +71,7 @@ interface RankGraphBandSegment {
   height: number
 }
 
-interface RankGraphEventRow {
-  matchId: string
-  ratingBeforeMu: number
-  ratingBeforeSigma: number
-  ratingAfterMu: number
-  ratingAfterSigma: number
-  matchCreatedAt: number
-  publicRatingBefore: number | null
-  publicRatingAfter: number | null
-  publicDecayDelta: number
-  publicSequence: number | null
-  publicFormulaVersion: string | null
-  publicCalibrationVersion: string | null
-  seasonId: string | null
-}
+type RankGraphEventRow = RatingHistoryEvent
 
 interface RankGraphScoreRow {
   playerId: string
@@ -89,7 +89,6 @@ interface RankGraphTierThreshold {
 const IMAGE_WIDTH = 1200
 const IMAGE_HEIGHT = 630
 const SIDE_PAD = 52
-const HEADER_HEIGHT = 100
 const CHART_X = 84
 const CHART_Y = 120
 const CHART_W = 1050
@@ -100,6 +99,8 @@ const FONT_ASSET_SPECIFIERS = [
   '@fontsource/inter/files/inter-latin-700-normal.woff2',
   '@fontsource/inter/files/inter-latin-900-normal.woff2',
 ] as const
+
+const NEUTRAL_RANK_COLOR = '#979C9F'
 
 const COLORS = {
   bg: '#09090b',
@@ -115,9 +116,8 @@ const COLORS = {
   accentDim: 'rgba(200,170,110,0.14)',
 }
 
-const BAND_FALLBACK_COLORS = ['#f5c542', '#d4d4d8', '#c08457', '#22c55e', '#71717a', '#52525b'] as const
 const MODE_RANK_GRAPH_BAND_MIN_GAMES = 10
-const RANK_GRAPH_EARN_CUMULATIVE_PERCENT_ANCHORS = [0.05, 0.20, 0.40, 0.90] as const
+const RANK_GRAPH_EARN_CUMULATIVE_PERCENT_ANCHORS = [0.05, 0.2, 0.4, 0.9] as const
 
 let wasmReady: Promise<unknown> | null = null
 let fontBuffersReady: Promise<Uint8Array[]> | null = null
@@ -125,7 +125,7 @@ let fontBuffersReady: Promise<Uint8Array[]> | null = null
 export function parseRankGraphScope(value: string | null | undefined): RankGraphScope | null {
   const normalized = value?.trim().toLowerCase()
   if (!normalized) return null
-  return RANK_GRAPH_SCOPES.includes(normalized as RankGraphScope) ? normalized as RankGraphScope : null
+  return RANK_GRAPH_SCOPES.includes(normalized as RankGraphScope) ? (normalized as RankGraphScope) : null
 }
 
 export async function buildRankGraphImageData(
@@ -137,36 +137,134 @@ export async function buildRankGraphImageData(
     scope?: RankGraphScope
     gameLimit: number
     season?: SeasonSelection
+    discordToken?: string | null
   },
 ): Promise<RankGraphImageData> {
   const scope = options.scope ?? 'overall'
   const gameLimit = normalizeGameLimit(options.gameLimit)
-  if (options.season === 'all') throw new Error('Choose one season for rating history.')
-  const selected = await resolveSeasonSelection(db, options.season ?? 'current')
+  const context = await loadRankGraphContext(db, kv, guildId, playerId, options.season, options.discordToken)
+  const eventRows = await loadRankGraphEvents(db, playerId, scope, gameLimit, context.season?.id, context.publicEra)
+  return buildRankGraphData(db, playerId, scope, gameLimit, context, eventRows)
+}
+
+export async function buildRankGraphModeImageData(
+  db: Database,
+  kv: KVNamespace,
+  guildId: string,
+  playerId: string,
+  options: { gameLimit: number; season?: SeasonSelection; discordToken?: string | null },
+): Promise<RankGraphImageData[]> {
+  const gameLimit = normalizeGameLimit(options.gameLimit)
+  const context = await loadRankGraphContext(db, kv, guildId, playerId, options.season, options.discordToken)
+  const states =
+    context.publicEra && context.season
+      ? await db
+          .select({
+            mode: seasonRatingStates.mode,
+            evidence: seasonRatingStates.evidence,
+            seasonGames: seasonRatingStates.seasonGames,
+            policy: seasonRatingConfigurations.ratingPolicy,
+          })
+          .from(seasonRatingStates)
+          .leftJoin(
+            seasonRatingConfigurations,
+            and(
+              eq(seasonRatingConfigurations.seasonId, seasonRatingStates.seasonId),
+              eq(seasonRatingConfigurations.mode, seasonRatingStates.mode),
+            ),
+          )
+          .where(and(eq(seasonRatingStates.seasonId, context.season.id), eq(seasonRatingStates.playerId, playerId)))
+      : []
+  const graphs = await Promise.all(
+    (['duel', 'duo', 'squad', 'ffa'] as const).map(async scope => {
+      const state = states.find(row => row.mode === scope)
+      const placement = state?.policy === 'placement-v1'
+      const currentPlacement = placement && context.season?.active
+      if (
+        placement &&
+        (!state.seasonGames ||
+          (!currentPlacement &&
+            (state.evidence.gamesPlayed ?? state.evidence.effectiveGames ?? 0) < getLeaderboardMinGames(scope)))
+      )
+        return null
+      const effectiveGames = state?.evidence.effectiveGames
+      if (!currentPlacement && effectiveGames != null && effectiveGames < PUBLIC_RANK_REQUIREMENTS.qualification)
+        return null
+      // Fetch enough actual games to qualify even when the displayed window is smaller.
+      const minimumGames = placement ? 1 : getLeaderboardMinGames(scope)
+      const rows = await loadRankGraphEvents(
+        db,
+        playerId,
+        scope,
+        Math.max(gameLimit, minimumGames),
+        context.season?.id,
+        context.publicEra,
+      )
+      if (rows.length < minimumGames) return null
+      return buildRankGraphData(db, playerId, scope, gameLimit, context, rows.slice(-gameLimit))
+    }),
+  )
+  return graphs.filter((graph): graph is RankGraphImageData => graph !== null)
+}
+
+async function loadRankGraphContext(
+  db: Database,
+  kv: KVNamespace,
+  guildId: string,
+  playerId: string,
+  selection: SeasonSelection = 'current',
+  discordToken?: string | null,
+) {
+  if (selection === 'all') throw new RankGraphError('Choose one season for rating history.')
+  const selected = await resolveSeasonSelection(db, selection)
   const season = selected.season
   const publicEra = season?.ratingSystem === 'rp'
-  if (publicEra && !season.publicReadsEnabled) throw new Error('Ratings for this season are not ready to display yet.')
-  const [profile, eventRows, bands] = await Promise.all([
+  if (publicEra && !season.publicReadsEnabled)
+    throw new RankGraphError('Ratings for this season are not ready to display yet.')
+  const historical = !!season && !season.active && !publicEra
+  const [profile, config, standings] = await Promise.all([
     loadPlayerProfile(db, playerId),
-    loadRankGraphEvents(db, playerId, scope, gameLimit, season?.id, publicEra),
-    publicEra ? getRankedRoleDisplayConfig(kv, guildId).then(buildPublicRankGraphBands) : loadRankGraphBands(db, kv, guildId, scope, season && !season.active ? season.id : undefined),
+    getRankedRoleConfig(kv, guildId),
+    historical ? loadSeasonStandings(db, kv, season.id) : null,
   ])
+  const roleDisplay = await loadRankedRoleDisplay(kv, discordToken, guildId, config)
+  return { season, publicEra, profile, config, roleDisplay, historical, standings }
+}
+
+async function buildRankGraphData(
+  db: Database,
+  playerId: string,
+  scope: RankGraphScope,
+  gameLimit: number,
+  context: Awaited<ReturnType<typeof loadRankGraphContext>>,
+  eventRows: RankGraphEventRow[],
+): Promise<RankGraphImageData> {
+  const { season, publicEra, profile, config, roleDisplay, historical, standings } = context
+  const bands = publicEra
+    ? buildPublicRankGraphBands(config, roleDisplay)
+    : await loadRankGraphBands(db, config, roleDisplay, scope, historical, standings)
+  let provisional = false
+  let modeRankLabel: string | null | undefined
   let points = buildRankGraphPoints(eventRows, scope)
-  if (publicEra) {
-    const [seed] = await db.select({ rating: publicRatingSeeds.rating }).from(publicRatingSeeds).where(and(
-      eq(publicRatingSeeds.seasonId, season.id), eq(publicRatingSeeds.playerId, playerId), eq(publicRatingSeeds.mode, toRatingEventScope(scope)),
-    )).limit(1)
-    if (eventRows.some((event, index) => event.publicRatingBefore == null || event.publicRatingAfter == null
-      || event.seasonId !== season.id || !event.publicFormulaVersion || !event.publicCalibrationVersion
-      || !Number.isSafeInteger(event.publicSequence) || event.publicSequence! <= 0
-      || (index > 0 && (event.publicSequence! <= eventRows[index - 1]!.publicSequence! || Math.abs(event.publicRatingBefore - eventRows[index - 1]!.publicRatingAfter! - event.publicDecayDelta) > 1e-8)))) throw new Error('Rating history is incomplete; no hidden-rating substitute is shown.')
-    if (eventRows.length && !seed) throw new Error('The opening rating is missing for this season.')
-    points = eventRows.length
-      ? [{ x: 0, rating: visiblePublicRating(eventRows[0]!.publicRatingBefore! - eventRows[0]!.publicDecayDelta) }, ...eventRows.flatMap((event, index) => [...(event.publicDecayDelta < 0 ? [{ x: index, rating: visiblePublicRating(event.publicRatingBefore!) }] : []), { x: index + 1, rating: visiblePublicRating(event.publicRatingAfter!) }])]
-      : seed ? [{ x: 0, rating: visiblePublicRating(seed.rating) }] : []
-    const states = await db.select().from(seasonRatingStates).where(and(eq(seasonRatingStates.seasonId, season.id), eq(seasonRatingStates.playerId, playerId), eq(seasonRatingStates.mode, toRatingEventScope(scope)))).limit(1)
-    const [current] = await projectPublicRatingDecay(db, states, Date.now(), season)
-    if (current?.publicRating != null && points.length && visiblePublicRating(current.publicRating) !== points.at(-1)!.rating) points.push({ x: eventRows.length, rating: visiblePublicRating(current.publicRating) })
+  if (publicEra && season) {
+    const history = await readPublicRatingHistory(db, season, playerId, toRatingEventScope(scope), eventRows)
+    provisional = !!history.provisional
+    if (history.modeRankMinimum !== undefined) {
+      modeRankLabel =
+        history.modeRankMinimum === null ? null : getConfiguredDivisionLabel(config, history.modeRankMinimum)
+    }
+    points =
+      history.start == null
+        ? []
+        : [
+            { x: 0, rating: history.start },
+            ...history.entries.flatMap((entry, index) => [
+              ...(eventRows[index]!.publicDecayDelta < 0 ? [{ x: index, rating: entry.before }] : []),
+              { x: index + 1, rating: entry.rating },
+            ]),
+          ]
+    if (history.current != null && points.length && history.current !== points.at(-1)!.rating)
+      points.push({ x: eventRows.length, rating: history.current })
   }
 
   return {
@@ -180,30 +278,45 @@ export async function buildRankGraphImageData(
       displayName: profile?.displayName?.trim() || shortPlayerLabel(playerId),
       avatarUrl: profile?.avatarUrl ?? null,
       points,
+      ...(modeRankLabel !== undefined ? { modeRankLabel } : {}),
+      ...(provisional ? { provisional } : {}),
       currentRating: points.at(-1)?.rating ?? null,
       games: publicEra ? eventRows.length : Math.max(0, points.length - 1),
     },
   }
 }
 
-export async function renderRankGraphPng(data: RankGraphImageData): Promise<Uint8Array> {
-  return renderSvgToPng(await renderRankGraphSvg(data))
+export async function renderRankGraphPng(
+  data: RankGraphImageData,
+  avatars?: ReadonlyMap<string, string>,
+): Promise<Uint8Array> {
+  return renderSvgToPng(await renderRankGraphSvg(data, avatars))
 }
 
-export async function renderRankGraphSvg(data: RankGraphImageData): Promise<string> {
+export async function renderRankGraphSvg(
+  data: RankGraphImageData,
+  avatars?: ReadonlyMap<string, string>,
+): Promise<string> {
   const scale = buildRatingScale(data)
-  const bandSegments = buildRankBandSegments(data.bands.length ? data.bands : [{ tier: 'legacy', label: '', color: COLORS.accent, cutoffScore: null }], scale)
+  const bandSegments = buildRankBandSegments(
+    data.bands.length ? data.bands : [{ tier: 'legacy', label: '', color: COLORS.accent, cutoffScore: null }],
+    scale,
+  )
   const xMax = Math.max(1, data.player.games)
   const xTicks = data.player.games === 0 ? [0] : buildGameTicks(xMax)
-  const plottedPoints = data.player.points.length === 1
-    ? [{ x: 0, rating: data.player.points[0]!.rating }, { x: xMax, rating: data.player.points[0]!.rating }]
-    : data.player.points
+  const plottedPoints =
+    data.player.points.length === 1
+      ? [
+          { x: 0, rating: data.player.points[0]!.rating },
+          { x: xMax, rating: data.player.points[0]!.rating },
+        ]
+      : data.player.points
   const title = 'Rank History'
-  const subtitle = [formatRankGraphSubtitle(data.scope), data.seasonLabel].filter(Boolean).join(' · ')
+  const subtitle = [formatRankGraphSubtitle(data.scope), data.seasonLabel].filter(Boolean).join(' \u2008 ')
   const subtitleX = SIDE_PAD + measurePlainTextWidth(title, 52, 900) + 24
   const hasGraph = data.player.points.length > 0
   const player = data.player
-  const avatarData = await loadAvatarDataUris([player])
+  const avatarData = avatars ?? (await loadAvatarDataUris([player]))
   const avatarDataUri = avatarData.get(avatarKey(player))
 
   return `
@@ -231,7 +344,7 @@ export async function renderRankGraphSvg(data: RankGraphImageData): Promise<stri
 </svg>`
 }
 
-async function loadRankGraphEvents(
+function loadRankGraphEvents(
   db: Database,
   playerId: string,
   scope: RankGraphScope,
@@ -239,47 +352,25 @@ async function loadRankGraphEvents(
   seasonId?: string,
   publicEra = false,
 ): Promise<RankGraphEventRow[]> {
-  const ratingScope = toRatingEventScope(scope)
-  const rows = await db
-    .select({
-      matchId: playerRatingEvents.matchId,
-      ratingBeforeMu: playerRatingEvents.ratingBeforeMu,
-      ratingBeforeSigma: playerRatingEvents.ratingBeforeSigma,
-      ratingAfterMu: playerRatingEvents.ratingAfterMu,
-      ratingAfterSigma: playerRatingEvents.ratingAfterSigma,
-      matchCreatedAt: playerRatingEvents.matchCreatedAt,
-      publicRatingBefore: playerRatingEvents.publicRatingBefore,
-      publicRatingAfter: playerRatingEvents.publicRatingAfter,
-      publicDecayDelta: playerRatingEvents.publicDecayDelta,
-      publicSequence: playerRatingEvents.publicSequence,
-      publicFormulaVersion: playerRatingEvents.publicFormulaVersion,
-      publicCalibrationVersion: playerRatingEvents.publicCalibrationVersion,
-      seasonId: playerRatingEvents.seasonId,
-    })
-    .from(playerRatingEvents)
-    .innerJoin(matches, eq(matches.id, playerRatingEvents.matchId))
-    .where(and(
-      eq(playerRatingEvents.playerId, playerId),
-      eq(playerRatingEvents.mode, ratingScope),
-      eq(matches.status, 'completed'),
-      seasonId ? eq(matches.seasonId, seasonId) : undefined,
-    ))
-    .orderBy(desc(publicEra ? playerRatingEvents.publicSequence : playerRatingEvents.matchCreatedAt), desc(playerRatingEvents.matchId))
-    .limit(gameLimit)
-
-  return rows.reverse()
+  return loadRatingHistoryEvents(db, playerId, toRatingEventScope(scope), gameLimit, seasonId, publicEra)
 }
 
-function buildPublicRankGraphBands(config: Awaited<ReturnType<typeof getRankedRoleDisplayConfig>>): RankGraphBand[] {
+function buildPublicRankGraphBands(
+  config: RankedRoleConfig,
+  roleDisplay: ReadonlyMap<string, RankedRoleDisplay>,
+): RankGraphBand[] {
   return PUBLIC_RATING_BANDS.toReversed().map(band => ({
     tier: band.tier,
     label: getConfiguredDivisionLabel(config, band.minimum),
-    color: getTierColor(config, band.tier, Number(band.tier.slice(4)) - 1),
+    color: getRankBandColor(config, roleDisplay, band.tier, band.minimum),
     cutoffScore: band.minimum || null,
   }))
 }
 
-async function loadPlayerProfile(db: Database, playerId: string): Promise<{ displayName: string, avatarUrl: string | null } | null> {
+async function loadPlayerProfile(
+  db: Database,
+  playerId: string,
+): Promise<{ displayName: string; avatarUrl: string | null } | null> {
   const [row] = await db
     .select({ displayName: playerRows.displayName, avatarUrl: playerRows.avatarUrl })
     .from(playerRows)
@@ -288,23 +379,34 @@ async function loadPlayerProfile(db: Database, playerId: string): Promise<{ disp
   return row ?? null
 }
 
-async function loadRankGraphBands(db: Database, kv: KVNamespace, guildId: string, scope: RankGraphScope, historicalSeasonId?: string): Promise<RankGraphBand[]> {
-  const [config, scores] = await Promise.all([
-    getRankedRoleDisplayConfig(kv, guildId),
-    historicalSeasonId ? loadHistoricalRankGraphScores(db, kv, historicalSeasonId, scope) : scope === 'overall' ? loadOverallRankGraphScores(db) : loadModeRankGraphScores(db, scope),
-  ])
-  if (historicalSeasonId && scores.length === 0) return []
-  const bands = buildRankGraphBands(config, scores)
-  return historicalSeasonId ? bands.filter((band, index) => band.cutoffScore != null || index === bands.length - 1)
-    .map(band => ({ ...band, label: band.label.replace(/ (III|II|I)$/, '') })) : bands
+async function loadRankGraphBands(
+  db: Database,
+  config: RankedRoleConfig,
+  roleDisplay: ReadonlyMap<string, RankedRoleDisplay>,
+  scope: RankGraphScope,
+  historical: boolean,
+  standings: Awaited<ReturnType<typeof loadSeasonStandings>>,
+): Promise<RankGraphBand[]> {
+  const scores = historical
+    ? (standings?.graphScores
+        .filter(row => row.mode === toRatingEventScope(scope))
+        .map(row => ({ ...row, qualified: row.qualified === 1 })) ?? [])
+    : scope === 'overall'
+      ? await loadOverallRankGraphScores(db)
+      : await loadModeRankGraphScores(db, scope)
+  if (historical && scores.length === 0) return []
+  const bands = buildRankGraphBands(config, roleDisplay, scores)
+  return historical
+    ? bands
+        .filter((band, index) => band.cutoffScore != null || index === bands.length - 1)
+        .map(band => ({ ...band, label: band.label.replace(/ (III|II|I)$/, '') }))
+    : bands
 }
 
-async function loadHistoricalRankGraphScores(db: Database, kv: KVNamespace, seasonId: string, scope: RankGraphScope): Promise<RankGraphScoreRow[]> {
-  const saved = await loadSeasonStandings(db, kv, seasonId)
-  return saved?.graphScores.filter(row => row.mode === toRatingEventScope(scope)).map(row => ({ ...row, qualified: row.qualified === 1 })) ?? []
-}
-
-async function loadModeRankGraphScores(db: Database, scope: Exclude<RankGraphScope, 'overall'>): Promise<RankGraphScoreRow[]> {
+async function loadModeRankGraphScores(
+  db: Database,
+  scope: Exclude<RankGraphScope, 'overall'>,
+): Promise<RankGraphScoreRow[]> {
   const rows = await db
     .select({
       playerId: playerRatings.playerId,
@@ -351,7 +453,11 @@ async function loadOverallRankGraphScores(db: Database): Promise<RankGraphScoreR
     .sort(compareRankGraphScoreRows)
 }
 
-function buildRankGraphBands(config: RankedRoleConfig, sortedScores: readonly RankGraphScoreRow[]): RankGraphBand[] {
+function buildRankGraphBands(
+  config: RankedRoleConfig,
+  roleDisplay: ReadonlyMap<string, RankedRoleDisplay>,
+  sortedScores: readonly RankGraphScoreRow[],
+): RankGraphBand[] {
   const cutoffByTier = buildRankGraphCutoffs(config, sortedScores)
   return config.tiers.map((_tier, index) => {
     const tier = `tier${index + 1}` as CompetitiveTier
@@ -359,13 +465,16 @@ function buildRankGraphBands(config: RankedRoleConfig, sortedScores: readonly Ra
     return {
       tier,
       label: getConfiguredRankedRoleLabel(config, tier) ?? shortTierLabel(tier),
-      color: getTierColor(config, tier, index),
-      cutoffScore: fallback ? null : cutoffByTier.get(tier) ?? null,
+      color: getRankBandColor(config, roleDisplay, tier),
+      cutoffScore: fallback ? null : (cutoffByTier.get(tier) ?? null),
     }
   })
 }
 
-function buildRankGraphCutoffs(config: RankedRoleConfig, sortedScores: readonly RankGraphScoreRow[]): Map<CompetitiveTier, number> {
+function buildRankGraphCutoffs(
+  config: RankedRoleConfig,
+  sortedScores: readonly RankGraphScoreRow[],
+): Map<CompetitiveTier, number> {
   const cutoffByTier = new Map<CompetitiveTier, number>()
   const rankedCount = sortedScores.length
   let start = 0
@@ -383,7 +492,11 @@ function buildRankGraphCutoffs(config: RankedRoleConfig, sortedScores: readonly 
   return cutoffByTier
 }
 
-function findLastQualifiedScore(sortedScores: readonly RankGraphScoreRow[], start: number, size: number): number | null {
+function findLastQualifiedScore(
+  sortedScores: readonly RankGraphScoreRow[],
+  start: number,
+  size: number,
+): number | null {
   for (let offset = size - 1; offset >= 0; offset--) {
     const row = sortedScores[start + offset]
     if (row?.qualified) return row.score
@@ -426,7 +539,8 @@ function interpolatePositiveAnchors(values: readonly number[], progress: number)
 
 function compareRankGraphScoreRows(left: RankGraphScoreRow, right: RankGraphScoreRow): number {
   if (right.score !== left.score) return right.score - left.score
-  if ((right.lastPlayedAt ?? 0) !== (left.lastPlayedAt ?? 0)) return (right.lastPlayedAt ?? 0) - (left.lastPlayedAt ?? 0)
+  if ((right.lastPlayedAt ?? 0) !== (left.lastPlayedAt ?? 0))
+    return (right.lastPlayedAt ?? 0) - (left.lastPlayedAt ?? 0)
   return left.playerId.localeCompare(right.playerId)
 }
 
@@ -435,10 +549,12 @@ function buildRankGraphPoints(rows: readonly RankGraphEventRow[], scope: RankGra
   if (!first) return []
 
   const score = scope === 'overall' ? roleRating : displayRating
-  const points: RankGraphPoint[] = [{
-    x: 0,
-    rating: Math.round(score(first.ratingBeforeMu, first.ratingBeforeSigma)),
-  }]
+  const points: RankGraphPoint[] = [
+    {
+      x: 0,
+      rating: Math.round(score(first.ratingBeforeMu, first.ratingBeforeSigma)),
+    },
+  ]
 
   rows.forEach((row, index) => {
     points.push({
@@ -464,7 +580,7 @@ function buildRankBandSegments(bands: readonly RankGraphBand[], scale: RatingSca
       const y = ratingToY(boundedUpper, scale)
       const bottom = ratingToY(boundedLower, scale)
       const height = Math.max(1, bottom - y)
-      const color = normalizeSvgColor(band.color, BAND_FALLBACK_COLORS[index % BAND_FALLBACK_COLORS.length] ?? COLORS.accent)
+      const color = normalizeSvgColor(band.color, NEUTRAL_RANK_COLOR)
       segments.push({
         index,
         label: band.label,
@@ -482,19 +598,25 @@ function buildRankBandSegments(bands: readonly RankGraphBand[], scale: RatingSca
 }
 
 function renderRankBandClipDefs(segments: readonly RankGraphBandSegment[]): string {
-  return segments.map((segment) => {
-    const y = Math.max(CHART_Y, segment.y - 0.5)
-    const bottom = Math.min(CHART_BOTTOM, segment.bottom + 0.5)
-    return `<clipPath id="${rankBandClipId(segment)}" clipPathUnits="userSpaceOnUse"><rect x="${CHART_X}" y="${y}" width="${CHART_W}" height="${Math.max(1, bottom - y)}" /></clipPath>`
-  }).join('')
+  return segments
+    .map(segment => {
+      const y = Math.max(CHART_Y, segment.y - 0.5)
+      const bottom = Math.min(CHART_BOTTOM, segment.bottom + 0.5)
+      return `<clipPath id="${rankBandClipId(segment)}" clipPathUnits="userSpaceOnUse"><rect x="${CHART_X}" y="${y}" width="${CHART_W}" height="${Math.max(1, bottom - y)}" /></clipPath>`
+    })
+    .join('')
 }
 
 function renderRankBands(segments: readonly RankGraphBandSegment[]): string {
-  return segments.map(segment => `
+  return segments
+    .map(
+      segment => `
     <rect x="${CHART_X}" y="${segment.y}" width="${CHART_W}" height="${segment.height}" fill="${segment.color}" opacity="0.025" />
     <line x1="${CHART_X}" y1="${segment.y}" x2="${CHART_X + CHART_W}" y2="${segment.y}" stroke="${COLORS.grid}" stroke-width="1" />
     ${segment.label && segment.height >= 30 ? `<text x="${CHART_X + CHART_W - 18}" y="${Math.min(segment.bottom - 13, segment.y + 29)}" text-anchor="end" fill="${segment.color}" opacity="0.72" font-size="18" font-weight="900" letter-spacing="1.2">${escapeXml(formatBandLabel(segment.label))}</text>` : ''}
-  `).join('')
+  `,
+    )
+    .join('')
 }
 
 function renderPlayerIdentity(player: RankGraphPlayer, avatarDataUri: string | undefined, unit: 'ELO' | 'RP'): string {
@@ -509,51 +631,72 @@ function renderPlayerIdentity(player: RankGraphPlayer, avatarDataUri: string | u
   return `
     <circle cx="${avatarX + center}" cy="${avatarY + center}" r="${center}" fill="${COLORS.bg}" />
     ${avatarDataUri ? `<image href="${avatarDataUri}" x="${avatarX}" y="${avatarY}" width="${avatarSize}" height="${avatarSize}" clip-path="url(#rankGraphPlayerAvatar)" preserveAspectRatio="xMidYMid slice" />` : ''}
-    ${avatarDataUri ? '' : `<text x="${avatarX + center}" y="${avatarY + center + (avatarSize * 0.13)}" text-anchor="middle" fill="${COLORS.muted}" font-size="${Math.round(avatarSize * 0.36)}" font-weight="900">${escapeXml(initials)}</text>`}
+    ${avatarDataUri ? '' : `<text x="${avatarX + center}" y="${avatarY + center + avatarSize * 0.13}" text-anchor="middle" fill="${COLORS.muted}" font-size="${Math.round(avatarSize * 0.36)}" font-weight="900">${escapeXml(initials)}</text>`}
     <text x="${nameX}" y="${avatarY + 18}" text-anchor="end" fill="${COLORS.fg}" font-size="22" font-weight="900">${escapeXml(name)}</text>
     <text x="${nameX}" y="${avatarY + 42}" text-anchor="end" fill="${COLORS.muted}" font-size="17" font-weight="900" letter-spacing="1.1">${ratingLabel}</text>
   `
 }
 
 function renderXGridLines(ticks: readonly number[], xMax: number): string {
-  return ticks.map((tick) => {
-    if (tick === 0 || tick === xMax) return ''
-    const x = xToChart(tick, xMax)
-    return `<line x1="${x}" y1="${CHART_Y}" x2="${x}" y2="${CHART_BOTTOM}" stroke="${COLORS.grid}" stroke-width="1" />`
-  }).join('')
+  return ticks
+    .map(tick => {
+      if (tick === 0 || tick === xMax) return ''
+      const x = xToChart(tick, xMax)
+      return `<line x1="${x}" y1="${CHART_Y}" x2="${x}" y2="${CHART_BOTTOM}" stroke="${COLORS.grid}" stroke-width="1" />`
+    })
+    .join('')
 }
 
-function renderGraphArea(points: readonly RankGraphPoint[], scale: RatingScale, xMax: number, segments: readonly RankGraphBandSegment[]): string {
+function renderGraphArea(
+  points: readonly RankGraphPoint[],
+  scale: RatingScale,
+  xMax: number,
+  segments: readonly RankGraphBandSegment[],
+): string {
   const chartPoints = points.map(point => ({ x: xToChart(point.x, xMax), y: ratingToY(point.rating, scale) }))
   const first = chartPoints[0]
   const last = chartPoints.at(-1)
   if (!first || !last) return ''
 
   const linePoints = chartPoints.map(point => `${point.x},${point.y}`).join(' ')
-  const reversePoints = [...chartPoints].reverse().map(point => `${point.x},${point.y}`).join(' ')
+  const reversePoints = [...chartPoints]
+    .reverse()
+    .map(point => `${point.x},${point.y}`)
+    .join(' ')
   const topPath = `M${first.x},${CHART_Y} H${last.x} L${reversePoints} Z`
   const bottomPath = `M${linePoints} L${last.x},${CHART_BOTTOM} H${first.x} Z`
 
-  return segments.map(segment => `
+  return segments
+    .map(
+      segment => `
     <g clip-path="url(#${rankBandClipId(segment)})">
       <path d="${topPath}" fill="${segment.color}" opacity="0.018" />
       <path d="${bottomPath}" fill="${segment.color}" opacity="0.13" />
     </g>
-  `).join('')
+  `,
+    )
+    .join('')
 }
 
-function renderSeriesLine(pointsInput: readonly RankGraphPoint[], scale: RatingScale, xMax: number, segments: readonly RankGraphBandSegment[]): string {
-  const points = pointsInput
-    .map(point => `${xToChart(point.x, xMax)},${ratingToY(point.rating, scale)}`)
-    .join(' ')
+function renderSeriesLine(
+  pointsInput: readonly RankGraphPoint[],
+  scale: RatingScale,
+  xMax: number,
+  segments: readonly RankGraphBandSegment[],
+): string {
+  const points = pointsInput.map(point => `${xToChart(point.x, xMax)},${ratingToY(point.rating, scale)}`).join(' ')
 
-  return segments.map(segment => `
+  return segments
+    .map(
+      segment => `
     <g clip-path="url(#${rankBandClipId(segment)})">
       <polyline points="${points}" fill="none" stroke="${segment.color}" stroke-opacity="0.16" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" />
       <polyline points="${points}" fill="none" stroke="${segment.color}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" />
       ${pointsInput.length === 1 ? `<circle cx="${xToChart(pointsInput[0]!.x, xMax)}" cy="${ratingToY(pointsInput[0]!.rating, scale)}" r="7" fill="${segment.color}" />` : ''}
     </g>
-  `).join('')
+  `,
+    )
+    .join('')
 }
 
 function rankBandClipId(segment: RankGraphBandSegment): string {
@@ -569,24 +712,30 @@ function renderBandAxisLabels(segments: readonly RankGraphBandSegment[], scale: 
     if (y < CHART_Y + 10 || y > CHART_BOTTOM - 5) continue
     if (y - previousY < 30) continue
     previousY = y
-    labels.push(`<text x="${CHART_X - 14}" y="${y}" text-anchor="end" fill="${segment.color}" opacity="0.9" font-size="16" font-weight="900">${Math.round(segment.cutoffScore)}</text>`)
+    labels.push(
+      `<text x="${CHART_X - 14}" y="${y}" text-anchor="end" fill="${segment.color}" opacity="0.9" font-size="16" font-weight="900">${Math.round(segment.cutoffScore)}</text>`,
+    )
   }
   if (labels.length === 0) {
     const step = Math.max(50, Math.ceil((scale.max - scale.min) / 5 / 50) * 50)
     for (let rating = Math.ceil(scale.min / step) * step; rating < scale.max; rating += step) {
       const y = ratingToY(rating, scale) + 5
       if (y < CHART_Y + 10 || y > CHART_BOTTOM - 5) continue
-      labels.push(`<text x="${CHART_X - 14}" y="${y}" text-anchor="end" fill="${COLORS.muted}" font-size="16" font-weight="900">${rating}</text>`)
+      labels.push(
+        `<text x="${CHART_X - 14}" y="${y}" text-anchor="end" fill="${COLORS.muted}" font-size="16" font-weight="900">${rating}</text>`,
+      )
     }
   }
   return labels.join('')
 }
 
 function renderXAxisLabels(xTicks: readonly number[], xMax: number): string {
-  return xTicks.map((tick) => {
-    const x = xToChart(tick, xMax)
-    return `<text x="${x}" y="${CHART_BOTTOM + 34}" text-anchor="middle" fill="${COLORS.subtle}" font-size="15" font-weight="900">${tick}</text>`
-  }).join('')
+  return xTicks
+    .map(tick => {
+      const x = xToChart(tick, xMax)
+      return `<text x="${x}" y="${CHART_BOTTOM + 34}" text-anchor="middle" fill="${COLORS.subtle}" font-size="15" font-weight="900">${tick}</text>`
+    })
+    .join('')
 }
 
 function renderEmptyState(): string {
@@ -601,7 +750,9 @@ interface RatingScale {
 function buildRatingScale(data: RankGraphImageData): RatingScale {
   const values = [
     ...data.player.points.map(point => point.rating),
-    ...(data.ratingSystem === 'rp' ? [] : data.bands.flatMap(band => band.cutoffScore == null ? [] : [band.cutoffScore])),
+    ...(data.ratingSystem === 'rp'
+      ? []
+      : data.bands.flatMap(band => (band.cutoffScore == null ? [] : [band.cutoffScore]))),
   ].filter(value => Number.isFinite(value))
 
   if (values.length === 0) return { min: 800, max: 1200 }
@@ -638,11 +789,12 @@ function pickGameTickStep(xMax: number): number {
   for (const step of buildGameTickStepCandidates(xMax)) {
     const labels = buildGameTickLabelsForStep(xMax, step)
     const count = labels.length
-    const countPenalty = count < desired.min
-      ? (desired.min - count) * 8
-      : count > desired.max
-        ? (count - desired.max) * 5
-        : Math.abs(count - desired.target)
+    const countPenalty =
+      count < desired.min
+        ? (desired.min - count) * 8
+        : count > desired.max
+          ? (count - desired.max) * 5
+          : Math.abs(count - desired.target)
     const divisorBonus = xMax % step === 0 ? -1.6 : 0
     const niceBonus = isPreferredGameTickStep(step) ? -1 : 0
     const crowdPenalty = hasCrowdedEndTick(xMax, step) ? 3 : 0
@@ -656,7 +808,7 @@ function pickGameTickStep(xMax: number): number {
   return bestStep
 }
 
-function getGameTickDensity(xMax: number): { min: number, max: number, target: number } {
+function getGameTickDensity(xMax: number): { min: number; max: number; target: number } {
   if (xMax <= 15) return { min: 4, max: 6, target: 5 }
   if (xMax <= 60) return { min: 5, max: 8, target: 6 }
   if (xMax <= 120) return { min: 5, max: 8, target: 6 }
@@ -699,12 +851,12 @@ function isPreferredGameTickStep(step: number): boolean {
 
 function ratingToY(rating: number, scale: RatingScale): number {
   const ratio = (scale.max - rating) / Math.max(1, scale.max - scale.min)
-  return CHART_Y + (Math.max(0, Math.min(1, ratio)) * CHART_H)
+  return CHART_Y + Math.max(0, Math.min(1, ratio)) * CHART_H
 }
 
 function xToChart(x: number, xMax: number): number {
   const ratio = Math.max(0, Math.min(1, x / Math.max(1, xMax)))
-  return CHART_X + (ratio * CHART_W)
+  return CHART_X + ratio * CHART_W
 }
 
 function formatRankGraphSubtitle(scope: RankGraphScope): string {
@@ -720,10 +872,23 @@ function normalizeGameLimit(value: number): number {
   return Math.max(1, Math.min(200, Math.round(value)))
 }
 
-function getTierColor(config: RankedRoleConfig, tier: CompetitiveTier, fallbackIndex: number): string {
+/** The division role's live color, then the tier role's, then neutral. Saved setup colors are never used. */
+export function getRankBandColor(
+  config: RankedRoleConfig,
+  roleDisplay: ReadonlyMap<string, RankedRoleDisplay>,
+  tier: CompetitiveTier,
+  divisionMinimum?: number,
+): string {
   const index = getTierIndex(tier)
-  const configured = index == null ? null : config.tiers[index]?.color
-  return normalizeSvgColor(configured, BAND_FALLBACK_COLORS[fallbackIndex % BAND_FALLBACK_COLORS.length] ?? COLORS.accent)
+  const divisionRoleId =
+    divisionMinimum == null ? null : config.divisionPolicy?.roleIdsByMinimum[String(divisionMinimum)]
+  const tierRoleId = index == null ? null : config.tiers[index]?.roleId
+  return liveRoleColor(roleDisplay, divisionRoleId) ?? liveRoleColor(roleDisplay, tierRoleId) ?? NEUTRAL_RANK_COLOR
+}
+
+function liveRoleColor(roleDisplay: ReadonlyMap<string, RankedRoleDisplay>, roleId: string | null | undefined) {
+  const color = roleId ? roleDisplay.get(roleId)?.color?.trim() : null
+  return color && /^#[0-9a-f]{6}$/i.test(color) ? color : null
 }
 
 function getTierIndex(tier: CompetitiveTier): number | null {
@@ -763,12 +928,23 @@ function normalizeSvgColor(value: string | null | undefined, fallback: string): 
 async function renderSvgToPng(svg: string): Promise<Uint8Array> {
   await ensureResvgReady()
   const fontBuffers = await ensureFontBuffersReady()
-  return new Resvg(svg, {
+  const renderer = new Resvg(svg, {
     fitTo: { mode: 'width', value: IMAGE_WIDTH },
-    font: fontBuffers.length > 0
-      ? { fontBuffers, defaultFontFamily: 'Inter', sansSerifFamily: 'Inter' }
-      : { loadSystemFonts: true, defaultFontFamily: 'Arial', sansSerifFamily: 'Arial' },
-  }).render().asPng()
+    font:
+      fontBuffers.length > 0
+        ? { fontBuffers, defaultFontFamily: 'Inter', sansSerifFamily: 'Inter' }
+        : { loadSystemFonts: true, defaultFontFamily: 'Arial', sansSerifFamily: 'Arial' },
+  })
+  try {
+    const image = renderer.render()
+    try {
+      return image.asPng()
+    } finally {
+      image.free()
+    }
+  } finally {
+    renderer.free()
+  }
 }
 
 async function ensureResvgReady(): Promise<unknown> {
@@ -779,27 +955,29 @@ async function ensureResvgReady(): Promise<unknown> {
 async function initializeResvgWasm(): Promise<unknown> {
   try {
     return await initWasm(await resolveWasmInput(resvgWasm))
-  }
-  catch (error) {
+  } catch (error) {
     if (error instanceof Error && error.message.includes('Already initialized')) return null
     throw error
   }
 }
 
 async function ensureFontBuffersReady(): Promise<Uint8Array[]> {
-  fontBuffersReady ??= Promise.all(FONT_ASSET_SPECIFIERS.map(resolveFontAssetBytes))
-    .then(values => values.filter((value): value is Uint8Array => value != null && value.length > 0))
+  fontBuffersReady ??= Promise.all(FONT_ASSET_SPECIFIERS.map(resolveFontAssetBytes)).then(values =>
+    values.filter((value): value is Uint8Array => value != null && value.length > 0),
+  )
   return fontBuffersReady
 }
 
-async function resolveFontAssetBytes(specifier: typeof FONT_ASSET_SPECIFIERS[number]): Promise<Uint8Array | null> {
+async function resolveFontAssetBytes(specifier: (typeof FONT_ASSET_SPECIFIERS)[number]): Promise<Uint8Array | null> {
   if (getBunFileApi()) return resolveAssetBytes(resolveImportAsset(specifier))
 
   const bundled = await resolveBundledFontAsset(specifier).catch(() => null)
   return resolveAssetBytes(bundled ?? resolveImportAsset(specifier))
 }
 
-async function resolveBundledFontAsset(specifier: typeof FONT_ASSET_SPECIFIERS[number]): Promise<string | URL | ArrayBuffer | Uint8Array> {
+async function resolveBundledFontAsset(
+  specifier: (typeof FONT_ASSET_SPECIFIERS)[number],
+): Promise<string | URL | ArrayBuffer | Uint8Array> {
   switch (specifier) {
     case '@fontsource/inter/files/inter-latin-400-normal.woff2':
       return (await import('@fontsource/inter/files/inter-latin-400-normal.woff2')).default
@@ -817,13 +995,14 @@ function resolveImportAsset(specifier: string): string | URL {
   try {
     const resolved = meta.resolve(specifier)
     return /^(https?:|file:)/.test(resolved) ? new URL(resolved) : resolved
-  }
-  catch {
+  } catch {
     return specifier
   }
 }
 
-async function resolveWasmInput(input: string | URL | WebAssembly.Module | ArrayBuffer): Promise<string | URL | WebAssembly.Module | ArrayBuffer> {
+async function resolveWasmInput(
+  input: string | URL | WebAssembly.Module | ArrayBuffer,
+): Promise<string | URL | WebAssembly.Module | ArrayBuffer> {
   if (typeof input !== 'string') return input
   if (/^(https?:|file:)/.test(input)) return input
 
@@ -840,8 +1019,7 @@ async function resolveAssetBytes(input: string | URL | ArrayBuffer | Uint8Array)
   if (bun) {
     try {
       return new Uint8Array(await bun.file(input).arrayBuffer())
-    }
-    catch {
+    } catch {
       return null
     }
   }
@@ -849,14 +1027,19 @@ async function resolveAssetBytes(input: string | URL | ArrayBuffer | Uint8Array)
   try {
     const response = await fetch(input)
     return response.ok ? new Uint8Array(await response.arrayBuffer()) : null
-  }
-  catch {
+  } catch {
     return null
   }
 }
 
 function getBunFileApi(): { file: (path: string | URL) => { arrayBuffer: () => Promise<ArrayBuffer> } } | null {
-  return (globalThis as typeof globalThis & { Bun?: { file: (path: string | URL) => { arrayBuffer: () => Promise<ArrayBuffer> } } }).Bun ?? null
+  return (
+    (
+      globalThis as typeof globalThis & {
+        Bun?: { file: (path: string | URL) => { arrayBuffer: () => Promise<ArrayBuffer> } }
+      }
+    ).Bun ?? null
+  )
 }
 
 function truncateToWidth(value: string, maxWidth: number, fontSize: number, fontWeight: number): string {
@@ -890,17 +1073,15 @@ function getApproxCharWidth(char: string): number {
 }
 
 function stripUnsupportedEmoji(value: string): string {
-  return value
-    .replace(/[\uFE0E\uFE0F]/g, '')
-    .replace(/\p{Extended_Pictographic}/gu, '')
-    .replace(/\s+/g, ' ')
-    .trim() || value
+  return (
+    value
+      .replace(/[\uFE0E\uFE0F]/g, '')
+      .replace(/\p{Extended_Pictographic}/gu, '')
+      .replace(/\s+/g, ' ')
+      .trim() || value
+  )
 }
 
 function escapeXml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }

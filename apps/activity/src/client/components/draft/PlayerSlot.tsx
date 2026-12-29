@@ -1,15 +1,75 @@
-import type { CivBlitzComponent, CivBlitzComponentCategory, CivBlitzPartialKit, Leader, MapVoteMapOption } from '@civup/game'
-import { CIV_BLITZ_CATEGORIES, getCivBlitzRegistry, getCivBlitzStepCategories, getLeader, getMapVoteMapIdForResult, MAP_VOTE_MAP_BY_ID, normalizeMapVoteSelection } from '@civup/game'
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import type {
+  CivBlitzComponent,
+  CivBlitzComponentCategory,
+  CivBlitzPartialKit,
+  Leader,
+  MapScriptOption,
+  MapVotePick,
+} from '@civup/game'
+import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
+import {
+  CIV_BLITZ_CATEGORIES,
+  getCivBlitzRegistry,
+  getCivBlitzStepCategories,
+  getLeader,
+  getMapVotePositions,
+  isTeamMode,
+  MAP_SCRIPT_BY_ID,
+  MAP_TYPE_BY_ID,
+  normalizeMapVoteSelection,
+} from '@civup/game'
+import { scoutingView, useScouting } from '~/client/client/scouting'
+import { VoiceSpeakingIdentity } from '~/client/client/VoiceSpeakingIdentity'
+import { HoverPopover } from '~/client/components/stats/HoverPopover'
+import { ScoutingCard } from '~/client/components/stats/Scouting'
 import { resolveAssetUrl } from '~/client/lib/asset-url'
 import { cn } from '~/client/lib/css'
 import { getLeaderFullPortraitUrl } from '~/client/lib/leader-full-portrait'
 import { placementIconClass } from '~/client/lib/placement-icons'
+import { rankedRoleColor } from '~/client/lib/ranked-role-color'
 import { createSeatGridLayout, findSeatGridPosition, getSeatAtGridPosition } from '~/client/lib/seat-grid'
 import { getVisualSeatOrder } from '~/client/lib/seat-order'
-import { BLIND_PICK_SUBMISSION_PLACEHOLDER, canSwapLeadersWith, draftNow, draftStore, ffaPlacementOrder, getOptimisticSeatPick, getPreviewPickForSeat, getPreviewPicksForSeat, getSeatMapVote, gridOpen, hiddenDraftLeaderSelections, isHiddenDraftComplete, isMapVotePhase, isMobileLayout, isSeatMapVoteConfirmed, MAP_VOTE_REVEAL_DURATION_SECONDS, MAP_VOTE_VOTING_DURATION_SECONDS, mapVotePhase, mapVoteRevealEndsAt, mapVoteWinningScriptCandidate, mapVoteWinningTypeCandidate, phaseAccent, resultSelectionsLocked, seatJustSwapped, selectWinningTeam, sendLeaderSwap, toggleFfaPlacement, toggleTeamPlacement, userId } from '~/client/stores'
+import {
+  BLIND_PICK_SUBMISSION_PLACEHOLDER,
+  canSendPickPreview,
+  canSwapLeadersWith,
+  currentMode,
+  draftNow,
+  draftStore,
+  ffaPlacementOrder,
+  getOptimisticSeatPick,
+  getPreviewPickForSeat,
+  getPreviewPicksForSeat,
+  getSeatMapVote,
+  gridOpen,
+  hiddenDraftLeaderSelections,
+  hydratedPickPreviewToken,
+  isHiddenDraftComplete,
+  isMapVotePhase,
+  isMobileLayout,
+  isSeatMapVoteConfirmed,
+  MAP_VOTE_REVEAL_DURATION_SECONDS,
+  MAP_VOTE_VOTING_DURATION_SECONDS,
+  mapVotePhase,
+  mapVotePicks,
+  mapVoteRevealEndsAt,
+  mapVoteWinningScriptCandidate,
+  phaseAccent,
+  pickSelections,
+  resultSelectionsLocked,
+  seatJustSwapped,
+  selectWinningTeam,
+  sendLeaderSwap,
+  toggleFfaPlacement,
+  toggleTeamPlacement,
+  userId,
+} from '~/client/stores'
+import { useServerRankedRoleOptions } from '~/client/stores/server-ranked-roles'
+import { mapVotePositionBadge } from './MapVoteBadges'
+import './ban-preview.css'
 
 interface PlayerSlotProps {
+  summary?: boolean
   /** Seat index in the draft */
   seatIndex: number
   /** Whether this is a half-height FFA slot */
@@ -20,7 +80,7 @@ interface PlayerSlotProps {
 
 const SLOT_BREATHE_CYCLE_MS = 3000
 const CONFLICT_REVEAL_FLASH_MS = 420
-const BAN_PREVIEW_HORIZONTAL_RATIO = 0.92
+const PREVIEW_HORIZONTAL_RATIO = 0.92
 const CIV_BLITZ_SLOT_ICONS: Record<CivBlitzComponentCategory, string> = {
   civilizationAbility: 'i-ph:flag-duotone',
   leaderAbility: 'i-ph:user-duotone',
@@ -29,30 +89,40 @@ const CIV_BLITZ_SLOT_ICONS: Record<CivBlitzComponentCategory, string> = {
 }
 
 function SlotPortraitImage(props: {
-  src: string
-  alt: string
-  title?: string
+  'src': string
+  'alt': string
   'data-testid'?: string
-  class?: string
-  animate?: boolean
-  waitForDecode?: boolean
+  'class'?: string
+  'animate'?: boolean
+  'waitForDecode'?: boolean
 }) {
-  const [ready, setReady] = createSignal(!props.waitForDecode)
+  const [ready, setReady] = createSignal(untrack(() => !props.waitForDecode))
+  let element: HTMLImageElement | undefined
+  let disposed = false
 
   const markReady = (image: HTMLImageElement) => {
     if (!props.waitForDecode) return
+    const src = image.src
     const decode = typeof image.decode === 'function' ? image.decode() : Promise.resolve()
-    void decode.catch(() => undefined).finally(() => setReady(true))
+    void decode
+      .catch(() => undefined)
+      .finally(() => {
+        if (!disposed && image.isConnected && image.src === src) setReady(true)
+      })
   }
+
+  onSettled(() => {
+    if (element?.complete && element.naturalWidth > 0) markReady(element)
+    return () => {
+      disposed = true
+    }
+  })
 
   return (
     <img
-      ref={(image) => {
-        if (props.waitForDecode && image.complete && image.naturalWidth > 0) markReady(image)
-      }}
+      ref={element}
       src={props.src}
       alt={props.alt}
-      title={props.title}
       data-testid={props['data-testid']}
       class={cn(
         props.class,
@@ -70,7 +140,12 @@ export function PlayerSlot(props: PlayerSlotProps) {
   let slotElement: HTMLDivElement | undefined
   const state = () => draftStore.state
   const seat = () => state()?.seats[props.seatIndex]
-  const civBlitzComponentMap = createMemo(() => getCivBlitzRegistry(draftStore.leaderDataVersion, { excludeBbgExpanded: state()?.civBlitz?.excludeBbgExpanded !== false }).componentMap)
+  const civBlitzComponentMap = createMemo(
+    () =>
+      getCivBlitzRegistry(draftStore.leaderDataVersion, {
+        excludeBbgExpanded: state()?.civBlitz?.excludeBbgExpanded !== false,
+      }).componentMap,
+  )
 
   const pick = () => {
     const serverPick = state()?.picks.find(p => p.seatIndex === props.seatIndex)
@@ -82,7 +157,7 @@ export function PlayerSlot(props: PlayerSlotProps) {
     const optimisticCivId = getOptimisticSeatPick(props.seatIndex)
     const visibleOptimisticCivId = optimisticCivId === BLIND_PICK_SUBMISSION_PLACEHOLDER ? null : optimisticCivId
     const visualIndex = getVisualSeatOrder(state()?.seats).indexOf(props.seatIndex)
-    const hiddenDraftCivId = visualIndex >= 0 ? hiddenDraftLeaderSelections()[visualIndex] ?? null : null
+    const hiddenDraftCivId = visualIndex >= 0 ? (hiddenDraftLeaderSelections()[visualIndex] ?? null) : null
     const civId = visibleOptimisticCivId ?? (isHiddenDraftComplete() ? hiddenDraftCivId : null)
     if (!civId) return null
 
@@ -95,8 +170,11 @@ export function PlayerSlot(props: PlayerSlotProps) {
   const leader = (): Leader | null => {
     const p = pick()
     if (!p) return null
-    try { return getLeader(p.civId, draftStore.leaderDataVersion) }
-    catch { return null }
+    try {
+      return getLeader(p.civId, draftStore.leaderDataVersion)
+    } catch {
+      return null
+    }
   }
 
   const visibleBlindPickSubmission = () => {
@@ -128,8 +206,11 @@ export function PlayerSlot(props: PlayerSlotProps) {
   const revealLeader = (): Leader | null => {
     const p = revealPick()
     if (!p) return null
-    try { return getLeader(p.civId, draftStore.leaderDataVersion) }
-    catch { return null }
+    try {
+      return getLeader(p.civId, draftStore.leaderDataVersion)
+    } catch {
+      return null
+    }
   }
   const hasReveal = (): boolean => revealLeader() != null
   const civBlitzLockedKit = (): CivBlitzPartialKit | null => state()?.civBlitz?.lockedKits[props.seatIndex] ?? null
@@ -145,7 +226,12 @@ export function PlayerSlot(props: PlayerSlotProps) {
     const visible: CivBlitzPartialKit = {}
     for (const category of CIV_BLITZ_CATEGORIES) {
       const componentId = kit[category]
-      if (typeof componentId === 'string' && componentId.length > 0 && componentId !== BLIND_PICK_SUBMISSION_PLACEHOLDER) visible[category] = componentId
+      if (
+        typeof componentId === 'string' &&
+        componentId.length > 0 &&
+        componentId !== BLIND_PICK_SUBMISSION_PLACEHOLDER
+      )
+        visible[category] = componentId
     }
     return Object.keys(visible).length > 0 ? visible : null
   }
@@ -181,26 +267,26 @@ export function PlayerSlot(props: PlayerSlotProps) {
   }
   const previewLeader = (): Leader | null => {
     if (filled()) return null
-    const civId = getPreviewPickForSeat(props.seatIndex)
+    const current = state()
+    if (current?.steps[current.currentStepIndex]?.action === 'ban' && isActive()) return null
+    const ownSeat = draftStore.seatIndex
+    const ownPreviewToken =
+      current && ownSeat != null ? `${draftStore.initVersion}:${current.currentStepIndex}:${ownSeat}` : null
+    // An empty hydrated local selection is a clear, not a reason to restore an older echo.
+    const civId =
+      props.seatIndex === ownSeat && canSendPickPreview() && hydratedPickPreviewToken() === ownPreviewToken
+        ? (pickSelections()[0] ?? null)
+        : getPreviewPickForSeat(props.seatIndex)
     if (!civId) return null
-    try { return getLeader(civId, draftStore.leaderDataVersion) }
-    catch { return null }
+    try {
+      return getLeader(civId, draftStore.leaderDataVersion)
+    } catch {
+      return null
+    }
   }
 
   const hasPreview = (): boolean => previewLeader() != null
   const displayLeader = (): Leader | null => leader() ?? revealLeader() ?? previewLeader()
-  const leaderKey = () => {
-    const l = leader()
-    return l ? `${draftStore.leaderDataVersion}:${l.id}` : null
-  }
-  const previewLeaderKey = () => {
-    const l = previewLeader()
-    return l ? `${draftStore.leaderDataVersion}:${l.id}` : null
-  }
-  const revealLeaderKey = () => {
-    const l = revealLeader()
-    return l ? `${draftStore.leaderDataVersion}:${l.id}` : null
-  }
   const displayLeaderKey = () => {
     const l = displayLeader()
     return l ? `${draftStore.leaderDataVersion}:${l.id}` : null
@@ -208,26 +294,35 @@ export function PlayerSlot(props: PlayerSlotProps) {
   const shouldAnimatePickedPortrait = () => state()?.status !== 'complete' || seatJustSwapped(props.seatIndex)
 
   const accent = () => phaseAccent()
-  const slotAccent = () => isBlindPickConflictReveal() ? 'red' : accent()
+  const slotAccent = () => (isBlindPickConflictReveal() ? 'red' : accent())
   const showSlotGlow = () => isActive() || isBlindPickConflictReveal()
   const seatAvatarUrl = () => seat()?.avatarUrl ?? null
   const seatPlayerId = () => seat()?.playerId ?? null
+  const scouting = useScouting()
+  const scout = () => scoutingView(scouting, seatPlayerId())
+  const rankOptions = useServerRankedRoleOptions()
+  const scoutRankColor = () => {
+    const view = scout()
+    const rank = view.kind === 'card' ? view.card.rank : null
+    return rankedRoleColor(rankOptions(), rank?.tier, { minimum: rank?.divisionMinimum })
+  }
   const seatTeam = () => seat()?.team ?? null
   const isComplete = () => state()?.status === 'complete'
   const isFfa = () => !(state()?.seats.some(s => s.team != null) ?? false)
-  const teamCount = () => new Set((state()?.seats ?? []).flatMap(seat => seat.team == null ? [] : [seat.team])).size
+  const teamCount = () => new Set((state()?.seats ?? []).flatMap(seat => (seat.team == null ? [] : [seat.team]))).size
   const isParticipant = () => {
     const uid = userId()
     const s = state()
     if (!uid || !s) return false
     return s.seats.some(current => current.playerId === uid)
   }
-  const isFfaPlacementMode = () => isComplete() && isFfa() && isParticipant()
-  const isTwoTeamResultMode = () => isComplete() && !isFfa() && isParticipant() && teamCount() <= 2
-  const isMultiTeamResultMode = () => isComplete() && !isFfa() && isParticipant() && teamCount() > 2
+  const isFfaPlacementMode = () => !props.summary && isComplete() && isFfa() && isParticipant()
+  const isTwoTeamResultMode = () => !props.summary && isComplete() && !isFfa() && isParticipant() && teamCount() <= 2
+  const isMultiTeamResultMode = () => !props.summary && isComplete() && !isFfa() && isParticipant() && teamCount() > 2
   const isTeamResultMode = () => isTwoTeamResultMode() || isMultiTeamResultMode()
   const canSelectResult = () => !resultSelectionsLocked()
-  const isHiddenDraftLeaderAssignmentMode = () => isHiddenDraftComplete() && gridOpen() && isParticipant()
+  const isHiddenDraftLeaderAssignmentMode = () =>
+    !props.summary && isHiddenDraftComplete() && gridOpen() && isParticipant()
   const isHiddenDraftNextPickSeat = () => {
     if (!isHiddenDraftLeaderAssignmentMode()) return false
     const nextSeatIndex = getVisualSeatOrder(state()?.seats)[hiddenDraftLeaderSelections().length]
@@ -240,17 +335,21 @@ export function PlayerSlot(props: PlayerSlotProps) {
     if (!s || s.status !== 'active') return false
     const step = s.steps[s.currentStepIndex]
     if (!step) return false
-    const seatIsInStep = step.seats === 'all'
-      ? props.seatIndex >= 0 && props.seatIndex < s.seats.length
-      : step.seats.includes(props.seatIndex)
+    const seatIsInStep =
+      step.seats === 'all'
+        ? props.seatIndex >= 0 && props.seatIndex < s.seats.length
+        : step.seats.includes(props.seatIndex)
     if (!seatIsInStep) return false
 
-    const submittedCount = Math.max(s.submissions[props.seatIndex]?.length ?? 0, getOptimisticSeatPick(props.seatIndex) ? 1 : 0)
+    const submittedCount = Math.max(
+      s.submissions[props.seatIndex]?.length ?? 0,
+      getOptimisticSeatPick(props.seatIndex) ? 1 : 0,
+    )
     return submittedCount < step.count
   }
   const banPreviewLeaders = createMemo<Leader[]>(() => {
     const s = state()
-    if (!s || s.status !== 'active' || filled() || seatTeam() == null) return []
+    if (!s || s.status !== 'active' || filled()) return []
 
     const step = s.steps[s.currentStepIndex]
     if (!step || step.action !== 'ban') return []
@@ -258,14 +357,28 @@ export function PlayerSlot(props: PlayerSlotProps) {
     if ((s.submissions[props.seatIndex]?.length ?? 0) >= step.count) return []
 
     const leaders: Leader[] = []
-    for (const civId of (draftStore.previews.bans[props.seatIndex] ?? []).slice(0, 3)) {
-      try { leaders.push(getLeader(civId, draftStore.leaderDataVersion)) }
-      catch { }
+    for (const civId of (draftStore.previews.bans[props.seatIndex] ?? []).slice(0, step.count)) {
+      try {
+        leaders.push(getLeader(civId, draftStore.leaderDataVersion))
+      } catch {}
     }
     return leaders
   })
   const hasBanPreview = (): boolean => banPreviewLeaders().length > 0
-  const [banPreviewHorizontal, setBanPreviewHorizontal] = createSignal(isMobileLayout())
+  const mapPreview = createMemo(() => {
+    const viewer = draftStore.seatIndex
+    if (mapVotePhase() !== 'voting' || viewer == null || !isTeamMode(currentMode())) return []
+    if (viewer === props.seatIndex) return mapVotePicks()
+    const team = state()?.seats[viewer]?.team
+    if (team == null || team !== state()?.seats[props.seatIndex]?.team) return []
+    return draftStore.mapVote.teammatePicks?.[props.seatIndex] ?? []
+  })
+  const useBanIcons = () => banPreviewLeaders().length >= 4
+  const [previewHorizontal, setPreviewHorizontal] = createSignal(untrack(isMobileLayout))
+  const banPreviewPosition = () => {
+    if (!previewHorizontal() && banPreviewLeaders().length >= 3) return 'object-[center_30%]'
+    return props.compact ? 'object-[center_20%]' : 'object-[center_15%]'
+  }
   const activeStepDurationSeconds = () => {
     const s = state()
     if (!s || s.status !== 'active') return 0
@@ -273,25 +386,27 @@ export function PlayerSlot(props: PlayerSlotProps) {
     return typeof step?.timer === 'number' ? step.timer : 0
   }
   const activeBreatheAnimationStyle = createMemo<StableBreatheAnimationStyle>(
-    () => createStableBreatheAnimationStyle({
-      active: showSlotGlow(),
-      endsAt: draftStore.timerEndsAt,
-      durationSeconds: activeStepDurationSeconds(),
-      nowMs: draftNow(),
-    }),
-    { key: 'initial', style: {} },
+    () =>
+      createStableBreatheAnimationStyle({
+        active: showSlotGlow(),
+        endsAt: draftStore.timerEndsAt,
+        durationSeconds: activeStepDurationSeconds(),
+        nowMs: draftNow(),
+      }),
     { equals: (previous, next) => previous.key === next.key },
   )
 
   const [wasEverActive, setWasEverActive] = createSignal(false)
-  createEffect(() => { if (showSlotGlow()) setWasEverActive(true) })
+  createEffect(showSlotGlow, active => {
+    if (active) setWasEverActive(true)
+  })
 
   const conflictRevealFlashRemainingMs = (): number => {
     const s = state()
     const step = s?.steps[s.currentStepIndex]
     if (!step || draftStore.timerEndsAt == null || step.timer <= 0) return CONFLICT_REVEAL_FLASH_MS
-    const revealStartedAt = draftStore.timerEndsAt - (step.timer * 1000)
-    return (revealStartedAt + CONFLICT_REVEAL_FLASH_MS) - draftNow()
+    const revealStartedAt = draftStore.timerEndsAt - step.timer * 1000
+    return revealStartedAt + CONFLICT_REVEAL_FLASH_MS - draftNow()
   }
 
   const conflictRevealFlashKey = createMemo((): string | null => {
@@ -302,35 +417,38 @@ export function PlayerSlot(props: PlayerSlotProps) {
     return `${s.currentStepIndex}:${reveal.round}:${props.seatIndex}:${draftStore.timerEndsAt ?? 'no-timer'}`
   })
 
-  createEffect(() => {
-    if (!hasBanPreview()) {
-      setBanPreviewHorizontal(isMobileLayout())
-      return
-    }
-
-    const element = slotElement
-    if (!element) return
-
-    const updateOrientation = (width: number, height: number) => {
-      if (width <= 0 || height <= 0) {
-        setBanPreviewHorizontal(isMobileLayout())
+  createEffect(
+    () => ({ preview: hasBanPreview() || mapPreview().length > 0, mobile: isMobileLayout() }),
+    ({ preview, mobile }) => {
+      if (!preview) {
+        setPreviewHorizontal(mobile)
         return
       }
-      setBanPreviewHorizontal(width >= height * BAN_PREVIEW_HORIZONTAL_RATIO)
-    }
 
-    const rect = element.getBoundingClientRect()
-    updateOrientation(rect.width, rect.height)
+      const element = slotElement
+      if (!element?.isConnected) return
 
-    if (typeof ResizeObserver === 'undefined') return
+      const updateOrientation = (width: number, height: number) => {
+        if (width <= 0 || height <= 0) {
+          setPreviewHorizontal(mobile)
+          return
+        }
+        setPreviewHorizontal(width >= height * PREVIEW_HORIZONTAL_RATIO)
+      }
 
-    const observer = new ResizeObserver(([entry]) => {
-      if (!entry) return
-      updateOrientation(entry.contentRect.width, entry.contentRect.height)
-    })
-    observer.observe(element)
-    onCleanup(() => observer.disconnect())
-  })
+      const rect = element.getBoundingClientRect()
+      updateOrientation(rect.width, rect.height)
+
+      if (typeof ResizeObserver === 'undefined') return
+
+      const observer = new ResizeObserver(([entry]) => {
+        if (!entry) return
+        updateOrientation(entry.contentRect.width, entry.contentRect.height)
+      })
+      observer.observe(element)
+      return () => observer.disconnect()
+    },
+  )
 
   // ── FFA Placement ────────────────────────────────────────
   const placementRank = () => {
@@ -352,10 +470,8 @@ export function PlayerSlot(props: PlayerSlotProps) {
 
   const ffaGoldBorderColor = 'var(--accent-muted)'
 
-  const ffaGridLayout = () => createSeatGridLayout(
-    state()?.seats.length ?? 0,
-    isMobileLayout() ? 2 : Math.ceil((state()?.seats.length ?? 0) / 2),
-  )
+  const ffaGridLayout = () =>
+    createSeatGridLayout(state()?.seats.length ?? 0, isMobileLayout() ? 2 : Math.ceil((state()?.seats.length ?? 0) / 2))
 
   const ffaGridPosition = () => {
     return findSeatGridPosition(ffaGridLayout(), props.seatIndex)
@@ -415,8 +531,9 @@ export function PlayerSlot(props: PlayerSlotProps) {
     return draftStore.permanentAlly ? Math.floor(rank / 2) + 1 : rank + 1
   }
 
-  const showCornerSwapButton = () => !resultSelectionsLocked() && canSwapLeadersWith(props.seatIndex)
-  const swapButtonClass = 'rounded-full border-2 bg-transparent text-[#e2c68b] border-[#e8d4ab]/72 shadow-[0_6px_18px_rgba(0,0,0,0.38),0_0_0_1px_rgba(200,170,110,0.08)] transition-[color,border-color,box-shadow,transform] duration-200 hover:text-[#f4dca8] hover:border-[#f4dca8]/92 hover:shadow-[0_8px_24px_rgba(0,0,0,0.46),0_0_18px_rgba(200,170,110,0.24)] active:scale-95'
+  const showCornerSwapButton = () => !props.summary && !resultSelectionsLocked() && canSwapLeadersWith(props.seatIndex)
+  const swapButtonClass =
+    'rounded-full border-2 bg-transparent text-[#e2c68b] border-[#e8d4ab]/72 shadow-[0_6px_18px_rgba(0,0,0,0.38),0_0_0_1px_rgba(200,170,110,0.08)] transition-[color,border-color,box-shadow,transform] duration-200 hover:text-[#f4dca8] hover:border-[#f4dca8]/92 hover:shadow-[0_8px_24px_rgba(0,0,0,0.46),0_0_18px_rgba(200,170,110,0.24)] active:scale-95'
 
   const handleSlotClick = () => {
     if (!isFfaPlacementMode() || !canSelectResult()) return
@@ -438,14 +555,16 @@ export function PlayerSlot(props: PlayerSlotProps) {
   return (
     <div
       ref={slotElement}
-      class={cn(
-        'relative flex flex-col overflow-hidden bg-bg-subtle h-full isolate',
-        canSelectResult() && (isFfaPlacementMode() || isTeamResultMode()) && 'cursor-pointer',
-      )}
-      classList={{
-        'slot-accent-gold': showSlotGlow() && slotAccent() === 'gold',
-        'slot-accent-red': showSlotGlow() && slotAccent() === 'red',
-      }}
+      class={[
+        cn(
+          'relative flex flex-col overflow-hidden bg-bg-subtle h-full isolate',
+          canSelectResult() && (isFfaPlacementMode() || isTeamResultMode()) && 'cursor-pointer',
+        ),
+        {
+          'slot-accent-gold': showSlotGlow() && slotAccent() === 'gold',
+          'slot-accent-red': showSlotGlow() && slotAccent() === 'red',
+        },
+      ]}
       onClick={() => {
         if (isHiddenDraftLeaderAssignmentMode() && canSelectResult()) return
         handleSlotClick()
@@ -454,12 +573,14 @@ export function PlayerSlot(props: PlayerSlotProps) {
     >
       {/* Side Glows */}
       <div
-        class="w-6 pointer-events-none inset-y-0 left-0 absolute z-10 from-[var(--slot-glow)] to-transparent bg-gradient-to-r"
-        classList={{
-          'anim-glow-breathe': showSlotGlow(),
-          'anim-glow-fade-out': wasEverActive() && !showSlotGlow(),
-          'opacity-0': !wasEverActive(),
-        }}
+        class={[
+          'w-6 pointer-events-none inset-y-0 left-0 absolute z-10 from-[var(--slot-glow)] to-transparent bg-gradient-to-r',
+          {
+            'anim-glow-breathe': showSlotGlow(),
+            'anim-glow-fade-out': wasEverActive() && !showSlotGlow(),
+            'opacity-0': !wasEverActive(),
+          },
+        ]}
         style={{
           ...activeBreatheAnimationStyle().style,
           '-webkit-mask-image': 'linear-gradient(to bottom, transparent, black 15%, black 85%, transparent)',
@@ -467,12 +588,14 @@ export function PlayerSlot(props: PlayerSlotProps) {
         }}
       />
       <div
-        class="w-6 pointer-events-none inset-y-0 right-0 absolute z-10 from-[var(--slot-glow)] to-transparent bg-gradient-to-l"
-        classList={{
-          'anim-glow-breathe': showSlotGlow(),
-          'anim-glow-fade-out': wasEverActive() && !showSlotGlow(),
-          'opacity-0': !wasEverActive(),
-        }}
+        class={[
+          'w-6 pointer-events-none inset-y-0 right-0 absolute z-10 from-[var(--slot-glow)] to-transparent bg-gradient-to-l',
+          {
+            'anim-glow-breathe': showSlotGlow(),
+            'anim-glow-fade-out': wasEverActive() && !showSlotGlow(),
+            'opacity-0': !wasEverActive(),
+          },
+        ]}
         style={{
           ...activeBreatheAnimationStyle().style,
           '-webkit-mask-image': 'linear-gradient(to bottom, transparent, black 15%, black 85%, transparent)',
@@ -482,12 +605,14 @@ export function PlayerSlot(props: PlayerSlotProps) {
 
       {/* Top accent bar */}
       <div
-        class="rounded-full bg-[var(--slot-glow)] h-[2px] pointer-events-none left-1/2 top-2 absolute z-10 -translate-x-1/2"
-        classList={{
-          'anim-bar-breathe': showSlotGlow(),
-          'anim-bar-fade-out': wasEverActive() && !showSlotGlow(),
-          'opacity-0 w-0': !wasEverActive(),
-        }}
+        class={[
+          'rounded-full bg-[var(--slot-glow)] h-[2px] pointer-events-none left-1/2 top-2 absolute z-10 -translate-x-1/2',
+          {
+            'anim-bar-breathe': showSlotGlow(),
+            'anim-bar-fade-out': wasEverActive() && !showSlotGlow(),
+            'opacity-0 w-0': !wasEverActive(),
+          },
+        ]}
         style={activeBreatheAnimationStyle().style}
       />
 
@@ -495,10 +620,7 @@ export function PlayerSlot(props: PlayerSlotProps) {
       <Show when={isFfaPlacementMode()}>
         {/* Bottom radial glow on selected slots */}
         <Show when={isPlaced()}>
-          <div
-            class="anim-fade-in pointer-events-none inset-0 absolute z-20"
-            style={ffaWinnerGlowStyle}
-          />
+          <div class="anim-fade-in pointer-events-none inset-0 absolute z-20" style={ffaWinnerGlowStyle} />
         </Show>
 
         {/* Gold border with neighbor-aware collapse */}
@@ -529,12 +651,13 @@ export function PlayerSlot(props: PlayerSlotProps) {
       </Show>
 
       <Show when={conflictRevealFlashKey()} keyed>
-        {(_key) => (
+        {_key => (
           <div
             data-testid="slot-conflict-reveal-flash"
             class="anim-swap-focus-flash pointer-events-none inset-0 absolute z-30"
             style={{
-              background: 'radial-gradient(ellipse at center, rgba(232,64,87,0.28) 0%, rgba(232,64,87,0.16) 48%, rgba(232,64,87,0.06) 100%)',
+              background:
+                'radial-gradient(ellipse at center, rgba(232,64,87,0.28) 0%, rgba(232,64,87,0.16) 48%, rgba(232,64,87,0.06) 100%)',
             }}
           />
         )}
@@ -545,13 +668,9 @@ export function PlayerSlot(props: PlayerSlotProps) {
         <div class="right-2 top-2 absolute z-50">
           <button
             type="button"
-            class={cn(
-              'flex h-12 w-12 items-center justify-center cursor-pointer',
-              swapButtonClass,
-            )}
-            title="Swap leaders"
+            class={cn('flex h-12 w-12 items-center justify-center cursor-pointer', swapButtonClass)}
             aria-label="Swap leaders"
-            onClick={(e) => {
+            onClick={e => {
               e.stopPropagation()
               sendLeaderSwap(props.seatIndex)
             }}
@@ -569,16 +688,26 @@ export function PlayerSlot(props: PlayerSlotProps) {
               const lockedComponentId = () => civBlitzLockedKit()?.[category] ?? null
               const submittedComponentId = () => civBlitzSubmittedKit()?.[category] ?? null
               const revealedComponentId = () => civBlitzRevealedKit()?.[category] ?? null
-              const previewComponentId = () => lockedComponentId() || submittedComponentId() ? null : civBlitzPreviewKit()?.[category] ?? null
-              const componentId = () => submittedComponentId() ?? lockedComponentId() ?? previewComponentId() ?? revealedComponentId()
-              const component = () => componentId() ? civBlitzComponentMap().get(componentId()!) ?? null : null
-              const muted = () => previewComponentId() != null || (lockedComponentId() != null && submittedComponentId() == null && shouldFadeLockedCivBlitzCategory(category))
+              const previewComponentId = () =>
+                lockedComponentId() || submittedComponentId() ? null : (civBlitzPreviewKit()?.[category] ?? null)
+              const componentId = () =>
+                submittedComponentId() ?? lockedComponentId() ?? previewComponentId() ?? revealedComponentId()
+              const component = () => (componentId() ? (civBlitzComponentMap().get(componentId()!) ?? null) : null)
+              const muted = () =>
+                previewComponentId() != null ||
+                (lockedComponentId() != null &&
+                  submittedComponentId() == null &&
+                  shouldFadeLockedCivBlitzCategory(category))
               return (
                 <CivBlitzSlotTile
                   category={category}
                   component={component()}
                   sourceLeaderName={getCivBlitzSourceLeaderName(component())}
-                  conflict={!previewComponentId() && revealedComponentId() ? civBlitzConflictIds().has(revealedComponentId()!) : false}
+                  conflict={
+                    !previewComponentId() && revealedComponentId()
+                      ? civBlitzConflictIds().has(revealedComponentId()!)
+                      : false
+                  }
                   muted={muted()}
                   animate={previewComponentId() != null}
                   compact={props.compact}
@@ -589,88 +718,56 @@ export function PlayerSlot(props: PlayerSlotProps) {
         </div>
       </Show>
 
-      <Show when={leaderKey()} keyed>
-        {(_key) => {
-          const l = leader()
-          return l
-            ? (
+      {/* Keep the loaded portrait when a preview of the same leader becomes a pick. */}
+      <Show when={displayLeaderKey()} keyed>
+        {_key => (
+          <Show when={displayLeader()}>
+            {l => (
+              <div
+                class={cn(
+                  'absolute inset-0',
+                  !filled() && (hasReveal() ? 'opacity-80 saturate-90' : 'opacity-50 saturate-85'),
+                )}
+              >
                 <SlotPortraitImage
-                  src={getLeaderFullPortraitUrl(l)}
-                  alt={l.name}
+                  src={getLeaderFullPortraitUrl(l())}
+                  alt={l().name}
                   class={cn(
                     'absolute inset-0 h-full w-full object-cover',
                     props.compact ? 'object-[center_20%]' : 'object-[center_15%]',
                   )}
-                  animate={shouldAnimatePickedPortrait()}
-                  waitForDecode={state()?.status !== 'complete'}
+                  animate={!filled() || shouldAnimatePickedPortrait()}
+                  waitForDecode={filled() ? !isComplete() : hasReveal()}
                 />
-              )
-            : null
-        }}
-      </Show>
-
-      <Show when={!filled() && revealLeaderKey()} keyed>
-        {(_key) => {
-          const l = revealLeader()
-          return l
-            ? (
-                <div class="opacity-80 inset-0 absolute saturate-90">
-                  <SlotPortraitImage
-                    src={getLeaderFullPortraitUrl(l)}
-                    alt={l.name}
-                    class={cn(
-                      'absolute inset-0 h-full w-full object-cover',
-                      props.compact ? 'object-[center_20%]' : 'object-[center_15%]',
-                    )}
-                    animate
-                    waitForDecode
-                  />
-                </div>
-              )
-            : null
-        }}
-      </Show>
-
-      <Show when={!filled() && !hasReveal() && previewLeaderKey()} keyed>
-        {(_key) => {
-          const l = previewLeader()
-          return l
-            ? (
-                <div class="opacity-50 inset-0 absolute saturate-85">
-                  <SlotPortraitImage
-                    src={getLeaderFullPortraitUrl(l)}
-                    alt={l.name}
-                    class={cn(
-                      'absolute inset-0 h-full w-full object-cover',
-                      props.compact ? 'object-[center_20%]' : 'object-[center_15%]',
-                    )}
-                    animate
-                  />
-                </div>
-              )
-            : null
-        }}
+              </div>
+            )}
+          </Show>
+        )}
       </Show>
 
       <Show when={!filled() && hasBanPreview()}>
         <div
           data-testid="slot-ban-preview-stack"
           class={cn(
-            'pointer-events-none absolute inset-0 flex opacity-50 saturate-85',
-            banPreviewHorizontal() ? 'flex-row' : 'flex-col',
+            'pointer-events-none saturate-85',
+            useBanIcons()
+              ? 'ban-icon-grid opacity-85'
+              : cn('absolute inset-0 flex opacity-50', previewHorizontal() ? 'flex-row' : 'flex-col'),
           )}
         >
           <For each={banPreviewLeaders()}>
             {entry => (
               <SlotPortraitImage
                 data-testid="slot-ban-preview"
-                src={getLeaderFullPortraitUrl(entry)}
+                src={
+                  useBanIcons() && entry.portraitUrl
+                    ? (resolveAssetUrl(entry.portraitUrl) ?? entry.portraitUrl)
+                    : getLeaderFullPortraitUrl(entry)
+                }
                 alt={`Ban preview: ${entry.name}`}
-                title={`${entry.name} - ${entry.civilization}`}
-                class={cn(
-                  'h-full min-h-0 min-w-0 flex-1 object-cover',
-                  props.compact ? 'object-[center_20%]' : 'object-[center_15%]',
-                )}
+                class={
+                  useBanIcons() ? undefined : cn('h-full min-h-0 min-w-0 flex-1 object-cover', banPreviewPosition())
+                }
                 animate
               />
             )}
@@ -681,74 +778,101 @@ export function PlayerSlot(props: PlayerSlotProps) {
       {/* Empty state icon */}
       <Show when={!hasCivBlitzDisplay() && !filled() && !hasReveal() && !hasPreview() && !hasBanPreview()}>
         <div class="flex flex-1 flex-col items-center justify-center">
-          <div class={cn(
-            isHiddenDraftComplete() ? 'i-ph-question-bold text-4xl' : 'i-ph-user-bold text-3xl',
-            isActive() ? (accent() === 'red' ? 'text-danger/80' : 'text-accent/80') : 'text-fg-muted/40',
-          )}
+          <div
+            class={cn(
+              isHiddenDraftComplete() ? 'i-ph-question-bold text-4xl' : 'i-ph-user-bold text-3xl',
+              isActive() ? (accent() === 'red' ? 'text-danger/80' : 'text-accent/80') : 'text-fg-muted/40',
+            )}
           />
         </div>
       </Show>
 
       {/* Bottom gradient overlay */}
-      <div class={cn(
-        'absolute inset-x-0 bottom-0 px-2 pb-2 pt-8 z-20',
-        filled() || hasCivBlitzDisplay() || hasReveal() || hasPreview() || hasBanPreview() ? 'bg-gradient-to-t from-black/80 to-transparent' : 'bg-gradient-to-t from-bg/40 to-transparent',
-      )}
+      <div
+        class={cn(
+          'px-2 pb-2 z-20',
+          useBanIcons() ? 'shrink-0' : 'absolute inset-x-0 bottom-0 pt-8',
+          filled() || hasCivBlitzDisplay() || hasReveal() || hasPreview() || hasBanPreview()
+            ? 'bg-gradient-to-t from-black/80 to-transparent'
+            : 'bg-gradient-to-t from-bg/40 to-transparent',
+        )}
       >
         {/* Leader name (when picked) */}
         <Show when={displayLeaderKey()} keyed>
-          {(_key) => {
-            const l = displayLeader()
-            return l
-              ? (
-                  <div class="mb-1">
-                    <div class={cn('text-base leading-tight font-semibold truncate', filled() || hasReveal() ? 'text-fg' : 'text-fg/72')}>
-                      {l.name}
-                    </div>
-                    <div class={cn('text-sm leading-tight truncate', filled() || hasReveal() ? 'text-fg-muted/80' : 'text-fg-muted/65')}>
-                      {l.civilization}
-                    </div>
+          {_key => (
+            <Show when={displayLeader()}>
+              {l => (
+                <div class="mb-1">
+                  <div
+                    class={cn(
+                      'text-base leading-tight font-semibold truncate',
+                      filled() || hasReveal() ? 'text-fg' : 'text-fg/72',
+                    )}
+                  >
+                    {l().name}
                   </div>
-                )
-              : null
-          }}
+                  <div
+                    class={cn(
+                      'text-sm leading-tight truncate',
+                      filled() || hasReveal() ? 'text-fg-muted/80' : 'text-fg-muted/65',
+                    )}
+                  >
+                    {l().civilization}
+                  </div>
+                </div>
+              )}
+            </Show>
+          )}
         </Show>
 
-        {/* Discord name and avatar */}
+        {/* Discord name and avatar with the season card on hover */}
         <Show when={seatPlayerId()} keyed>
-          {(_playerId) => {
-            const s = seat()
-            return s
-              ? (
-                  <div class={cn(
-                    'flex items-center gap-2',
-                    isActive() ? (accent() === 'red' ? 'text-danger' : 'text-accent') : 'text-fg-muted',
-                    filled() && !isActive() && 'text-fg-muted/60',
-                  )}
-                  >
-                    <Show when={seatAvatarUrl()} keyed>
-                      {url => (
-                        <img
-                          src={url}
-                          alt=""
-                          class="rounded-full shrink-0 h-5 w-5 object-cover"
-                        />
-                      )}
-                    </Show>
-                    <span class="text-sm leading-tight truncate">{s.displayName}</span>
-                  </div>
-                )
-              : null
-          }}
+          {playerId => (
+            <HoverPopover
+              enabled={scout().kind === 'card' || scout().kind === 'empty'}
+              side="top"
+              anchorClass="w-full flex-col"
+              content={() => (
+                <ScoutingCard
+                  player={{ playerId, displayName: seat()?.displayName ?? '', avatarUrl: seatAvatarUrl() }}
+                  view={scout()}
+                  rankColor={scoutRankColor()}
+                  plain
+                />
+              )}
+            >
+              <VoiceSpeakingIdentity
+                playerId={seatPlayerId()}
+                sessionId={state()?.matchId}
+                class={cn(
+                  'flex items-center gap-2 min-w-0',
+                  isActive() ? (accent() === 'red' ? 'text-danger' : 'text-accent') : 'text-fg-muted',
+                  filled() && !isActive() && 'text-fg-muted/60',
+                )}
+              >
+                <Show when={seatAvatarUrl()} keyed>
+                  {url => <img src={url} alt="" class="rounded-full shrink-0 h-5 w-5 object-cover" />}
+                </Show>
+                <span class="text-sm leading-tight truncate">{seat()?.displayName}</span>
+              </VoiceSpeakingIdentity>
+            </HoverPopover>
+          )}
         </Show>
       </div>
 
       {/* Pick order label at top-left */}
       <div class="left-1.5 top-1.5 absolute z-20">
-        <span class={cn(
-          'text-[10px] font-bold tracking-wide uppercase',
-          isActive() ? (accent() === 'red' ? 'text-danger' : 'text-accent') : (filled() ? 'text-white/80 drop-shadow-md' : 'text-fg-muted/50'),
-        )}
+        <span
+          class={cn(
+            'text-[10px] font-bold tracking-wide uppercase',
+            isActive()
+              ? accent() === 'red'
+                ? 'text-danger'
+                : 'text-accent'
+              : filled()
+                ? 'text-white/80 drop-shadow-md'
+                : 'text-fg-muted/50',
+          )}
         >
           {props.displayNumber ?? props.seatIndex + 1}
         </span>
@@ -756,7 +880,12 @@ export function PlayerSlot(props: PlayerSlotProps) {
 
       {/* Map vote overlay — hides the slot contents during the MAP phase */}
       <Show when={isMapVotePhase()}>
-        <MapVoteSlotOverlay seatIndex={props.seatIndex} compact={props.compact} />
+        <MapVoteSlotOverlay
+          seatIndex={props.seatIndex}
+          compact={props.compact}
+          preview={mapPreview()}
+          horizontal={previewHorizontal()}
+        />
       </Show>
     </div>
   )
@@ -774,19 +903,22 @@ function CivBlitzSlotTile(props: {
   const imageUrl = () => props.component?.iconUrl ?? props.component?.portraitUrl ?? null
   const hasIcon = () => props.component?.iconUrl != null
   const isCivilizationIcon = () => props.category === 'civilizationAbility' && hasIcon()
-  const imageFrameClass = () => cn(
-    'aspect-square',
-    hasIcon()
-      ? (props.compact ? 'w-[58%]' : 'w-[66%]')
-      : (props.compact ? 'w-[58%]' : 'w-[66%]'),
-    isCivilizationIcon() || !hasIcon() ? 'rounded-full' : 'rounded-md',
-    !hasIcon() && 'bg-bg-subtle/45',
-  )
-  const imageClass = () => hasIcon()
-    ? cn('object-contain', isCivilizationIcon() && 'rounded-full')
-    : 'object-cover'
+  const imageFrameClass = () =>
+    cn(
+      'aspect-square',
+      hasIcon() ? (props.compact ? 'w-[58%]' : 'w-[66%]') : props.compact ? 'w-[58%]' : 'w-[66%]',
+      isCivilizationIcon() || !hasIcon() ? 'rounded-full' : 'rounded-md',
+      !hasIcon() && 'bg-bg-subtle/45',
+    )
+  const imageClass = () => (hasIcon() ? cn('object-contain', isCivilizationIcon() && 'rounded-full') : 'object-cover')
   return (
-    <div class={cn('relative min-h-0 min-w-0 box-border bg-bg overflow-hidden', props.conflict && 'opacity-80 saturate-90', props.muted && 'opacity-50 saturate-85')}>
+    <div
+      class={cn(
+        'relative min-h-0 min-w-0 box-border bg-bg overflow-hidden',
+        props.conflict && 'opacity-80 saturate-90',
+        props.muted && 'opacity-50 saturate-85',
+      )}
+    >
       <div class="absolute inset-0 flex flex-col items-center justify-center px-2 pb-2 pt-4">
         <Show when={props.component}>
           {component => (
@@ -799,11 +931,11 @@ function CivBlitzSlotTile(props: {
           <Show
             when={imageUrl()}
             keyed
-            fallback={(
+            fallback={
               <div class="absolute inset-0 flex items-center justify-center">
                 <span class={cn('text-3xl text-fg-muted/45', CIV_BLITZ_SLOT_ICONS[props.category])} />
               </div>
-            )}
+            }
           >
             {url => (
               <SlotPortraitImage
@@ -825,11 +957,67 @@ function CivBlitzSlotTile(props: {
 
 function getCivBlitzSourceLeaderName(component: CivBlitzComponent | null): string | null {
   if (!component) return null
-  try { return getLeader(component.sourceLeaderId, draftStore.leaderDataVersion).name }
-  catch { return null }
+  try {
+    return getLeader(component.sourceLeaderId, draftStore.leaderDataVersion).name
+  } catch {
+    return null
+  }
 }
 
-function MapVoteSlotOverlay(props: { seatIndex: number, compact?: boolean }) {
+function MapVoteCaption(props: {
+  map: MapScriptOption
+  compact?: boolean
+  winner?: boolean
+  position?: { name: string; won?: boolean } | null
+}) {
+  return (
+    <>
+      <span
+        class={cn(
+          'map-vote-title mx-auto max-w-full w-fit shrink-0 font-semibold leading-tight text-center',
+          props.winner ? 'text-accent' : 'text-fg/90',
+        )}
+        style={{ 'font-size': props.compact ? '10px' : 'var(--map-vote-title-size, 13px)' }}
+      >
+        {props.map.name}
+      </span>
+      <Show when={props.map.hint}>
+        {label => (
+          <span
+            class={cn(
+              'map-vote-hint mx-auto max-w-full shrink-0 text-center font-semibold leading-none',
+              props.winner ? 'text-accent/80' : 'text-fg-muted/70',
+            )}
+            style={{ 'font-size': props.compact ? '9px' : 'var(--map-vote-detail-size, 11px)' }}
+          >
+            {label()}
+          </span>
+        )}
+      </Show>
+      <Show when={props.position}>
+        {position => (
+          <span
+            data-testid={position().won == null ? 'map-vote-preview-position' : 'map-vote-reveal-position'}
+            class={cn(
+              'map-vote-position-pill max-w-full shrink-0 rounded-full border px-2 py-0.5 font-semibold leading-tight',
+              position().won ? 'border-accent/40 bg-accent/15 text-accent' : 'border-border text-fg-muted/80',
+            )}
+            style={{ 'font-size': props.compact ? '10px' : 'var(--map-vote-detail-size, 11px)' }}
+          >
+            {position().name}
+          </span>
+        )}
+      </Show>
+    </>
+  )
+}
+
+function MapVoteSlotOverlay(props: {
+  seatIndex: number
+  compact?: boolean
+  preview: MapVotePick[]
+  horizontal: boolean
+}) {
   const state = () => draftStore.state
   const seat = () => state()?.seats[props.seatIndex]
   const seatAvatarUrl = () => seat()?.avatarUrl ?? null
@@ -840,41 +1028,31 @@ function MapVoteSlotOverlay(props: { seatIndex: number, compact?: boolean }) {
 
   const isVoting = () => mapVotePhase() === 'voting'
   const isRevealing = () => mapVotePhase() === 'reveal'
-  const vote = () => isRevealing() ? getSeatMapVote(props.seatIndex) : null
+  const vote = () => (isRevealing() ? getSeatMapVote(props.seatIndex) : null)
   const mapVoteResult = () => draftStore.mapVote.result
-  const winningMapCandidate = () => getMapVoteMapIdForResult(mapVoteWinningTypeCandidate(), mapVoteWinningScriptCandidate())
-  const selectedMaps = () => normalizeMapVoteSelection(vote()).maps
-  const isWinningMap = () => {
-    const winningMap = winningMapCandidate()
-    return winningMap != null && selectedMaps().includes(winningMap)
-  }
-  const hasMapVote = () => selectedMaps().length > 0
-  const isWinningBallot = () => {
-    if (!isRevealing()) return false
-    if (!hasMapVote()) return false
-    return isWinningMap()
+  const selectedMaps = createMemo(() => normalizeMapVoteSelection(vote(), currentMode()).maps)
+  const winningPick = () => selectedMaps().find(pick => pick.map === mapVoteWinningScriptCandidate())
+  const isWinningBallot = () => winningPick() != null
+  const positionVote = () => {
+    const pick = winningPick()
+    if (!pick || getMapVotePositions(pick.map, currentMode()).length < 2) return null
+    return { name: MAP_TYPE_BY_ID[pick.position].name, won: pick.position === mapVoteResult()?.mapType }
   }
 
   const isConfirmedSeat = () => isVoting() && isSeatMapVoteConfirmed(props.seatIndex)
   const showVotingGlow = () => isVoting() && !isConfirmedSeat()
   const displayedMap = () => {
-    const result = mapVoteResult()
-    const displayedMapId = isWinningBallot()
-      ? getMapVoteMapIdForResult(result?.mapType, result?.mapScript)
-      : selectedMaps()[0] ?? getMapVoteMapIdForResult(result?.mapType, result?.mapScript)
-    if (!displayedMapId) return null
-    const map = MAP_VOTE_MAP_BY_ID[displayedMapId]
-    if (!map) return null
+    const id = isWinningBallot() ? mapVoteResult()?.mapScript : (selectedMaps()[0]?.map ?? mapVoteResult()?.mapScript)
+    if (!id) return null
+    const map = MAP_SCRIPT_BY_ID[id]
     return {
       ...map,
-      label: formatSlotMapLabel(map),
-      subLabel: formatSlotMapSubLabel(map),
-      imageAlt: formatSlotMapImageAlt(map),
+      imageAlt: map.hint ? `${map.name} ${map.hint}` : map.name,
       imageSrc: map.imageUrl ? (resolveAssetUrl(map.imageUrl) ?? map.imageUrl) : null,
       isRandom: map.id === 'random',
     }
   }
-  const iconClass = () => props.compact ? 'text-3xl' : 'text-5xl'
+  const iconClass = () => (props.compact ? 'text-3xl' : 'text-5xl')
   const winningBallotBackdropStyle = {
     background: [
       'radial-gradient(120% 88% at 50% 30%, rgba(244,220,168,0.08) 0%, rgba(212,176,103,0.04) 34%, rgba(212,176,103,0.01) 58%, transparent 78%)',
@@ -883,13 +1061,13 @@ function MapVoteSlotOverlay(props: { seatIndex: number, compact?: boolean }) {
     ].join(', '),
   }
   const breatheAnimationStyle = createMemo<StableBreatheAnimationStyle>(
-    () => createStableBreatheAnimationStyle({
-      active: showVotingGlow(),
-      endsAt: isVoting() ? draftStore.mapVote.endsAt : null,
-      durationSeconds: MAP_VOTE_VOTING_DURATION_SECONDS,
-      nowMs: draftNow(),
-    }),
-    { key: 'initial', style: {} },
+    () =>
+      createStableBreatheAnimationStyle({
+        active: showVotingGlow(),
+        endsAt: isVoting() ? draftStore.mapVote.endsAt : null,
+        durationSeconds: MAP_VOTE_VOTING_DURATION_SECONDS,
+        nowMs: draftNow(),
+      }),
     { equals: (previous, next) => previous.key === next.key },
   )
 
@@ -899,51 +1077,57 @@ function MapVoteSlotOverlay(props: { seatIndex: number, compact?: boolean }) {
     winnerFlashTimeout = null
   }
 
-  createEffect(() => {
-    const revealEndsAt = mapVoteRevealEndsAt()
-    const isCurrentWinner = revealEndsAt != null && isRevealing() && isWinningBallot()
-
-    clearWinnerFlashTimeout()
-    setShowWinnerFlash(false)
-    if (!isCurrentWinner) {
-      if (!isRevealing()) lastWinnerFlashRevealEndsAt = null
-      return
-    }
-    if (lastWinnerFlashRevealEndsAt === revealEndsAt) return
-
-    const revealStartedAt = revealEndsAt - (MAP_VOTE_REVEAL_DURATION_SECONDS * 1000)
-    const flashRemainingMs = (revealStartedAt + 420) - draftNow()
-    lastWinnerFlashRevealEndsAt = revealEndsAt
-    if (flashRemainingMs <= 0) return
-
-    setShowWinnerFlash(true)
-    winnerFlashTimeout = setTimeout(() => {
+  createEffect(
+    () => ({
+      revealEndsAt: mapVoteRevealEndsAt(),
+      revealing: isRevealing(),
+      winner: isWinningBallot(),
+      now: draftNow(),
+    }),
+    ({ revealEndsAt, revealing, winner, now }) => {
+      const isCurrentWinner = revealEndsAt != null && revealing && winner
+      clearWinnerFlashTimeout()
       setShowWinnerFlash(false)
-      winnerFlashTimeout = null
-    }, flashRemainingMs)
-  })
+      if (!isCurrentWinner) {
+        if (!revealing) lastWinnerFlashRevealEndsAt = null
+        return
+      }
+      if (lastWinnerFlashRevealEndsAt === revealEndsAt) return
 
-  onCleanup(() => clearWinnerFlashTimeout())
+      const revealStartedAt = revealEndsAt! - MAP_VOTE_REVEAL_DURATION_SECONDS * 1000
+      const flashRemainingMs = revealStartedAt + 420 - now
+      lastWinnerFlashRevealEndsAt = revealEndsAt
+      if (flashRemainingMs <= 0) return
+
+      setShowWinnerFlash(true)
+      winnerFlashTimeout = setTimeout(() => {
+        setShowWinnerFlash(false)
+        winnerFlashTimeout = null
+      }, flashRemainingMs)
+    },
+  )
+
+  onSettled(() => clearWinnerFlashTimeout)
 
   return (
     <div
-      class={cn(
-        'slot-accent-gold inset-0 absolute z-40 flex flex-col overflow-hidden bg-bg-subtle',
-      )}
+      class={[
+        'map-vote-slot slot-accent-gold inset-0 absolute z-40 flex flex-col overflow-hidden bg-bg-subtle',
+        { 'map-vote-reveal': isRevealing() },
+      ]}
     >
       <Show when={isRevealing() && isWinningBallot()}>
-        <div
-          class="pointer-events-none inset-0 absolute z-0"
-          style={winningBallotBackdropStyle}
-        />
+        <div class="pointer-events-none inset-0 absolute z-0" style={winningBallotBackdropStyle} />
       </Show>
 
       <div
-        class="w-6 pointer-events-none inset-y-0 left-0 absolute z-10 from-[var(--slot-glow)] to-transparent bg-gradient-to-r"
-        classList={{
-          'anim-glow-breathe': showVotingGlow(),
-          'opacity-0': !showVotingGlow(),
-        }}
+        class={[
+          'w-6 pointer-events-none inset-y-0 left-0 absolute z-10 from-[var(--slot-glow)] to-transparent bg-gradient-to-r',
+          {
+            'anim-glow-breathe': showVotingGlow(),
+            'opacity-0': !showVotingGlow(),
+          },
+        ]}
         style={{
           ...breatheAnimationStyle().style,
           '-webkit-mask-image': 'linear-gradient(to bottom, transparent, black 15%, black 85%, transparent)',
@@ -951,11 +1135,13 @@ function MapVoteSlotOverlay(props: { seatIndex: number, compact?: boolean }) {
         }}
       />
       <div
-        class="w-6 pointer-events-none inset-y-0 right-0 absolute z-10 from-[var(--slot-glow)] to-transparent bg-gradient-to-l"
-        classList={{
-          'anim-glow-breathe': showVotingGlow(),
-          'opacity-0': !showVotingGlow(),
-        }}
+        class={[
+          'w-6 pointer-events-none inset-y-0 right-0 absolute z-10 from-[var(--slot-glow)] to-transparent bg-gradient-to-l',
+          {
+            'anim-glow-breathe': showVotingGlow(),
+            'opacity-0': !showVotingGlow(),
+          },
+        ]}
         style={{
           ...breatheAnimationStyle().style,
           '-webkit-mask-image': 'linear-gradient(to bottom, transparent, black 15%, black 85%, transparent)',
@@ -963,11 +1149,13 @@ function MapVoteSlotOverlay(props: { seatIndex: number, compact?: boolean }) {
         }}
       />
       <div
-        class="rounded-full bg-[var(--slot-glow)] h-[2px] pointer-events-none left-1/2 top-2 absolute z-10 -translate-x-1/2"
-        classList={{
-          'anim-bar-breathe': showVotingGlow(),
-          'opacity-0': !showVotingGlow(),
-        }}
+        class={[
+          'rounded-full bg-[var(--slot-glow)] h-[2px] pointer-events-none left-1/2 top-2 absolute z-10 -translate-x-1/2',
+          {
+            'anim-bar-breathe': showVotingGlow(),
+            'opacity-0': !showVotingGlow(),
+          },
+        ]}
         style={breatheAnimationStyle().style}
       />
 
@@ -975,7 +1163,8 @@ function MapVoteSlotOverlay(props: { seatIndex: number, compact?: boolean }) {
         <div
           class="anim-swap-focus-flash pointer-events-none inset-0 absolute z-10"
           style={{
-            background: 'radial-gradient(ellipse at center, rgba(244,220,168,0.24) 0%, rgba(200,170,110,0.14) 48%, rgba(200,170,110,0.05) 100%)',
+            background:
+              'radial-gradient(ellipse at center, rgba(244,220,168,0.24) 0%, rgba(200,170,110,0.14) 48%, rgba(200,170,110,0.05) 100%)',
           }}
         />
       </Show>
@@ -985,21 +1174,64 @@ function MapVoteSlotOverlay(props: { seatIndex: number, compact?: boolean }) {
         <div class="bg-black/30 pointer-events-none inset-0 absolute z-10" />
       </Show>
 
-      <div class={cn(
-        'relative z-20 flex flex-1 flex-col px-3 text-center',
-        isRevealing() ? 'py-3' : 'items-center justify-center py-4',
-      )}
+      <div
+        class={cn(
+          'map-vote-content relative z-20 flex min-h-0 flex-1 flex-col px-3 text-center',
+          isRevealing() ? 'py-3' : 'items-center justify-center py-4',
+        )}
       >
         <Show
           when={isRevealing() && vote()}
-          fallback={(
-            <div class={cn(
-              'i-ph-map-trifold-fill drop-shadow-[0_2px_10px_rgba(0,0,0,0.3)]',
-              isConfirmedSeat() ? 'text-fg-muted/55' : 'text-accent/90',
-              iconClass(),
-            )}
-            />
-          )}
+          fallback={
+            <Show
+              when={props.preview.length}
+              fallback={
+                <div
+                  class={cn(
+                    'i-ph-map-trifold-fill drop-shadow-[0_2px_10px_rgba(0,0,0,0.3)]',
+                    isConfirmedSeat() ? 'text-fg-muted/55' : 'text-accent/90',
+                    iconClass(),
+                  )}
+                />
+              }
+            >
+              <div
+                class={cn(
+                  'map-vote-previews pointer-events-none absolute inset-x-1 top-3 bottom-1',
+                  props.horizontal && 'map-vote-previews-horizontal',
+                )}
+              >
+                <For each={props.preview}>
+                  {pick => {
+                    const map = () => MAP_SCRIPT_BY_ID[pick.map]
+                    const position = () => {
+                      const badge = mapVotePositionBadge(pick.position)
+                      return badge ? { name: badge } : null
+                    }
+                    return (
+                      <div class="map-vote-preview">
+                        <div class="map-vote-icon map-vote-preview-icon">
+                          <Show
+                            when={map().imageUrl}
+                            fallback={<div class="i-ph-dice-five-bold text-accent h-full w-full" />}
+                          >
+                            {url => (
+                              <img src={resolveAssetUrl(url()) ?? url()} alt="" class="h-full w-full object-contain" />
+                            )}
+                          </Show>
+                        </div>
+                        <MapVoteCaption
+                          map={map()}
+                          compact={props.compact || (props.horizontal && props.preview.length > 1)}
+                          position={position()}
+                        />
+                      </div>
+                    )
+                  }}
+                </For>
+              </div>
+            </Show>
+          }
         >
           <div
             data-testid="map-vote-reveal-layout"
@@ -1008,26 +1240,35 @@ function MapVoteSlotOverlay(props: { seatIndex: number, compact?: boolean }) {
               isWinningBallot() ? 'text-fg' : 'text-fg-muted',
             )}
           >
-            <div class="flex flex-1 min-h-0 items-center justify-center">
+            <div class="flex flex-1 max-w-full min-h-0 items-center justify-center">
               <Show
                 when={displayedMap()}
-                fallback={(
-                  <div class={cn(
-                    'i-ph-map-trifold-fill drop-shadow-[0_2px_10px_rgba(0,0,0,0.3)] text-accent/90',
-                    iconClass(),
-                  )}
+                fallback={
+                  <div
+                    class={cn(
+                      'i-ph-map-trifold-fill drop-shadow-[0_2px_10px_rgba(0,0,0,0.3)] text-accent/90',
+                      iconClass(),
+                    )}
                   />
-                )}
+                }
               >
                 {map => (
-                  <div class={cn('flex w-full min-w-0 max-w-full flex-col items-center', props.compact ? 'gap-1.5' : 'gap-2')}>
+                  <div
+                    class={cn(
+                      'map-vote-choice flex w-full min-w-0 max-w-full max-h-full flex-col items-center',
+                      props.compact ? 'gap-1.5' : 'gap-2',
+                    )}
+                  >
                     <div
-                      class={cn('relative aspect-square', props.compact ? 'w-16' : 'w-20')}
+                      class={[
+                        'map-vote-icon relative min-h-0 aspect-square',
+                        { 'map-vote-icon-compact': props.compact },
+                      ]}
                       data-testid={isWinningBallot() ? 'map-vote-reveal-winning-glow' : undefined}
                     >
                       <Show
                         when={map().imageSrc}
-                        fallback={(
+                        fallback={
                           <div class="flex items-center inset-0 justify-center absolute">
                             <span
                               class={cn(
@@ -1037,44 +1278,32 @@ function MapVoteSlotOverlay(props: { seatIndex: number, compact?: boolean }) {
                               )}
                             />
                           </div>
-                        )}
+                        }
                       >
                         {src => (
                           <img
                             src={src()}
                             alt={map().imageAlt}
                             class="h-full w-full inset-0 absolute object-contain"
-                            style={isWinningBallot()
-                              ? {
-                                  filter: 'drop-shadow(0 0 4px rgba(255,233,164,0.16)) drop-shadow(0 0 10px rgba(208,172,98,0.08))',
-                                }
-                              : undefined}
+                            style={
+                              isWinningBallot()
+                                ? {
+                                    filter:
+                                      'drop-shadow(0 0 4px rgba(255,233,164,0.16)) drop-shadow(0 0 10px rgba(208,172,98,0.08))',
+                                  }
+                                : undefined
+                            }
                           />
                         )}
                       </Show>
                     </div>
 
-                    <span class={cn(
-                      'mx-auto max-w-full w-fit font-semibold leading-tight text-center',
-                      props.compact ? 'text-[10px]' : 'text-[13px]',
-                      isWinningBallot() ? 'text-accent' : 'text-fg/90',
-                    )}
-                    >
-                      {map().label}
-                    </span>
-
-                    <Show when={map().subLabel}>
-                      {label => (
-                        <span class={cn(
-                          'mx-auto max-w-full truncate text-center font-semibold leading-none',
-                          props.compact ? 'text-[9px]' : 'text-[11px]',
-                          isWinningBallot() ? 'text-accent/80' : 'text-fg-muted/70',
-                        )}
-                        >
-                          {label()}
-                        </span>
-                      )}
-                    </Show>
+                    <MapVoteCaption
+                      map={map()}
+                      compact={props.compact}
+                      winner={isWinningBallot()}
+                      position={positionVote()}
+                    />
                   </div>
                 )}
               </Show>
@@ -1085,47 +1314,29 @@ function MapVoteSlotOverlay(props: { seatIndex: number, compact?: boolean }) {
 
       {/* Name row at the bottom */}
       <Show when={seatPlayerId()} keyed>
-        {(_playerId) => {
-          const s = seat()
-          return s
-            ? (
-                <div class={cn(
-                  'relative z-20 flex items-center gap-2 px-2 pb-2 pt-6',
-                  'bg-gradient-to-t from-black/70 to-transparent',
-                )}
-                >
-                  <Show when={seatAvatarUrl()} keyed>
-                    {url => (
-                      <img
-                        src={url}
-                        alt=""
-                        class="rounded-full shrink-0 h-5 w-5 object-cover"
-                      />
-                    )}
-                  </Show>
-                  <span class="text-sm text-fg-muted leading-tight truncate">
-                    {s.displayName}
-                  </span>
-                </div>
-              )
-            : null
-        }}
+        {_playerId => (
+          <div
+            class={cn(
+              'map-vote-name relative z-20 flex shrink-0 items-center gap-2 px-2 pb-2',
+              props.preview.length ? 'pt-1' : 'pt-6',
+              'bg-gradient-to-t from-black/70 to-transparent',
+            )}
+          >
+            <VoiceSpeakingIdentity
+              playerId={seatPlayerId()}
+              sessionId={state()?.matchId}
+              class="flex gap-2 min-w-0 items-center"
+            >
+              <Show when={seatAvatarUrl()} keyed>
+                {url => <img src={url} alt="" class="rounded-full shrink-0 h-5 w-5 object-cover" />}
+              </Show>
+              <span class="text-sm text-fg-muted leading-tight truncate">{seat()?.displayName}</span>
+            </VoiceSpeakingIdentity>
+          </div>
+        )}
       </Show>
     </div>
   )
-}
-
-function formatSlotMapLabel(map: MapVoteMapOption): string {
-  return map.name
-}
-
-function formatSlotMapSubLabel(map: MapVoteMapOption): string {
-  return [map.badgeLeft, map.badgeRight].filter(Boolean).join(' ')
-}
-
-function formatSlotMapImageAlt(map: MapVoteMapOption): string {
-  const subLabel = formatSlotMapSubLabel(map)
-  return subLabel ? `${map.name} ${subLabel}` : map.name
 }
 
 interface StableBreatheAnimationStyle {
@@ -1133,12 +1344,17 @@ interface StableBreatheAnimationStyle {
   style: { 'animation-delay'?: string }
 }
 
-function createStableBreatheAnimationStyle(props: { active: boolean, endsAt: number | null, durationSeconds: number, nowMs: number }): StableBreatheAnimationStyle {
-  if (!props.active || props.endsAt == null || props.durationSeconds <= 0) return { key: 'inactive', style: {} }
+function createStableBreatheAnimationStyle(input: {
+  active: boolean
+  endsAt: number | null
+  durationSeconds: number
+  nowMs: number
+}): StableBreatheAnimationStyle {
+  if (!input.active || input.endsAt == null || input.durationSeconds <= 0) return { key: 'inactive', style: {} }
 
-  const key = `${props.endsAt}:${props.durationSeconds}`
-  const phaseStartedAt = props.endsAt - (props.durationSeconds * 1000)
-  const phaseElapsedMs = Math.max(0, props.nowMs - phaseStartedAt)
+  const key = `${input.endsAt}:${input.durationSeconds}`
+  const phaseStartedAt = input.endsAt - input.durationSeconds * 1000
+  const phaseElapsedMs = Math.max(0, input.nowMs - phaseStartedAt)
   const animationDelayMs = -(phaseElapsedMs % SLOT_BREATHE_CYCLE_MS)
 
   return {

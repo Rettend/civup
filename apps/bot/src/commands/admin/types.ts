@@ -1,12 +1,14 @@
 export interface AdminVar {
   name?: string
   season_number?: string
-  soft_reset?: string
+  starts_at?: string
+  reset_factor?: string
   key?: string
   value?: string
   player?: string
   mode?: string
   target?: string
+  category?: string
   role?: string
   csv?: string
   min_games?: string

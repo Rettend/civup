@@ -1,7 +1,11 @@
 import type { RankedRoleMaintenanceResult } from '../../src/maintenance/ranked-role-maintenance.ts'
 import { describe, expect, test } from 'bun:test'
-import { cron_leaderboards, cron_ranked_roles } from '../../src/cron/cleanup.ts'
-import { requestCivBlitzModArchive, requestLeaderboardMaintenance, requestRankedRoleMaintenance } from '../../src/maintenance/maintenance-client.ts'
+import { cron_leaderboards } from '../../src/cron/cleanup.ts'
+import {
+  requestCivBlitzModArchive,
+  requestLeaderboardMaintenance,
+  requestRankedRoleMaintenance,
+} from '../../src/maintenance/maintenance-client.ts'
 
 describe('maintenance client', () => {
   test('routes ranked role work through the global maintenance object', async () => {
@@ -14,6 +18,10 @@ describe('maintenance client', () => {
       attemptedDiscordChanges: 1,
       appliedDiscordChanges: 1,
       pendingDiscordChanges: 0,
+      oldestPendingAt: null,
+      pendingDivisionCalculations: 0,
+      pendingDivisionProjections: 0,
+      blockedGuilds: [],
       elapsedMs: 12,
     }
     const namespace = {
@@ -44,6 +52,11 @@ describe('maintenance client', () => {
 
   test('routes leaderboard cron work through the global maintenance object', async () => {
     const paths: string[] = []
+    // The drain is asked again while it reports more work, and stops once the queue is empty.
+    const drains = [
+      { processed: 25, more: true },
+      { processed: 3, more: false },
+    ]
     const namespace = {
       idFromName(name: string) {
         expect(name).toBe('global')
@@ -52,8 +65,9 @@ describe('maintenance client', () => {
       get() {
         return {
           async fetch(input: RequestInfo | URL) {
-            paths.push(new URL(input instanceof Request ? input.url : input.toString()).pathname)
-            return Response.json({ refreshed: true })
+            const path = new URL(input instanceof Request ? input.url : input.toString()).pathname
+            paths.push(path)
+            return Response.json(path === '/player-summaries/drain' ? drains.shift() : { refreshed: true })
           },
         }
       },
@@ -62,7 +76,12 @@ describe('maintenance client', () => {
     await expect(requestLeaderboardMaintenance(namespace)).resolves.toEqual({ refreshed: true })
     await cron_leaderboards.handler({ env: { MaintenanceDO: namespace } } as any)
 
-    expect(paths).toEqual(['/leaderboards/refresh', '/leaderboards/refresh'])
+    expect(paths).toEqual([
+      '/leaderboards/refresh',
+      '/leaderboards/refresh',
+      '/player-summaries/drain',
+      '/player-summaries/drain',
+    ])
   })
 
   test('routes CivBlitz generation through a per-match maintenance object', async () => {
@@ -77,7 +96,7 @@ describe('maintenance client', () => {
         return {
           async fetch(request: Request) {
             capturedRequest = request
-            return new Response(new Uint8Array([0x50, 0x4B]), { headers: { 'Content-Type': 'application/zip' } })
+            return new Response(new Uint8Array([0x50, 0x4b]), { headers: { 'Content-Type': 'application/zip' } })
           },
         }
       },
@@ -97,7 +116,7 @@ describe('maintenance client', () => {
     expect(response.headers.get('Content-Type')).toBe('application/zip')
   })
 
-  test('uses one trigger for the daily sync and ten retries', async () => {
+  test('routes hourly work and keeps the manual maintenance actions', async () => {
     const actions: string[] = []
     const namespace = {
       idFromName() {
@@ -106,7 +125,8 @@ describe('maintenance client', () => {
       get() {
         return {
           async fetch(input: RequestInfo | URL) {
-            const action = new URL(input instanceof Request ? input.url : input.toString()).pathname.split('/').at(-1) ?? ''
+            const action =
+              new URL(input instanceof Request ? input.url : input.toString()).pathname.split('/').at(-1) ?? ''
             actions.push(action)
             return Response.json({
               action,
@@ -115,6 +135,10 @@ describe('maintenance client', () => {
               attemptedDiscordChanges: 0,
               appliedDiscordChanges: 0,
               pendingDiscordChanges: 0,
+              oldestPendingAt: null,
+              pendingDivisionCalculations: 0,
+              pendingDivisionProjections: 0,
+              blockedGuilds: [],
               elapsedMs: 0,
             })
           },
@@ -122,16 +146,10 @@ describe('maintenance client', () => {
       },
     } as unknown as DurableObjectNamespace
 
-    expect(cron_ranked_roles.cron).toBe('0 0,2,4,6,8,10,12,14,16,18,20 * * *')
-    await cron_ranked_roles.handler({
-      env: { MaintenanceDO: namespace },
-      interaction: { scheduledTime: Date.UTC(2026, 6, 16, 0) },
-    } as any)
-    await cron_ranked_roles.handler({
-      env: { MaintenanceDO: namespace },
-      interaction: { scheduledTime: Date.UTC(2026, 6, 16, 2) },
-    } as any)
+    await requestRankedRoleMaintenance(namespace, 'hourly')
+    await requestRankedRoleMaintenance(namespace, 'sync')
+    await requestRankedRoleMaintenance(namespace, 'apply-pending')
 
-    expect(actions).toEqual(['sync', 'apply-pending'])
+    expect(actions).toEqual(['hourly', 'sync', 'apply-pending'])
   })
 })

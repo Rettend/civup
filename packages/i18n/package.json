@@ -1,0 +1,18 @@
+{
+  "name": "@civup/i18n",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./messages": "./src/generated/messages/_index.js",
+    "./messages/*": "./src/generated/messages/*.js"
+  },
+  "scripts": {
+    "compile": "bun ./compile.ts"
+  },
+  "devDependencies": {
+    "@inlang/paraglide-js": "3.1.0"
+  },
+  "packageManager": "bun@1.4.4"
+}

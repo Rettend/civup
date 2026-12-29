@@ -1,0 +1,49 @@
+.ban-icon-grid {
+  container-type: size;
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-content: space-evenly;
+  justify-content: space-evenly;
+  gap: 4px;
+  padding: 16px 8px 4px;
+}
+
+.ban-icon-grid > img {
+  /* Fit the larger of a single line and a two-line layout along the longer axis. */
+  --one-line: min(100cqmin, (100cqmax - 12px) / 4);
+  --two-lines: calc((100cqmin - 4px) / 2);
+  width: round(down, max(var(--one-line), var(--two-lines)), 1px);
+  aspect-ratio: 1;
+  object-fit: contain;
+}
+
+.ban-icon-grid:has(> :nth-child(5)) > img {
+  --one-line: min(100cqmin, (100cqmax - 16px) / 5);
+  --two-lines: min((100cqmin - 4px) / 2, (100cqmax - 8px) / 3);
+}
+
+/* Six follow five's shape: one line where five is one line, otherwise five's rows with the last one filled. */
+.ban-icon-grid:has(> :nth-child(6)) > img {
+  --one-line: 0px;
+}
+
+@container (aspect-ratio >= 5/2) or (aspect-ratio <= 2/5) {
+  .ban-icon-grid:has(> :nth-child(6)) > img {
+    --one-line: min(100cqmin, (100cqmax - 20px) / 6);
+    --two-lines: 0px;
+  }
+}
+
+/* Balance the two rows when an extra icon would otherwise fit in the first. */
+@container (1/1 < aspect-ratio < 2/1) {
+  .ban-icon-grid:has(> :last-child:nth-child(4)) > img {
+    margin-inline: calc((100cqw - 100cqh) / 4);
+  }
+}
+
+@container (3/2 < aspect-ratio < 5/2) {
+  .ban-icon-grid:has(> :nth-child(5)) > img {
+    margin-inline: max(0px, (100cqw - 1.5 * 100cqh - 2px) / 6);
+  }
+}
