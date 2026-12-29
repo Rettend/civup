@@ -11,6 +11,7 @@ import {
   parseAutosaveZipIndexFromReader,
   parseZipEntries,
   readZipEntryDataFromReader,
+  ZipReadBudget,
 } from './zip-index.ts'
 
 describe('bounded zip metadata reads', () => {
@@ -64,6 +65,81 @@ describe('bounded zip metadata reads', () => {
     const reads: Array<{ offset: number; length: number }> = []
     await expect(parseAutosaveZipIndexFromReader(createReader(bytes, reads))).rejects.toThrow(error)
     expect(reads).toHaveLength(2)
+  })
+
+  test('stops indexing on the first save that expands past its declared length', async () => {
+    const bytes = zipSync({
+      'turn1.Civ6Save': saveHeader(1),
+      'turn2.Civ6Save': saveHeader(2),
+    })
+    const [first, second] = parseZipEntries(bytes)
+    const directory = new DataView(bytes.buffer, bytes.byteOffset).getUint32(bytes.length - 6, true)
+    for (const size of [0, 1]) {
+      writeUint32(bytes, first!.localHeaderOffset + 22, size)
+      writeUint32(bytes, directory + 24, size)
+      const error = 'Inflated zip entry exceeds its declared uncompressed size'
+      expect(() => parseAutosaveZipIndex(bytes)).toThrow(error)
+      const reads: Array<{ offset: number; length: number }> = []
+      await expect(parseAutosaveZipIndexFromReader(createReader(bytes, reads))).rejects.toThrow(error)
+      expect(reads.some(read => read.offset === second!.localHeaderOffset)).toBe(false)
+    }
+  })
+
+  test('charges stored and deflated output across indexing and reading the latest save', async () => {
+    const bytes = zipSync({
+      'turn1.Civ6Save': [saveHeader(1), { level: 0 }],
+      'turn2.Civ6Save': saveHeader(2),
+    })
+    for (const remaining of [127, 128, 192]) {
+      const budget = new ZipReadBudget()
+      budget.consume(MAX_AUTOSAVE_ZIP_UNCOMPRESSED_BYTES - remaining)
+      const reader = { ...createReader(bytes), budget }
+      const result = parseAutosaveZipIndexFromReader(reader, { includeEntries: true })
+      if (remaining < 128) {
+        await expect(result).rejects.toThrow('Zip uncompressed size exceeds')
+        continue
+      }
+      const latest = (await result).saveEntries!.at(-1)!
+      const data = readZipEntryDataFromReader(reader, latest)
+      if (remaining === 128) await expect(data).rejects.toThrow('Zip uncompressed size exceeds')
+      else expect(await data).toEqual(saveHeader(2))
+    }
+  })
+
+  test('continues past the prefix without charging its output twice', async () => {
+    const save = new Uint8Array(300_000)
+    save.set(saveHeader(0).subarray(0, 4))
+    save.set(saveHeader(12), 290_000)
+    const bytes = zipSync({ 'save.Civ6Save': save })
+    const budget = new ZipReadBudget()
+    budget.consume(MAX_AUTOSAVE_ZIP_UNCOMPRESSED_BYTES - save.length)
+    const index = await parseAutosaveZipIndexFromReader({ ...createReader(bytes), budget })
+    expect(index.maxTurn).toBe(12)
+    expect(index).toEqual(parseAutosaveZipIndex(bytes))
+  })
+
+  test('rejects a stored entry longer than its recorded size', async () => {
+    const bytes = zipSync({ 'save.Civ6Save': saveHeader(4) }, { level: 0 })
+    const directory = new DataView(bytes.buffer, bytes.byteOffset).getUint32(bytes.length - 6, true)
+    writeUint32(bytes, directory + 24, 1)
+    expect(() => parseAutosaveZipIndex(bytes)).toThrow('Stored zip entry')
+    await expect(parseAutosaveZipIndexFromReader(createReader(bytes))).rejects.toThrow('Stored zip entry')
+  })
+
+  test('checks local headers and data against neighboring entries and the directory', async () => {
+    const original = zipSync({ 'notes.txt': Uint8Array.of(1), 'turn.Civ6Save': saveHeader(8) })
+    const directory = new DataView(original.buffer, original.byteOffset).getUint32(original.length - 6, true)
+    const second = directory + 46 + 'notes.txt'.length
+    for (const change of [
+      (bytes: Uint8Array) => writeUint32(bytes, second + 42, 0),
+      (bytes: Uint8Array) => writeUint16(bytes, 28, 1),
+      (bytes: Uint8Array) => writeUint32(bytes, second + 20, 1000),
+    ]) {
+      const bytes = original.slice()
+      change(bytes)
+      expect(() => parseZipEntries(bytes)).toThrow('overlap')
+      await expect(parseAutosaveZipIndexFromReader(createReader(bytes))).rejects.toThrow('overlap')
+    }
   })
 
   test('rejects an oversized declared save before reading compressed data', async () => {

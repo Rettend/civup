@@ -1,9 +1,10 @@
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { freemem } from 'node:os'
 import { relative, resolve } from 'node:path'
 import { assertReleaseGameData } from '../../../config/game-data'
 import { manifest, names, requireTarget, sha256, updates, validateFiles, versionParts } from './release-files'
 import { github, publishDesktop, sourceTree } from './release-github'
-import { releasePrivacy, verifyAnalyzerRuntime } from './release-privacy'
+import { releasePrivacy } from './release-privacy'
 import { prepareTauri } from './tauri'
 
 const desktop = resolve(import.meta.dirname, '..')
@@ -38,8 +39,9 @@ export async function customizeInstaller(source: string) {
   \${EndIf}
   Call un.LockFiles
   Call un.RecoverFiles
-  IfErrors 0 +2
-  Abort
+  \${If} \${Errors}
+    !insertmacro RecoveryFailed
+  \${EndIf}
   \${If} $UpdateMode <> 1
     ExecWait '"$INSTDIR\\\${MAINBINARYNAME}.exe" --uninstall-integrations' $0
     ClearErrors
@@ -48,6 +50,11 @@ export async function customizeInstaller(source: string) {
     .replace(
       '  ; Copy main executable\n  File',
       `  Call BeginReplacement
+  ClearErrors
+  InitPluginsDir
+  SetOutPath "\${Staged}"
+  IfErrors 0 +2
+  Abort
   SetOverwrite try
   ClearErrors
   ; Copy main executable
@@ -58,17 +65,17 @@ export async function customizeInstaller(source: string) {
       `  SetOverwrite on
   IfErrors 0 +2
   Abort
+  WriteUninstaller "\${Staged}\\uninstall.exe"
+  IfErrors 0 +2
+  Abort
+  SetOutPath $INSTDIR
+  IfErrors 0 +2
+  Abort
+  Call ReplaceFiles
   ; Create file associations`,
     )
-    .replace('  ; Create uninstaller', '  ; Create uninstaller\n  ClearErrors')
-    .replace(
-      '  ; Save $INSTDIR in registry',
-      `  IfErrors 0 +2
-  Abort
-  Call CommitReplacement
-  ; Save $INSTDIR in registry`,
-    )
-    .replace('Function .onInstSuccess', 'Function .onInstSuccess\n  Call ResumeUpdate')
+    .replace('  ; Create uninstaller\n  WriteUninstaller "$INSTDIR\\uninstall.exe"', '')
+    .replace('Function .onInstSuccess', 'Function .onInstSuccess\n  Call CommitReplacement\n  Call ResumeUpdate')
     .replace(/  ; Removes the Autostart entry[^]*?(?=  ; Delete app data if)/, '')
     .replace(/Var DeleteAppDataCheckbox[^]*?(?=!define MUI_PAGE_CUSTOMFUNCTION_PRE un.SkipIfPassive)/, '')
     .replace(
@@ -97,7 +104,9 @@ Function .onInit
     throw new Error('Unsafe uninstall template.')
   if (
     !template.includes('Call BeginReplacement') ||
+    !template.includes('Call ReplaceFiles') ||
     !template.includes('Call CommitReplacement') ||
+    template.includes('WriteUninstaller "$INSTDIR') ||
     !template.includes('SetOverwrite try')
   )
     throw new Error('Missing installer rollback steps.')
@@ -108,6 +117,10 @@ function capture(args: string[]) {
   const child = Bun.spawnSync(args, { cwd: root, windowsHide: true, stdin: 'ignore', stderr: 'inherit' })
   if (!child.success) throw new Error(`${args[0]} ${args[1]} failed.`)
   return child.stdout.toString().trim()
+}
+
+export function cargoJobs(bytes = freemem()) {
+  return String(Math.min(8, Math.max(2, Math.floor(bytes / 1024 ** 3))))
 }
 
 export function preflight() {
@@ -175,16 +188,18 @@ async function build(version: string, dir: string, target: string, secrets: stri
   const n = names(version)
   const key = resolve(secrets, 'desktop-updater.key')
   if ((await readFile(`${key}.pub`, 'utf8')).trim() !== updates.publicKey) throw new Error('Wrong updater key.')
-  verifyAnalyzerRuntime(await readFile(process.execPath))
-  const privacy = await releasePrivacy(root, secrets, target)
+  if (Bun.version !== '1.4.4') throw new Error('Build releases with Bun 1.4.4.')
+  const privacy = await releasePrivacy(root, secrets)
+  for (const value of Object.values(n)) privacy.checkText(value)
   const cargo = resolve(output, 'target')
   const env = {
     ...process.env,
     CARGO_ENCODED_RUSTFLAGS: privacy.rustflags,
     CARGO_TARGET_DIR: cargo,
     CARGO_BUILD_BUILD_DIR: resolve(output, 'build'),
-    CARGO_BUILD_JOBS: '2',
+    CARGO_BUILD_JOBS: cargoJobs(),
   }
+  console.warn('Cargo jobs:', env.CARGO_BUILD_JOBS)
   const prepared = await prepareTauri(['build', '--ci', '--no-bundle'], env)
   const config = JSON.parse(prepared.args.at(-1)!)
   requireTarget(target, config.plugins.civup.target)
@@ -231,12 +246,11 @@ async function build(version: string, dir: string, target: string, secrets: stri
     ],
     env,
   )
-  await privacy.checkAnalyzer(analyzer)
+  await privacy.check(analyzer)
   for (const name of Object.values(prepared.appFiles.files)) await privacy.check(resolve(output, name))
-  preflight()
   await run(['x', '--no-install', 'tauri', 'build', '--no-bundle', '--ci', ...overlay], env)
   const binary = resolve(cargo, 'release/civup-desktop.exe')
-  await privacy.check(binary)
+  await privacy.check(binary, config.plugins.civup.serviceOrigin)
   const bytes = await readFile(binary)
   if (
     !bytes.includes(config.plugins.civup.serviceOrigin) ||
@@ -248,14 +262,13 @@ async function build(version: string, dir: string, target: string, secrets: stri
   const exe = resolve(bundle, n.exe)
   if (await Bun.file(exe).exists())
     throw new Error('Move the previous installer out of the bundle folder before rebuilding this version.')
-  preflight()
   await run(['x', '--no-install', 'tauri', 'bundle', '--ci', '--bundles', 'nsis', ...overlay], {
     ...env,
     TAURI_SIGNING_PRIVATE_KEY: key,
     TAURI_SIGNING_PRIVATE_KEY_PASSWORD: (await readFile(`${key}.password`, 'utf8')).trim(),
   })
   const signature = (await readFile(`${exe}.sig`, 'utf8')).trim()
-  await privacy.check(exe)
+  await privacy.check(exe, config.plugins.civup.serviceOrigin)
   const installer = await readFile(exe)
   if (installer.length > 256 * 1024 * 1024) throw new Error('Installer exceeds the desktop download limit.')
   const digest = sha256(installer)
@@ -264,7 +277,9 @@ async function build(version: string, dir: string, target: string, secrets: stri
   await copyFile(exe, resolve(dir, n.exe))
   await writeFile(resolve(dir, n.signature), signature)
   await writeFile(resolve(dir, n.checksum), `${digest}  ${n.exe}\n`)
-  await writeFile(resolve(dir, 'latest.json'), `${JSON.stringify(manifest(version, signature), null, 2)}\n`)
+  const latest = `${JSON.stringify(manifest(version, signature), null, 2)}\n`
+  privacy.checkText(latest)
+  await writeFile(resolve(dir, 'latest.json'), latest)
   await writeFile(resolve(dir, 'build.json'), JSON.stringify({ tree, target, version, sha256: digest }))
   await load(dir, version, target)
   console.warn(`Verified ${dir}`)

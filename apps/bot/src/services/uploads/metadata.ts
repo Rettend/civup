@@ -5,6 +5,7 @@ import {
   parseAutosaveZipIndexFromReader,
   parseCiv6SaveMetadata,
   readZipEntryDataFromReader,
+  ZipReadBudget,
 } from '@civup/civ6-save-metadata'
 import { autosaveUploads, createDb } from '@civup/db'
 import { betaLeaderDataVersionLabel, liveLeaderDataVersionLabel } from '@civup/game'
@@ -106,6 +107,7 @@ export async function parseAndStoreAutosaveUploadMetadata(
 function createR2ZipReader(bucket: R2Bucket, key: string, size: number): ZipByteReader {
   return {
     size,
+    budget: new ZipReadBudget(),
     async read(offset, length) {
       if (length === 0) return new Uint8Array()
       const object = await bucket.get(key, { range: { offset, length } })

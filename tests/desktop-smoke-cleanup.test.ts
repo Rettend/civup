@@ -19,6 +19,16 @@ function fixture() {
   return { dir, root: join(dir, 'owned'), other: join(dir, 'other'), folders: new ProbeFolders() }
 }
 
+test('the split Cargo output has a separate lock file in each debug folder', () => {
+  for (const name of ['build/debug/.cargo-build-lock', 'target/debug/.cargo-artifact-lock']) {
+    expect(buildFiles(name, false)).toBe(true)
+    expect(buildFiles(name, true)).toBe(false)
+    expect(buildFiles(`${name}.bak`, false)).toBe(false)
+  }
+  expect(buildFiles('target/debug/.cargo-build-lock', false)).toBe(false)
+  expect(buildFiles('build/debug/.cargo-artifact-lock', false)).toBe(false)
+})
+
 test('probe cleanup only removes folders whose creation succeeded', () => {
   const { dir, root, other, folders } = fixture()
   folders.create(root, onlyFiles('sentinel'))
@@ -86,6 +96,17 @@ test('only this probe’s updater directory and installer are expected', () => {
   expect(allow(`${dir}/nested/Example-0.1.1-installer.exe`, false)).toBe(false)
   expect(allow('Other-0.1.1-updater-Ab12cd', true)).toBe(false)
   expect(allow('Example-0.1.1-updater-', true)).toBe(false)
+})
+
+test('only the NSIS uninstaller copy is expected after uninstall', () => {
+  const allow = updaterFiles('Example', true)
+  expect(updaterFiles('Example')('~nsu1.tmp/Un.exe', false)).toBe(false)
+  expect(allow('~nsu1.tmp', true)).toBe(true)
+  expect(allow('~nsu1.tmp/Un.exe', false)).toBe(true)
+  expect(allow('~nsu1.tmp/Un.exe', true)).toBe(false)
+  expect(allow('~nsu1.tmp', false)).toBe(false)
+  expect(allow('~nsu1.tmp/other.exe', false)).toBe(false)
+  expect(allow('~nsu1.tmp/sub/Un.exe', false)).toBe(false)
 })
 
 test('uninstall requires both registry keys from the same run with no foreign values or children', () => {

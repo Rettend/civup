@@ -668,6 +668,24 @@ fn valid_toml_that_would_change_another_server_is_rejected_before_staging() {
     assert_eq!(fs::read_to_string(target.path).unwrap(), src);
 }
 
+#[cfg(windows)]
+#[test]
+fn config_reader_preserves_sharing_errors_for_retry() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config");
+    assert_eq!(read(&path).unwrap(), None);
+    fs::write(&path, "original").unwrap();
+    let writer = fs::OpenOptions::new()
+        .write(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+    assert_eq!(read_once(&path).unwrap_err().raw_os_error(), Some(32));
+    drop(writer);
+    assert_eq!(read(&path).unwrap().as_deref(), Some("original"));
+}
+
 #[test]
 fn continuous_readers_always_see_one_complete_config() {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -678,15 +696,21 @@ fn continuous_readers_always_see_one_complete_config() {
     fs::write(&dst, &values[0]).unwrap();
     let done = AtomicBool::new(false);
     std::thread::scope(|scope| {
+        let (ready, started) = std::sync::mpsc::sync_channel(0);
         let reader = scope.spawn(|| {
+            let mut ready = Some(ready);
             let mut reads = 0;
             while !done.load(Ordering::Acquire) {
                 let text = read(&dst).unwrap().unwrap();
                 assert!(values.contains(&text));
                 reads += 1;
+                if let Some(ready) = ready.take() {
+                    ready.send(()).unwrap();
+                }
             }
             reads
         });
+        started.recv().unwrap();
         let result = (0..200).try_for_each(|i| {
             files::write(
                 &dst,

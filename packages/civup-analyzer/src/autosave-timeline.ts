@@ -208,8 +208,8 @@ function isCiv6SavePath(value: string): boolean {
   return /\.Civ6Save$/i.test(value)
 }
 
-function inflateRaw(bytes: Uint8Array): Uint8Array {
-  return inflateRawSync(bytes, { maxOutputLength: MAX_CIV6_SAVE_UNCOMPRESSED_BYTES })
+function inflateRaw(bytes: Uint8Array, { maxOutputLength }: { maxOutputLength: number }): Uint8Array {
+  return inflateRawSync(bytes, { maxOutputLength: Math.min(maxOutputLength, MAX_CIV6_SAVE_UNCOMPRESSED_BYTES) })
 }
 
 function errorMessage(error: unknown): string {

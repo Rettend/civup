@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, rename, rm, rmdir, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
-import { installerTemplate, preflight } from './release'
+import { cargoJobs, installerTemplate, preflight } from './release'
 import { sha256 } from './release-files'
 import { ProbeFolders, buildFiles, onlyFiles, updaterFiles } from './update-smoke-folders'
 
@@ -22,15 +22,41 @@ export function probeIdentity(id: string) {
 export function probeTemplate(template: string) {
   const start = `Exec '"$INSTDIR\\\${MAINBINARYNAME}.exe" $1'`
   const warning = 'MessageBox MB_ICONSTOP|MB_OK "${PRODUCTNAME} could not start. Open it from the Start menu."'
-  const finish = '  SetOverwrite on\n  IfErrors 0 +2'
-  for (const anchor of [start, warning, finish])
+  const retry = 'MessageBox MB_ICONSTOP|MB_OK "${PRODUCTNAME} could not finish installing. Run the installer again."'
+  const recover = 'Function BeginReplacement\n  Call LockFiles\n  Call RecoverFiles\n  IfErrors failed'
+  const cancel = 'Function CancelReplacement'
+  const finish = '!macro InstallFile Name'
+  for (const anchor of [start, warning, finish, retry, recover, cancel])
     if (template.split(anchor).length !== 2) throw new Error('Review the probe installer hooks.')
   return template
     .replace(
+      retry,
+      `FileOpen $3 "$INSTDIR\\recovery-warning" w
+  FileWrite $3 "retry"
+  FileClose $3`,
+    )
+    .replace(
+      cancel,
+      () => `${cancel}
+  IfFileExists "$INSTDIR\\fail-restore" 0 +2
+  FileOpen $8 "$INSTDIR\\probe.txt" r`,
+    )
+    .replace(
+      recover,
+      () => `${recover}
+  \${GetOptions} $CMDLINE "/ONLYRECOVER" $0
+  \${IfNot} \${Errors}
+    SetErrorLevel 0
+    Quit
+  \${EndIf}
+  ClearErrors`,
+    )
+    .replace(
       finish,
-      () => `  IfFileExists "$INSTDIR\\fail-extract" 0 +2
-  File "/oname=fail-extract\\blocked.exe" "\${MAINBINARYSRCPATH}"
-${finish}`,
+      () => `${finish}
+  !if "\${Name}" == "uninstall.exe"
+    IfFileExists "$INSTDIR\\fail-extract" failed
+  !endif`,
     )
     .replace(
       start,
@@ -121,7 +147,7 @@ async function smoke() {
     ...process.env,
     CARGO_TARGET_DIR: target,
     CARGO_BUILD_BUILD_DIR: resolve(temp, 'build'),
-    CARGO_BUILD_JOBS: '2',
+    CARGO_BUILD_JOBS: cargoJobs(),
     PROBE_IDENTIFIER: identifier,
   }
   for (const name of Object.keys(env)) if (/^(TAURI_|CIVUP_|CARGO_BUILD_TARGET$)/.test(name)) delete env[name]
@@ -258,6 +284,14 @@ async function smoke() {
     await run([uninstall, '/S'])
     await wait(idle)
     await wait(absent)
+    // NSIS uninstalls from a copy of itself inside this run's private TEMP.
+    const entriesAfter = folders.inspect(updater, updaterFiles(product, true))
+    const copy = resolve(updater, '~nsu1.tmp/Un.exe')
+    if (entriesAfter.has('~nsu1.tmp/Un.exe')) {
+      if (sha256(await readFile(copy)) !== uninstallerHash) throw new Error(`Unknown uninstaller: ${copy}`)
+      await rm(copy)
+    }
+    if (entriesAfter.has('~nsu1.tmp')) await rmdir(resolve(updater, '~nsu1.tmp'))
   }
   async function cleanup() {
     let incomplete = false
@@ -288,6 +322,7 @@ edition = "2021"
 [build-dependencies]
 tauri-build = "=2.7.4"
 [dependencies]
+serde_json = "1"
 tauri = "=2.12.5"
 tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["rustls-tls"] }
 reqwest = {version="0.12",default-features=false,features=["rustls-tls","json"]}
@@ -367,6 +402,56 @@ incremental=false`,
       if (sha256(await readFile(file)) !== before[i]) throw new Error(`Rollback failed: ${file}`)
     if (version() !== '0.1.0' || existsSync(resolve(install, `.${identifier}.rollback`)))
       throw new Error('Incomplete rollback.')
+    const rollback = `.${identifier}.rollback`
+    const backup = resolve(install, rollback)
+    const record = resolve(backup, 'in-progress.ini')
+    const retry = resolve(install, 'recovery-warning')
+    const lock = resolve(install, 'fail-restore')
+    const failStart = resolve(install, 'fail-start')
+    const warning = resolve(install, 'start-warning')
+    const recover = [installer('0.1.1'), '/S', '/NS', '/ONLYRECOVER']
+    const names = [`${binary}.exe`, 'probe.txt', 'uninstall.exe']
+    const saved = names.map(name => resolve(backup, name))
+    const inspectFailure = () => {
+      const allowed = onlyFiles(
+        ...names,
+        'fail-extract',
+        'fail-restore',
+        'fail-start',
+        'recovery-warning',
+        ...[...names, 'in-progress.ini'].map(name => `${rollback}/${name}`),
+      )
+      folders.inspect(install, (name, dir) => (dir ? name === rollback : allowed(name, false)))
+    }
+    await writeFile(fault, 'block extraction', { flag: 'wx' })
+    await writeFile(lock, 'lock resource', { flag: 'wx' })
+    await writeFile(failStart, 'missing executable', { flag: 'wx' })
+    await run([installer('0.1.1'), '/S', '/NS', '/UPDATE', `/WAITPID=${ps('$PID')}`], { expected: 1 })
+    inspectFailure()
+    if (
+      existsSync(warning) ||
+      (await readFile(retry, 'utf8')) !== 'retry' ||
+      (await readFile(resolve(install, 'probe.txt'), 'utf8')) !== '0.1.1'
+    )
+      throw new Error('Failed restore did not stop the restart.')
+    const journal = await readFile(record)
+    const original = await Promise.all(saved.map(path => readFile(path)))
+    for (const [i, bytes] of original.entries())
+      if (sha256(bytes) !== before[i]) throw new Error(`Lost backup: ${saved[i]}`)
+    for (const path of [retry, lock, fault, failStart]) await rm(path)
+    await run(recover)
+    await rememberInstall()
+    for (const [i, file] of payload.entries())
+      if (sha256(await readFile(file)) !== before[i]) throw new Error(`Recovery failed: ${file}`)
+    await mkdir(backup)
+    await writeFile(resolve(backup, 'in-progress.tmp'), journal.subarray(0, 17), { flag: 'wx' })
+    await rename(uninstall, saved[2]!)
+    await run(recover)
+    await rememberInstall()
+    if (sha256(await readFile(uninstall)) !== before[2]) throw new Error('Interrupted move lost the uninstaller.')
+    await mkdir(backup)
+    await run(recover)
+    await rememberInstall()
     const bad = resolve(data, 'bad')
     await writeFile(bad, '', { flag: 'wx' })
     signature = (await readFile(`${installer('0.1.0')}.sig`, 'utf8')).trim()
@@ -382,11 +467,31 @@ incremental=false`,
     if ((await readFile(result, 'utf8')) !== 'updated' || version() !== '0.1.1')
       throw new Error('Update or restart failed.')
     await rememberInstall()
+    const current = await Promise.all(payload.map(path => readFile(path).then(sha256)))
+    await mkdir(backup)
+    for (const [i, bytes] of original.entries()) await writeFile(saved[i]!, bytes, { flag: 'wx' })
+    await writeFile(record, journal, { flag: 'wx' })
+    await run(recover)
+    await rememberInstall()
+    for (const [i, file] of payload.entries())
+      if (sha256(await readFile(file)) !== current[i]) throw new Error(`Stale backup replaced ${file}`)
+    for (const file of [resolve(install, 'probe.txt'), uninstall]) {
+      await mkdir(backup)
+      for (const [i, bytes] of original.entries()) await writeFile(saved[i]!, bytes, { flag: 'wx' })
+      await writeFile(record, journal, { flag: 'wx' })
+      await truncate(file, 1)
+      await run(recover)
+      await rememberInstall()
+      if (version() !== '0.1.0') throw new Error('Truncated install kept its version.')
+      for (const [i, path] of payload.entries())
+        if (sha256(await readFile(path)) !== before[i]) throw new Error(`Truncated install kept ${path}`)
+      await run([installer('0.1.1'), '/S', '/NS'])
+      await rememberInstall()
+      if (version() !== '0.1.1') throw new Error('Retry after truncation failed.')
+    }
     await verifyData()
     await run([installer('0.1.0'), '/S', '/NS'], { expected: 1 })
     if (version() !== '0.1.1') throw new Error('Downgrade succeeded.')
-    const failStart = resolve(install, 'fail-start')
-    const warning = resolve(install, 'start-warning')
     await writeFile(failStart, 'missing executable', { flag: 'wx' })
     await run([installer('0.1.1'), '/S', '/NS', '/UPDATE', `/WAITPID=${ps('$PID')}`], { expected: 1 })
     if ((await readFile(warning, 'utf8')) !== 'missing.exe')

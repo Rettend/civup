@@ -738,10 +738,10 @@ export function zipGameLogs(bytes: Uint8Array): CivupGameLogTexts {
         const data = readZipEntryData(
           bytes,
           entry,
-          compressed =>
+          (compressed, { maxOutputLength }) =>
             new Uint8Array(
               inflateRawSync(compressed, {
-                maxOutputLength: Math.min(MAX_CIV_LOG_BYTES, MAX_CIV6_SAVE_UNCOMPRESSED_BYTES),
+                maxOutputLength: Math.min(maxOutputLength, MAX_CIV_LOG_BYTES, MAX_CIV6_SAVE_UNCOMPRESSED_BYTES),
               }),
             ),
         )

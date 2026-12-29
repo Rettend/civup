@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
-import { parseArgs } from '../apps/desktop/scripts/release'
+import { cargoJobs, parseArgs } from '../apps/desktop/scripts/release'
 import {
   checkHistory,
   manifest,
@@ -10,6 +10,10 @@ import {
   validateFiles,
   verifyInstaller,
 } from '../apps/desktop/scripts/release-files'
+
+test('Cargo uses one job per free GiB, bounded between two and eight', () => {
+  expect([1, 2, 5.9, 8, 12].map(gib => cargoJobs(gib * 1024 ** 3))).toEqual(['2', '2', '5', '8', '8'])
+})
 
 const version = '0.1.10'
 const n = names(version)

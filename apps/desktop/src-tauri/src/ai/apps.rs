@@ -307,13 +307,37 @@ fn read(path: &Path) -> io::Result<Option<String>> {
     files::retry(|| read_once(path))
 }
 fn read_once(path: &Path) -> io::Result<Option<String>> {
-    match path.symlink_metadata() {
-        Ok(meta) if meta.is_file() && meta.len() <= 16 * 1024 * 1024 => {
-            fs::read_to_string(path).map(Some)
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        _ => Err(io::ErrorKind::InvalidData.into()),
+    use io::Read;
+    const MAX: u64 = 16 * 1024 * 1024;
+
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     }
+    #[cfg(not(windows))]
+    match path.symlink_metadata() {
+        Ok(meta) if !meta.is_file() => return Err(io::ErrorKind::InvalidData.into()),
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let file = match options.open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.len() > MAX {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let text = io::read_to_string(file.take(MAX + 1))?;
+    if text.len() as u64 > MAX {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(Some(text))
 }
 impl Target {
     fn select(self, name: &str, url: &str) -> Option<Self> {

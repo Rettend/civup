@@ -34,9 +34,10 @@ export interface AutosaveZipEntry extends ZipEntry {
   turn: number | null
 }
 
-export type InflateRaw = (bytes: Uint8Array) => Uint8Array
+export type InflateRaw = (bytes: Uint8Array, options: { maxOutputLength: number }) => Uint8Array
 
 export interface ZipByteReader {
+  budget?: ZipReadBudget
   size: number
   read: (offset: number, length: number) => Promise<Uint8Array>
 }
@@ -83,28 +84,23 @@ export async function parseAutosaveZipIndexFromReader(
   reader: ZipByteReader,
   options: AutosaveZipIndexOptions = {},
 ): Promise<AutosaveZipIndex> {
-  const zipEntries = await parseZipEntriesFromReader(reader)
+  const budget = reader.budget ?? new ZipReadBudget()
   const saves: AutosaveZipEntry[] = []
-  for (const entry of zipEntries.filter(isSaveEntry)) {
+  let zipEntryCount = 0
+  for await (const { entry, dataOffset } of readZipEntries(reader, {})) {
+    zipEntryCount++
+    if (!isSaveEntry(entry)) continue
     let turn: number | null = null
     try {
       validateSaveSize(entry)
-      const dataOffset = await getZipEntryDataOffsetFromReader(reader, entry)
-      const prefix = await readZipRange(
-        reader,
-        dataOffset,
-        Math.min(entry.compressedSize, SAVE_HEADER_PREFIX_BYTES),
-        'save header',
-      )
-      turn = readCiv6SaveTurn(readZipEntryPrefix(prefix, entry))
-      if (turn == null && (entry.uncompressedSize > SAVE_HEADER_PREFIX_BYTES || prefix.length < entry.compressedSize))
-        turn = readCiv6SaveTurn(await readZipEntryDataFromReader(reader, entry))
-    } catch {
-      // The upload can still be indexed by name when a save header cannot be read.
+      turn = (await decodeFromReader(reader, entry, dataOffset, budget, true)).gameTurn()
+    } catch (error) {
+      if (error instanceof ZipSizeError) throw error
+      // Unreadable save headers can still use the filename.
     }
     saves.push({ ...entry, gameTurn: turn, turn: turn ?? extractAutosaveTurn(entry.name) })
   }
-  return createAutosaveZipIndex(zipEntries.length, orderSaveEntries(saves), options)
+  return createAutosaveZipIndex(zipEntryCount, orderSaveEntries(saves), options)
 }
 
 function createAutosaveZipIndex(
@@ -132,6 +128,7 @@ function createAutosaveZipIndex(
 
 export function listAutosaveZipEntries(bytes: Uint8Array, entries = parseZipEntries(bytes)): AutosaveZipEntry[] {
   const saves: AutosaveZipEntry[] = []
+  const budget = new ZipReadBudget()
   for (const entry of entries.filter(isSaveEntry)) {
     let turn: number | null = null
     try {
@@ -139,15 +136,12 @@ export function listAutosaveZipEntries(bytes: Uint8Array, entries = parseZipEntr
       const offset = getZipEntryDataOffset(bytes, entry)
       ensureRange(bytes, offset, entry.compressedSize, 'zip entry data')
       const compressed = bytes.subarray(offset, offset + entry.compressedSize)
-      if (entry.compressionMethod === ZIP_METHOD_STORE) {
-        turn = readCiv6SaveTurn(compressed)
-      } else {
-        turn = readCiv6SaveTurn(readZipEntryPrefix(compressed, entry))
-        if (turn == null && entry.uncompressedSize > SAVE_HEADER_PREFIX_BYTES)
-          turn = readCiv6SaveTurn(inflateZipEntryPrefix(compressed, entry.uncompressedSize))
-      }
-    } catch {
-      // Keep filename fallback behavior for entries with unreadable headers.
+      const decoder = createEntryDecoder(entry, budget, true)
+      decoder.push(compressed, true)
+      turn = decoder.gameTurn()
+    } catch (error) {
+      if (error instanceof ZipSizeError) throw error
+      // Unreadable save headers can still use the filename.
     }
     saves.push({ ...entry, gameTurn: turn, turn: turn ?? extractAutosaveTurn(entry.name) })
   }
@@ -172,26 +166,87 @@ function orderSaveEntries(entries: AutosaveZipEntry[]): AutosaveZipEntry[] {
   return entries.filter((entry, index) => entry.turn == null || entry.turn !== entries[index + 1]?.turn)
 }
 
-function readZipEntryPrefix(compressed: Uint8Array, entry: ZipEntry): Uint8Array {
-  if (entry.compressionMethod === ZIP_METHOD_STORE) return compressed.subarray(0, SAVE_HEADER_PREFIX_BYTES)
-  if (entry.compressionMethod !== ZIP_METHOD_DEFLATE) throw new Error('Unsupported zip compression method')
-  return inflateZipEntryPrefix(compressed, Math.min(SAVE_HEADER_PREFIX_BYTES, entry.uncompressedSize))
+class ZipSizeError extends Error {}
+
+export class ZipReadBudget {
+  private remaining = MAX_AUTOSAVE_ZIP_UNCOMPRESSED_BYTES
+
+  consume(bytes: number) {
+    this.remaining -= bytes
+    if (this.remaining < 0)
+      throw new ZipSizeError(`Zip uncompressed size exceeds ${MAX_AUTOSAVE_ZIP_UNCOMPRESSED_BYTES} bytes`)
+  }
 }
 
-function inflateZipEntryPrefix(compressed: Uint8Array, prefixSize: number): Uint8Array {
-  const prefix = new Uint8Array(prefixSize)
+function createEntryDecoder(entry: ZipEntry, budget: ZipReadBudget, headerOnly: boolean) {
+  const size = entry.uncompressedSize
+  const stored = entry.compressionMethod === ZIP_METHOD_STORE
+  if (stored && entry.compressedSize !== size)
+    throw new ZipSizeError('Stored zip entry size does not match its declaration')
+  if (!stored && entry.compressionMethod !== ZIP_METHOD_DEFLATE)
+    throw new Error(`Unsupported zip compression method ${entry.compressionMethod}`)
+
+  let output = new Uint8Array(headerOnly ? Math.min(size, SAVE_HEADER_PREFIX_BYTES) : size)
   let written = 0
-  const inflate = new Inflate(chunk => {
-    const part = chunk.subarray(0, prefix.length - written)
-    prefix.set(part, written)
-    written += part.length
-  })
-  for (let offset = 0; offset < compressed.length && written < prefix.length; offset += INFLATE_PUSH_CHUNK_BYTES) {
-    const end = Math.min(compressed.length, offset + INFLATE_PUSH_CHUNK_BYTES)
-    // The compressed input itself may be a prefix, so do not mark it final.
-    inflate.push(compressed.subarray(offset, end))
+  let turn: number | null = null
+  const write = (chunk: Uint8Array) => {
+    budget.consume(chunk.length)
+    if (written + chunk.length > size)
+      throw new ZipSizeError('Inflated zip entry exceeds its declared uncompressed size')
+    if (output.length < size && written + chunk.length >= output.length) {
+      output.set(chunk.subarray(0, output.length - written), written)
+      turn = readCiv6SaveTurn(output)
+      if (turn == null) {
+        const full = new Uint8Array(size)
+        full.set(output)
+        output = full
+      }
+    }
+    if (turn == null) output.set(chunk, written)
+    written += chunk.length
   }
-  return prefix.subarray(0, written)
+  const inflate = stored ? null : new Inflate(write)
+  return {
+    push(range: Uint8Array, final: boolean) {
+      if (!inflate) {
+        write(range)
+      } else {
+        let offset = 0
+        while (offset < range.length) {
+          const length = Math.min(INFLATE_PUSH_CHUNK_BYTES, Math.max(32, size - written))
+          const end = Math.min(range.length, offset + length)
+          inflate.push(range.subarray(offset, end), final && end === range.length)
+          if (turn != null) break
+          offset = end
+        }
+      }
+      if (final && turn == null && written !== size)
+        throw new ZipSizeError(`Inflated zip entry size ${written} does not match declared size ${size}`)
+      return turn != null
+    },
+    bytes: () => output,
+    gameTurn: () => turn ?? readCiv6SaveTurn(output.subarray(0, written)),
+  }
+}
+
+async function decodeFromReader(
+  reader: ZipByteReader,
+  entry: ZipEntry,
+  dataOffset: number,
+  budget: ZipReadBudget,
+  headerOnly: boolean,
+  chunkSize = DEFAULT_ZIP_ENTRY_RANGE_CHUNK_BYTES,
+) {
+  const decoder = createEntryDecoder(entry, budget, headerOnly)
+  let offset = 0
+  do {
+    const limit = headerOnly && offset === 0 ? Math.min(chunkSize, SAVE_HEADER_PREFIX_BYTES) : chunkSize
+    const length = Math.min(limit, entry.compressedSize - offset)
+    const range = await readZipRange(reader, dataOffset + offset, length, 'zip entry data')
+    offset += length
+    if (decoder.push(range, offset === entry.compressedSize)) break
+  } while (offset < entry.compressedSize)
+  return decoder
 }
 
 export function readZipEntryData(bytes: Uint8Array, entry: ZipEntry, inflateRaw?: InflateRaw): Uint8Array {
@@ -199,7 +254,9 @@ export function readZipEntryData(bytes: Uint8Array, entry: ZipEntry, inflateRaw?
   ensureRange(bytes, dataOffset, entry.compressedSize, 'zip entry data')
   const compressed = bytes.subarray(dataOffset, dataOffset + entry.compressedSize)
 
-  return inflateZipEntryData(compressed, entry, inflateRaw)
+  const data = inflateZipEntryData(compressed, entry, inflateRaw)
+  if (data.length !== entry.uncompressedSize) throw new ZipSizeError('Zip entry size does not match its declaration')
+  return data
 }
 
 export async function readZipEntryDataFromReader(
@@ -220,30 +277,28 @@ export async function readZipEntryDataFromReader(
     throw new Error(`Zip entry uncompressed size exceeds ${maxUncompressedSizeBytes} bytes`)
   }
 
-  const dataOffset = await getZipEntryDataOffsetFromReader(reader, entry)
-
-  if (entry.compressionMethod === ZIP_METHOD_STORE) {
-    if (entry.compressedSize !== entry.uncompressedSize)
-      throw new Error('Stored zip entry size does not match its declaration')
-    return readStoredZipEntryFromReader(reader, dataOffset, entry.uncompressedSize, rangeChunkSizeBytes)
-  }
-  if (entry.compressionMethod !== ZIP_METHOD_DEFLATE) {
-    throw new Error(`Unsupported zip compression method ${entry.compressionMethod}`)
-  }
-
-  return inflateZipEntryFromReader(reader, dataOffset, entry, rangeChunkSizeBytes)
-}
-
-async function getZipEntryDataOffsetFromReader(reader: ZipByteReader, entry: ZipEntry): Promise<number> {
   const localHeader = await readZipRange(reader, entry.localHeaderOffset, 30, 'local file header')
-  return entry.localHeaderOffset + readZipLocalHeaderLength(localHeader, entry.localHeaderOffset)
+  const dataOffset = entry.localHeaderOffset + readZipLocalHeaderLength(localHeader, entry.localHeaderOffset)
+  const decoder = await decodeFromReader(
+    reader,
+    entry,
+    dataOffset,
+    reader.budget ?? new ZipReadBudget(),
+    false,
+    rangeChunkSizeBytes,
+  )
+  return decoder.bytes()
 }
 
 function inflateZipEntryData(compressed: Uint8Array, entry: ZipEntry, inflateRaw?: InflateRaw): Uint8Array {
-  if (entry.compressionMethod === ZIP_METHOD_STORE) return compressed.slice()
+  if (entry.compressionMethod === ZIP_METHOD_STORE) {
+    if (compressed.length !== entry.uncompressedSize)
+      throw new ZipSizeError('Stored zip entry size does not match its declaration')
+    return compressed.slice()
+  }
   if (entry.compressionMethod === ZIP_METHOD_DEFLATE) {
     if (!inflateRaw) throw new Error('Zip entry is deflated, but no inflateRaw function was provided')
-    return inflateRaw(compressed)
+    return inflateRaw(compressed, { maxOutputLength: Math.max(1, entry.uncompressedSize) })
   }
 
   throw new Error(`Unsupported zip compression method ${entry.compressionMethod}`)
@@ -256,13 +311,25 @@ export function parseZipEntries(bytes: Uint8Array, limits: ZipParseLimits = {}):
     eocd.centralDirectoryOffset,
     eocd.centralDirectoryOffset + eocd.centralDirectorySize,
   )
-  return parseZipEntriesFromCentralDirectory(centralDirectory, eocd)
+  const entries = parseZipEntriesFromCentralDirectory(centralDirectory, eocd)
+  for (const { entry, end } of entryBounds(entries, eocd.centralDirectoryOffset)) {
+    const header = bytes.subarray(entry.localHeaderOffset, entry.localHeaderOffset + 30)
+    const { descriptorOffset } = checkLayout(header, entry, end)
+    if (descriptorOffset != null) checkDescriptor(readUint32(bytes, descriptorOffset))
+  }
+  return entries
 }
 
 export async function parseZipEntriesFromReader(
   reader: ZipByteReader,
   limits: ZipParseLimits = {},
 ): Promise<ZipEntry[]> {
+  const entries: ZipEntry[] = []
+  for await (const { entry } of readZipEntries(reader, limits)) entries.push(entry)
+  return entries
+}
+
+async function* readZipEntries(reader: ZipByteReader, limits: ZipParseLimits) {
   const eocd = await findEndOfCentralDirectoryFromReader(reader)
   validateCentralDirectoryLimits(eocd, limits)
   const centralDirectory = await readZipRange(
@@ -271,59 +338,40 @@ export async function parseZipEntriesFromReader(
     eocd.centralDirectorySize,
     'central directory',
   )
-  return parseZipEntriesFromCentralDirectory(centralDirectory, eocd)
+  const entries = parseZipEntriesFromCentralDirectory(centralDirectory, eocd)
+  for (const { entry, end } of entryBounds(entries, eocd.centralDirectoryOffset)) {
+    const header = await readZipRange(reader, entry.localHeaderOffset, 30, 'local file header')
+    readZipLocalHeaderLength(header, entry.localHeaderOffset)
+    const { dataOffset, descriptorOffset } = checkLayout(header, entry, end)
+    if (descriptorOffset != null)
+      checkDescriptor(readUint32(await readZipRange(reader, descriptorOffset, 4, 'zip data descriptor'), 0))
+    yield { entry, dataOffset }
+  }
 }
 
-async function readStoredZipEntryFromReader(
-  reader: ZipByteReader,
-  dataOffset: number,
-  size: number,
-  rangeChunkSizeBytes: number,
-): Promise<Uint8Array> {
-  const output = new Uint8Array(size)
-  let offset = 0
-  while (offset < size) {
-    const length = Math.min(rangeChunkSizeBytes, size - offset)
-    output.set(await readZipRange(reader, dataOffset + offset, length, 'zip entry data'), offset)
-    offset += length
+function* entryBounds(entries: ZipEntry[], directory: number) {
+  const sorted = entries.slice().sort((a, b) => a.localHeaderOffset - b.localHeaderOffset)
+  const ends = new Map<ZipEntry, number>()
+  for (const [i, entry] of sorted.entries()) {
+    const end = sorted[i + 1]?.localHeaderOffset ?? directory
+    if (entry.localHeaderOffset + 30 + entry.compressedSize > end) throw new Error('Zip entries overlap')
+    ends.set(entry, end)
   }
-  return output
+  for (const entry of entries) yield { entry, end: ends.get(entry)! }
 }
 
-async function inflateZipEntryFromReader(
-  reader: ZipByteReader,
-  dataOffset: number,
-  entry: ZipEntry,
-  rangeChunkSizeBytes: number,
-): Promise<Uint8Array> {
-  const output = new Uint8Array(entry.uncompressedSize)
-  let outputOffset = 0
-  const inflate = new Inflate(chunk => {
-    if (outputOffset + chunk.length > entry.uncompressedSize) {
-      throw new Error('Inflated zip entry exceeds its declared uncompressed size')
-    }
-    output.set(chunk, outputOffset)
-    outputOffset += chunk.length
-  })
+function checkLayout(header: Uint8Array, entry: ZipEntry, end: number) {
+  const offset = entry.localHeaderOffset + 30 + readUint16(header, 26) + readUint16(header, 28)
+  const descriptor = (readUint16(header, 6) & 8) !== 0
+  const size = descriptor ? entry.compressedSize : Math.max(entry.compressedSize, readUint32(header, 18))
+  const space = end - offset - size
+  if (space < (descriptor ? 12 : 0)) throw new Error('Zip entries overlap')
+  // Only a descriptor without the optional four-byte signature fits in this gap.
+  return { dataOffset: offset, descriptorOffset: descriptor && space < 16 ? offset + size : null }
+}
 
-  let compressedOffset = 0
-  while (compressedOffset < entry.compressedSize) {
-    const rangeLength = Math.min(rangeChunkSizeBytes, entry.compressedSize - compressedOffset)
-    const range = await readZipRange(reader, dataOffset + compressedOffset, rangeLength, 'zip entry data')
-    let rangeOffset = 0
-    while (rangeOffset < range.length) {
-      const pushLength = Math.min(INFLATE_PUSH_CHUNK_BYTES, range.length - rangeOffset)
-      rangeOffset += pushLength
-      const final = compressedOffset + rangeOffset === entry.compressedSize
-      inflate.push(range.subarray(rangeOffset - pushLength, rangeOffset), final)
-    }
-    compressedOffset += rangeLength
-  }
-  if (entry.compressedSize === 0) inflate.push(new Uint8Array(), true)
-  if (outputOffset !== entry.uncompressedSize) {
-    throw new Error(`Inflated zip entry size ${outputOffset} does not match declared size ${entry.uncompressedSize}`)
-  }
-  return output
+function checkDescriptor(firstWord: number) {
+  if (firstWord === 0x08074b50) throw new Error('Zip entries overlap')
 }
 
 function validateCentralDirectoryLimits(eocd: EndOfCentralDirectory, limits: ZipParseLimits): void {
@@ -430,7 +478,8 @@ function findEndOfCentralDirectory(bytes: Uint8Array, baseOffset = 0, fileSize =
       throw new Error('Zip64 files are not supported yet')
     }
     if (totalEntries !== totalEntriesOnDisk) throw new Error('Multi-disk zip entry counts are not supported')
-    if (centralDirectoryOffset + centralDirectorySize > fileSize) throw new Error('Central directory exceeds file size')
+    if (centralDirectoryOffset + centralDirectorySize > baseOffset + offset)
+      throw new Error('Zip central directory overlaps its end record')
 
     return {
       totalEntries,

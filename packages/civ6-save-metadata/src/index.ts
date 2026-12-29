@@ -12,6 +12,7 @@ export {
   type AutosaveZipEntry,
   type InflateRaw,
   type ZipByteReader,
+  ZipReadBudget,
   type ZipEntry,
   type ZipEntryReadLimits,
   type ZipParseLimits,

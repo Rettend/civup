@@ -318,12 +318,20 @@ fn follow_window(app: &tauri::AppHandle) {
     }
 }
 
-fn create_main(app: &tauri::AppHandle) -> tauri::Result<()> {
+fn create_main(app: &tauri::AppHandle, saves: bool) -> tauri::Result<()> {
     // Created here rather than by Tauri, to give the page its server's storage.
-    let config = app.config().app.windows[0].clone();
+    let mut config = app.config().app.windows[0].clone();
+    if saves {
+        config.visible = false;
+        config.focus = false;
+        config.url = tauri::WebviewUrl::App("saves".into());
+    }
     let mut window = tauri::WebviewWindowBuilder::from_config(app, &config)?;
     if let Some(data) = account::webview_dir(app) {
-        if fs::create_dir_all(&data).is_err() {
+        if let Err(error) = fs::create_dir_all(&data) {
+            if saves {
+                return Err(error.into());
+            }
             #[cfg(windows)]
             {
                 let name = &app.package_info().name;
@@ -338,12 +346,48 @@ fn create_main(app: &tauri::AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+// Called on the recorder thread. WebView2 creation must stay off the event thread.
+fn show_saves(app: &tauri::AppHandle) -> tauri::Result<bool> {
+    let window = match app.get_webview_window("main") {
+        Some(window) => window,
+        None => {
+            create_main(app, true)?;
+            let Some(window) = app.get_webview_window("main") else {
+                return Ok(false);
+            };
+            window
+        }
+    };
+    if !companion::civ_closed() {
+        return Ok(false);
+    }
+    let url = window.url()?;
+    if url.path() != "/saves" {
+        let Ok(saves) = url.join("/saves") else {
+            return Ok(false);
+        };
+        window.navigate(saves)?;
+    }
+    let _ = tauri::Emitter::emit(app, "companion-changed", serde_json::json!({}));
+    if !companion::civ_closed() {
+        return Ok(false);
+    }
+    window.show()?;
+    if window.is_minimized()? && companion::civ_closed() {
+        window.unminimize()?;
+    }
+    let shown = window.is_visible()? && !window.is_minimized()?;
+    if shown {
+        set_page_shown(&window, true);
+    }
+    Ok(shown)
+}
+
 fn show_main(app: &tauri::AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
-        // A quiet start has no window yet. Building one on the event thread hangs WebView2.
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
-            if let Err(error) = create_main(&app) {
+            if let Err(error) = create_main(&app, false) {
                 eprintln!("[window] {error}");
             }
         });
@@ -447,7 +491,7 @@ fn main() {
         })
         .setup(move |app| {
             if !quiet {
-                create_main(app.handle())?;
+                create_main(app.handle(), false)?;
             }
             #[cfg(windows)]
             running.listen(app.handle().clone(), show_main);

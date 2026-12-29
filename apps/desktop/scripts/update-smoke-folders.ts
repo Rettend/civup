@@ -93,10 +93,11 @@ export function onlyFiles(...names: string[]): Allowed {
   return (name, dir) => !dir && names.includes(name)
 }
 
-export function updaterFiles(product: string): Allowed {
+export function updaterFiles(product: string, afterUninstall = false): Allowed {
   const base = `${product}-0.1.1`
   const prefix = `${base}-updater-`
   return (name, dir) => {
+    if (afterUninstall && name === (dir ? '~nsu1.tmp' : '~nsu1.tmp/Un.exe')) return true
     const [folder, file, ...extra] = name.split('/')
     return (
       !!folder &&
@@ -114,6 +115,7 @@ export function buildFiles(name: string, dir: boolean) {
   if (dir && /^target\/\.tauri(\/NSIS)?$/.test(name)) return true
   if (!dir && /^(target|build)\/(\.rustc_info\.json|CACHEDIR\.TAG)$/.test(name)) return true
   if (dir && /^(target|build)\/debug$/.test(name)) return true
+  if (!dir && (name === 'build/debug/.cargo-build-lock' || name === 'target/debug/.cargo-artifact-lock')) return true
   if (!dir && /^(target|build)\/debug\/probe\.txt$/.test(name)) return true
   if (/^(target|build)\/debug\/(build|deps|\.fingerprint|examples|incremental|bundle|nsis)(\/|$)/.test(name))
     return true

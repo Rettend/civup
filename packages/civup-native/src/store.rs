@@ -551,6 +551,9 @@ impl CaptureStore {
     pub fn stop(&mut self) {
         self.recording = false;
     }
+    pub fn is_recording(&self) -> bool {
+        self.recording
+    }
     pub fn associate(&mut self, association: Option<ServerAssociation>) {
         let changed = self
             .association

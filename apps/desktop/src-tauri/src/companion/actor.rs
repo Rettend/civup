@@ -21,6 +21,41 @@ fn copies_finished(store: Option<&CaptureStore>) -> bool {
     store.is_some_and(|s| s.status().is_ok_and(|status| status.pending_copies == 0))
 }
 
+#[derive(Default)]
+struct SavingNotice {
+    since: Option<Instant>,
+    retry_at: Option<Instant>,
+    scan_failed: bool,
+    shown: bool,
+}
+
+impl SavingNotice {
+    fn retry(&mut self, now: Instant, failed: bool) -> bool {
+        if !failed {
+            self.since = None;
+            self.retry_at = None;
+            return false;
+        }
+        let since = *self.since.get_or_insert(now);
+        if now < *self.retry_at.get_or_insert(since + Duration::from_secs(5)) {
+            return false;
+        }
+        self.retry_at = Some(now + Duration::from_secs(5));
+        true
+    }
+
+    fn notify(&mut self, now: Instant, closed: impl FnOnce() -> bool, show: impl FnOnce() -> bool) {
+        if !self.shown
+            && self
+                .since
+                .is_some_and(|t| now.duration_since(t) >= Duration::from_secs(60))
+            && closed()
+        {
+            self.shown = show();
+        }
+    }
+}
+
 type Job = Box<dyn FnOnce(&mut Recorder) + Send>;
 #[derive(Clone)]
 pub struct Actor {
@@ -31,6 +66,7 @@ pub struct Actor {
     join: Arc<Mutex<Option<thread::JoinHandle<()>>>>,
 }
 pub struct Recorder {
+    saving_notice: SavingNotice,
     pub store: Option<CaptureStore>,
     pub preferences: Preferences,
     pub root: PathBuf,
@@ -138,6 +174,7 @@ impl Actor {
                 }
                 let budget = storage.bytes();
                 let mut recorder = Recorder {
+                    saving_notice: Default::default(),
                     store: None,
                     preferences,
                     root: storage.folder.clone().unwrap_or_else(|| root.clone()),
@@ -210,6 +247,7 @@ impl Actor {
                 let mut retention_at = Instant::now() + Duration::from_secs(60);
                 let mut logs_at = Instant::now();
                 while !stop.load(Ordering::Acquire) {
+                    recorder.retry_saving(Instant::now());
                     let mut next = scan_at.min(game_at);
                     if recorder.reading_saves() {
                         next = next.min(recorder.list.index_at);
@@ -423,6 +461,31 @@ const AUTO_UPLOAD: &str = "auto-upload.json";
 const OVERLAY: &str = "overlay-auto.json";
 
 impl Recorder {
+    fn retry_saving(&mut self, now: Instant) {
+        let failed = self.preferences.record
+            && self.work.moving.is_none()
+            && (self.saving_notice.scan_failed
+                || (self.error.is_some()
+                    && !self.store.as_ref().is_some_and(CaptureStore::is_recording)));
+        if !self.saving_notice.retry(now, failed) {
+            return;
+        }
+        self.follow_folder();
+        if let Some(store) = &mut self.store {
+            store.start();
+            self.scan();
+            if !self.saving_notice.scan_failed {
+                self.saving_notice.retry(now, false);
+                return;
+            }
+        }
+        if let Some(app) = &self.app {
+            self.saving_notice.notify(now, super::civ_closed, || {
+                crate::show_saves(app).unwrap_or(false)
+            });
+        }
+    }
+
     pub(super) fn reopen(&mut self) -> Result<()> {
         // A move holds the games until it is done.
         if self.work.moving.is_some() {
@@ -454,6 +517,7 @@ impl Recorder {
             store.start();
         }
         self.store = Some(store);
+        self.saving_notice.scan_failed = false;
         self.list.opened += 1;
         // A refusal from before is noted again if it still happens.
         self.issues.retain(|issue| issue != FULL_ISSUE);
@@ -809,6 +873,7 @@ impl Recorder {
             .map(|store| store.scan_step(self.last_now, Budget::default()))
         {
             Some(Ok(report)) => {
+                self.saving_notice.scan_failed = false;
                 let mut changed = false;
                 for issue in report.issues {
                     let name = format!("{issue:?}");
@@ -832,6 +897,7 @@ impl Recorder {
             }
             Some(Err(error)) => {
                 self.error = Some(error.into());
+                self.saving_notice.scan_failed = true;
                 false
             }
             None => false,
@@ -1707,6 +1773,26 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn saving_notice_waits_for_persistent_failure_and_a_visible_window_after_civ() {
+        let mut notice = SavingNotice::default();
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        assert!(!notice.retry(start, true));
+        assert!(notice.retry(at(5), true));
+        notice.notify(at(59), || true, || panic!("too early"));
+        assert!(!notice.retry(at(59), false));
+        notice.notify(at(60), || true, || panic!("recovered"));
+        assert!(!notice.retry(at(61), true));
+        notice.notify(at(120), || true, || panic!("new failure"));
+        notice.notify(at(121), || false, || panic!("Civ running"));
+        notice.notify(at(126), || true, || false);
+        assert!(!notice.shown);
+        notice.notify(at(131), || true, || true);
+        assert!(notice.shown);
+        notice.notify(at(136), || true, || panic!("already shown"));
+    }
+
+    #[test]
     fn updates_require_a_store_with_no_pending_save_copies() {
         assert!(!copies_finished(None));
         let dir = tempfile::tempdir().unwrap();
@@ -1749,6 +1835,14 @@ mod tests {
             None,
         )
         .unwrap();
+        actor
+            .call(|r| {
+                r.index_step();
+                assert!(!r.reading_saves());
+                Ok(())
+            })
+            .await
+            .unwrap();
         let hold = actor.pause_if_idle().await.unwrap();
         let (sent, mut done) = oneshot::channel();
         actor
@@ -2220,6 +2314,51 @@ mod tests {
         actor.join();
     }
     #[tokio::test]
+    async fn a_runtime_error_only_raises_the_notice_when_saving_stops() {
+        let temp = tempfile::tempdir().unwrap();
+        let actor = Actor::start(
+            temp.path().join("archive"),
+            temp.path().join("prefs.json"),
+            None,
+        )
+        .unwrap();
+        actor
+            .call(|r| {
+                r.error = Some(Failure::new("recording_failed"));
+                Ok(())
+            })
+            .await
+            .unwrap();
+        actor
+            .call(|r| {
+                assert!(!r.saving_notice.shown);
+                r.store()?.stop();
+                Ok(())
+            })
+            .await
+            .unwrap();
+        actor
+            .call(|r| {
+                assert!(r.saving_notice.since.is_some());
+                r.preferences.record = false;
+                r.retry_saving(Instant::now() + Duration::from_secs(65));
+                assert!(r.saving_notice.since.is_none());
+                assert!(!r.store()?.is_recording());
+                r.preferences.record = true;
+                let now = Instant::now();
+                r.retry_saving(now);
+                r.retry_saving(now + Duration::from_secs(5));
+                assert!(r.store()?.is_recording());
+                assert!(r.saving_notice.since.is_none());
+                assert!(!r.saving_notice.shown);
+                Ok(())
+            })
+            .await
+            .unwrap();
+        actor.join();
+    }
+
+    #[tokio::test]
     async fn unavailable_archive_keeps_preferences_visible_and_can_be_reopened() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("archive");
@@ -2228,9 +2367,17 @@ mod tests {
         let state = actor.call(|r| r.snapshot()).await.unwrap();
         assert_eq!(state["status"]["available"], false);
         assert_eq!(state["preferences"]["record"], true);
+        assert!(actor
+            .call(|r| Ok(r.saving_notice.since.is_some() && !r.saving_notice.shown))
+            .await
+            .unwrap());
         drop(held);
         actor
-            .call(|r| r.preferences(true, false, 30, None))
+            .call(|r| {
+                r.retry_saving(Instant::now() + Duration::from_secs(5));
+                assert!(r.saving_notice.since.is_none());
+                Ok(())
+            })
             .await
             .unwrap();
         assert_eq!(

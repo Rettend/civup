@@ -1,32 +1,56 @@
 import { expect, test } from 'bun:test'
-import { scanner, remapPaths, verifyAnalyzerRuntime } from '../apps/desktop/scripts/release-privacy'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
+import { resolve } from 'node:path'
+import { releasePrivacy, scanner, remapPaths } from '../apps/desktop/scripts/release-privacy'
 import { desktopFrontendServiceOrigin, desktopServiceCsp } from '../apps/desktop/scripts/service-config'
 import base from '../apps/desktop/src-tauri/tauri.conf.json'
 import { fixtureAlternateTarget, fixtureLocalTargetsFile } from './cloudflare-fixtures'
 
-test('rejects private strings in UTF-8 and unaligned Windows strings even across buffers without showing the match', async () => {
-  const path = String.raw`D:\workshop\repo`
-  const scan = scanner(['abc', 'local-only'], 'example-user', [path])
-  for (const secret of [
-    '"ABC"',
-    'Local-Only',
-    'Example-User',
-    path,
-    'D:/workshop/repo',
-    'C:\\Users\\someone\\src\\main.rs',
-    'D:\\other\\target\\debug',
-  ]) {
+test('finds private names, the user name and local paths in UTF-8 and Windows strings', () => {
+  const scan = scanner(['abc', 'local-only'], 'example-user', [String.raw`D:\workshop\repo`])
+  for (const secret of ['Local-Only', 'Example-User', String.raw`D:\workshop\repo`, 'D:/workshop/repo']) {
     for (const encoding of ['utf8', 'utf16le'] as const) {
-      const data = Buffer.concat([Buffer.from([1, 0, 0]), Buffer.from(secret, encoding), Buffer.alloc(4)])
-      await expect(scan([data.subarray(0, 6), data.subarray(6)])).rejects.toThrow(
-        /^Release blocked: private text or an absolute build path was found\.$/,
-      )
+      for (const pad of [2, 3]) {
+        const data = Buffer.concat([Buffer.alloc(pad), Buffer.from(secret, encoding), Buffer.alloc(4)])
+        expect(() => scan(data)).toThrow(/^Release blocked: a private name or local path was found\.$/)
+      }
     }
   }
-  await scan([Buffer.from('abcde 123abc valid')])
-  await scan([Buffer.from('id-abc-independent\0id-abc-anyLanguage\0')])
+  scan(Buffer.from('H.ABC.L localonly not-local-only2 C:/Users/vendor/build/main.cpp'))
   expect(() => scanner([], 'example-user', [])).toThrow()
-  expect(remapPaths([path]).split('\x1f')).toContain('--remap-path-prefix=D:/workshop/repo=build')
+})
+
+test('only the app and its installer may contain the server address', async () => {
+  const dir = await mkdtemp(resolve(tmpdir(), 'desktop-scan-'))
+  const host = 'service.local-only.example'
+  const origin = `https://${host}`
+  try {
+    await mkdir(resolve(dir, 'privacy'))
+    await writeFile(resolve(dir, 'privacy/policy.json'), JSON.stringify({ privateNames: ['local-only'] }))
+    const privacy = await releasePrivacy(resolve(dir, 'checkout'), resolve(dir, 'secrets'))
+    const file = resolve(dir, 'app.exe')
+    await writeFile(file, `next${origin}https://example.com wss://${host};`)
+    await privacy.check(file, origin)
+    await expect(privacy.check(file)).rejects.toThrow('blocked')
+    await writeFile(file, `${origin} https://other.local-only.example`)
+    await expect(privacy.check(file, origin)).rejects.toThrow('blocked')
+    const named = resolve(dir, `${host}.exe`)
+    await writeFile(named, '')
+    await expect(privacy.check(named, origin)).rejects.toThrow('blocked')
+    expect(() => privacy.checkText(JSON.stringify({ url: origin }))).toThrow('blocked')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('the default Rust tool and dependency folders map after their parent', () => {
+  const home = homedir()
+  const flags = remapPaths([home]).split('\x1f')
+  const parent = flags.indexOf(`--remap-path-prefix=${home}=build`)
+  expect(parent).toBeGreaterThanOrEqual(0)
+  for (const dir of ['.cargo', '.rustup'])
+    expect(flags.indexOf(`--remap-path-prefix=${resolve(home, dir)}=build`)).toBeGreaterThan(parent)
 })
 
 test('the release frontend validates the selected origin without shipping the deployment name', () => {
@@ -43,75 +67,4 @@ test('the release frontend validates the selected origin without shipping the de
   expect(desktopFrontendServiceOrigin(env)).toBe(serviceOrigin)
   expect(() => desktopFrontendServiceOrigin({ ...env, CIVUP_TARGET: 'standard' })).toThrow()
   expect(() => desktopFrontendServiceOrigin({ ...env, CIVUP_TARGET: undefined })).toThrow()
-})
-
-test('the vendor path exception still refuses local identifiers and paths', async () => {
-  const scan = scanner(['abc'], 'example-user', ['D:/local-build'], 'discord')
-  await scan([Buffer.from('C:/Users/vendor/.cargo/registry/src/lib.rs')])
-  for (const secret of ['"abc"', 'example-user', 'D:/local-build/source'])
-    await expect(scan([Buffer.from(secret)])).rejects.toThrow('blocked')
-})
-
-test('only exact analyzer path bytes with both sides of their runtime context can pass', async () => {
-  for (const encoding of ['utf8', 'utf16le'] as const) {
-    const path = Buffer.from('C:\\Users\\vendor\\build\\runtime.cpp\0', encoding)
-    const runtime = Buffer.concat([Buffer.alloc(101, 0xfe), path, Buffer.alloc(100, 0x80)])
-    const scan = scanner(['local-only'], 'example-user', ['D:\\checkout'], runtime)
-    const file = Buffer.concat([Buffer.alloc(4200, 0xff), runtime, Buffer.alloc(3000)])
-    for (const split of [4303, 4350, 6390, 6500]) await scan([file.subarray(0, split), file.subarray(split)])
-    await expect(scanner(['local-only'], 'example-user', [])([file])).rejects.toThrow('blocked')
-    for (const pos of [4300, 4301 + path.length, 4301 + path.length - 5]) {
-      const changed = Buffer.from(file)
-      changed[pos] = 0x4a
-      await expect(scan([changed])).rejects.toThrow('blocked')
-    }
-    await expect(scan([file, Buffer.from('C:/Users/other/path\0', encoding), Buffer.alloc(100)])).rejects.toThrow(
-      'blocked',
-    )
-    await expect(scan([path])).rejects.toThrow('blocked')
-  }
-})
-
-test('only the analyzer accepts a private name with exactly 64 matching stock bytes on both sides', async () => {
-  for (const encoding of ['utf8', 'utf16le'] as const) {
-    const name = Buffer.from('local-only', encoding)
-    const stock = Buffer.concat([Buffer.alloc(64), name, Buffer.alloc(64)])
-    const scan = scanner(['local-only'], 'example-user', [], stock)
-    const prefix = Buffer.alloc(4211, 0xff)
-    const file = Buffer.concat([prefix, stock, Buffer.alloc(3000)])
-    const start = prefix.length + 64
-    const end = start + name.length
-    for (const split of [start + 2, end + 10, start + 2048]) await scan([file.subarray(0, split), file.subarray(split)])
-    for (const pos of [start - 64, end + 63]) {
-      const changed = Buffer.from(file)
-      changed[pos] = 1
-      await expect(scan([changed])).rejects.toThrow('blocked')
-    }
-    const shifted = Buffer.concat([Buffer.alloc(65), name, Buffer.alloc(63), Buffer.from([1])])
-    await expect(scan([shifted])).rejects.toThrow('blocked')
-    const recased = Buffer.concat([Buffer.alloc(64), Buffer.from('Local-Only', encoding), Buffer.alloc(64)])
-    await expect(scan([recased])).rejects.toThrow('blocked')
-    await expect(scan([stock.subarray(1)])).rejects.toThrow('blocked')
-    await expect(scan([stock.subarray(0, -1)])).rejects.toThrow('blocked')
-    const script = Buffer.from('const value = "local-only";', encoding)
-    await expect(scan([Buffer.concat([file, script, Buffer.alloc(100)])])).rejects.toThrow('blocked')
-    await expect(scanner(['local-only'], 'example-user', [])([stock])).rejects.toThrow('blocked')
-    await expect(scanner(['local-only'], 'example-user', [], 'discord')([stock])).rejects.toThrow('blocked')
-  }
-})
-
-test('runtime bytes never excuse usernames or local paths in the analyzer', async () => {
-  for (const secret of ['Example-User', 'D:\\checkout\\src', 'D:/checkout/src']) {
-    for (const encoding of ['utf8', 'utf16le'] as const) {
-      const runtime = Buffer.concat([
-        Buffer.alloc(129),
-        Buffer.from(`C:/Users/vendor/src/main.cpp\0${secret}\0`, encoding),
-        Buffer.alloc(100),
-      ])
-      await expect(
-        scanner(['local-only', 'abc'], 'example-user', ['D:\\checkout'], runtime)([runtime]),
-      ).rejects.toThrow('blocked')
-    }
-  }
-  expect(() => verifyAnalyzerRuntime(Buffer.from('different runtime'))).toThrow('pinned')
 })
