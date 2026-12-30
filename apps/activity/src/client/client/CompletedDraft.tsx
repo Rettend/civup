@@ -1,11 +1,10 @@
-import type { GameMode, GameSettingsAgreement, Leader } from '@civup/game'
+import type { GameSettingsAgreement, Leader } from '@civup/game'
 import { createMemo, createSignal, For, Show } from 'solid-js'
 import { getLeader } from '@civup/game'
 import { BanSquare } from '../components/draft/BanSquare'
 import { LeaderDetailPanel } from '../components/draft/LeaderDetailPanel'
 import { PlayerSlot } from '../components/draft/PlayerSlot'
 import { SteamLobbyButton } from '../components/draft/SteamLobbyButton'
-import { CompletedDraftComposition } from '../components/draft/TeamComposition'
 import { LeaderGuidePanel, matchGuideLeaders } from '../components/leader-guide'
 import { Button } from '../components/ui/Button'
 import { IconButton } from '../components/ui/IconButton'
@@ -32,7 +31,6 @@ import { useOwnRankBand } from './pace/rank-band'
 export function CompletedDraft(props: {
   sessionId: string
   format?: string
-  mode?: GameMode
   steamLobbyLink: string | null
   gameSettings?: GameSettingsAgreement
   onDownloadMod?: () => void
@@ -168,7 +166,6 @@ export function CompletedDraft(props: {
           )}
         </For>
       </div>
-      <Show when={props.mode}>{mode => <CompletedDraftComposition mode={mode()} />}</Show>
       <Show when={(state()?.bans.length ?? 0) > 0}>
         <section class="completed-draft-bans" aria-label={t('bans')}>
           <h2>{t('bans')}</h2>

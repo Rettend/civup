@@ -4,7 +4,6 @@ import { resolve } from 'node:path'
 export const gameDataDirectory = resolve(import.meta.dirname, '../.local/game-data')
 export const gameDataFiles = {
   benchmarks: 'benchmark-data.json',
-  leaders: 'leader-stats-civgg.json',
   guide: 'guide-data.json',
   calibration: 'win-calibration.json',
 } as const
@@ -21,8 +20,6 @@ export function assertReleaseGameData(directory = gameDataDirectory) {
       const data = readGameData(key as keyof typeof gameDataFiles, directory)
       if (!data) return true
       switch (key) {
-        case 'leaders':
-          return !data.source || !data.pool || !Object.keys(data.leaders).length
         case 'guide':
           return !data.entries?.length
         case 'calibration':

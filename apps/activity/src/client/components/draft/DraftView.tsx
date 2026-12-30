@@ -35,7 +35,6 @@ import { LeaderGridOverlay } from './LeaderGridOverlay'
 import { MapVoteOverlay } from './MapVoteOverlay'
 import { MiniView } from './MiniView'
 import { SlotStrip } from './SlotStrip'
-import { DraftInfoPanel, TeamCompositionButton } from './TeamComposition'
 
 interface DraftViewProps {
   presentation?: 'activity' | 'workspace'
@@ -61,7 +60,6 @@ export function DraftView(props: DraftViewProps) {
   const workspace = () => props.presentation === 'workspace'
   const showCompletedSummary = () =>
     workspace() && state()?.status === 'complete' && !props.resultMode && (!reviewRequested() || !gridOpen())
-  const gameMode = () => inferGameMode(props.lobbyMode ?? state()?.formatId)
   const formatLabel = () =>
     formatModeLabel(props.lobbyMode ?? inferGameMode(state()?.formatId), '', {
       redDeath: isRedDeathFormatId(state()?.formatId ?? ''),
@@ -334,10 +332,7 @@ export function DraftView(props: DraftViewProps) {
                     {/* Grid toggle button */}
                     <Show when={showOverlayToggle() && !workspace()}>
                       <div class="flex pointer-events-none inset-x-0 bottom-3 justify-center absolute z-50">
-                        <div class="relative">
-                          {gridToggle()}
-                          <TeamCompositionButton mode={gameMode()} class="draft-grid-toggle-side" />
-                        </div>
+                        {gridToggle()}
                       </div>
                     </Show>
 
@@ -394,12 +389,7 @@ export function DraftView(props: DraftViewProps) {
 
                   <Show when={workspace()}>
                     <MatchWorkspaceFooter format={formatLabel()}>
-                      <Show when={showOverlayToggle()} fallback={<TeamCompositionButton mode={gameMode()} />}>
-                        <div class="relative flex">
-                          {gridToggle()}
-                          <TeamCompositionButton mode={gameMode()} class="draft-grid-toggle-side" />
-                        </div>
-                      </Show>
+                      <Show when={showOverlayToggle()}>{gridToggle()}</Show>
                     </MatchWorkspaceFooter>
                   </Show>
 
@@ -418,9 +408,6 @@ export function DraftView(props: DraftViewProps) {
                     />
                   </Show>
                 </div>
-                <Show when={workspace()}>
-                  <DraftInfoPanel mode={gameMode()} />
-                </Show>
               </div>
               <Show when={showCompletedSummary()}>
                 <div class="draft-frame-workspace">
@@ -429,7 +416,6 @@ export function DraftView(props: DraftViewProps) {
                     steamLobbyLink={steamLobbyLink()}
                     gameSettings={props.gameSettings}
                     format={formatLabel()}
-                    mode={gameMode()}
                     onDownloadMod={canDownloadCivBlitzMod() ? () => void handleModDownload() : undefined}
                     modDownloadPending={modDownloadPending()}
                     onViewDraft={() => {

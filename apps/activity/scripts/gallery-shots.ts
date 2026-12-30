@@ -249,25 +249,6 @@ const shots: Shot[] = [
   { name: 'scouting-draft-loading', path: '/scouting/draft/squad?state=loading' },
   { name: 'scouting-draft-hover', path: '/scouting/draft/squad', hover: '.match-draft-owner .cu-hover-anchor' },
   { name: 'scouting-draft-ffa', path: '/scouting/draft/ffa' },
-  { name: 'draft-team-composition-button', path: '/scouting/draft/squad' },
-  {
-    name: 'draft-team-composition-dialog',
-    path: '/scouting/draft/squad',
-    click: 'button[aria-label="Team composition"]',
-  },
-  { name: 'draft-team-composition-ffa', path: '/scouting/draft/ffa', click: 'button[aria-label="Player composition"]' },
-  { name: 'draft-team-composition-activity', path: '/scouting/draft/squad?presentation=activity' },
-  {
-    name: 'draft-team-composition-activity-before',
-    path: '/scouting/draft/squad?presentation=activity',
-    hide: '.draft-info-trigger',
-  },
-  { name: 'draft-team-composition-button-before', path: '/scouting/draft/squad', hide: '.draft-info-trigger' },
-  {
-    name: 'draft-complete-composition',
-    path: '/scouting/draft/squad?phase=complete',
-    scroll: '.completed-draft-composition',
-  },
   { name: 'draft-turn-full', path: '/scouting/draft/squad?turn=mine&motion=full' },
   { name: 'draft-turn-reduced', path: '/scouting/draft/squad?turn=mine&motion=reduced' },
   ...(['full', 'reduced'] as const).map(motion => ({

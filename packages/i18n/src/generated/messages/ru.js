@@ -1571,57 +1571,7 @@
 /** @typedef {{}} Tag_Top_10_FactInputs */
 /** @typedef {{}} Tag_WideInputs */
 /** @typedef {{}} Tag_Wide_FactInputs */
-/** @typedef {{}} Team_Comp_Ffa_LabelInputs */
-/** @typedef {{}} Team_Comp_LabelInputs */
-/** @typedef {{}} Team_Comp_Stat_CultureInputs */
-/** @typedef {{}} Team_Comp_Stat_FaithInputs */
-/** @typedef {{}} Team_Comp_Stat_GoldInputs */
-/** @typedef {{}} Team_Comp_Stat_MilitaryInputs */
-/** @typedef {{}} Team_Comp_Stat_ProductionInputs */
-/** @typedef {{}} Team_Comp_Stat_ScienceInputs */
-/** @typedef {{ turn: NonNullable<unknown> }} Team_Comp_TurnInputs */
-/** @typedef {{}} Team_Comp_Turn_LabelInputs */
 /** @typedef {{}} Team_SpawnsInputs */
-/** @typedef {{}} Team_Tag_Admiral_RaceInputs */
-/** @typedef {{}} Team_Tag_Admiral_Race_DetailInputs */
-/** @typedef {{}} Team_Tag_CavalryInputs */
-/** @typedef {{}} Team_Tag_Cavalry_DetailInputs */
-/** @typedef {{}} Team_Tag_City_StatesInputs */
-/** @typedef {{}} Team_Tag_City_States_DetailInputs */
-/** @typedef {{}} Team_Tag_Culture_ThreatInputs */
-/** @typedef {{}} Team_Tag_Culture_Threat_DetailInputs */
-/** @typedef {{}} Team_Tag_DefensiveInputs */
-/** @typedef {{}} Team_Tag_Defensive_DetailInputs */
-/** @typedef {{}} Team_Tag_DiplomacyInputs */
-/** @typedef {{}} Team_Tag_Diplomacy_DetailInputs */
-/** @typedef {{}} Team_Tag_Early_PressureInputs */
-/** @typedef {{}} Team_Tag_Early_Pressure_DetailInputs */
-/** @typedef {{}} Team_Tag_FaithInputs */
-/** @typedef {{}} Team_Tag_Faith_DetailInputs */
-/** @typedef {{}} Team_Tag_Gold_HungryInputs */
-/** @typedef {{}} Team_Tag_Gold_Hungry_DetailInputs */
-/** @typedef {{}} Team_Tag_Gold_SupportInputs */
-/** @typedef {{}} Team_Tag_Gold_Support_DetailInputs */
-/** @typedef {{}} Team_Tag_Great_PeopleInputs */
-/** @typedef {{}} Team_Tag_Great_People_DetailInputs */
-/** @typedef {{}} Team_Tag_Late_ScalingInputs */
-/** @typedef {{}} Team_Tag_Late_Scaling_DetailInputs */
-/** @typedef {{}} Team_Tag_Low_CultureInputs */
-/** @typedef {{}} Team_Tag_Low_Culture_DetailInputs */
-/** @typedef {{}} Team_Tag_NavalInputs */
-/** @typedef {{}} Team_Tag_Naval_DetailInputs */
-/** @typedef {{}} Team_Tag_Science_ThreatInputs */
-/** @typedef {{}} Team_Tag_Science_Threat_DetailInputs */
-/** @typedef {{}} Team_Tag_Slow_StartInputs */
-/** @typedef {{}} Team_Tag_Slow_Start_DetailInputs */
-/** @typedef {{}} Team_Tag_Strong_FrontlineInputs */
-/** @typedef {{}} Team_Tag_Strong_Frontline_DetailInputs */
-/** @typedef {{}} Team_Tag_Tech_LeadInputs */
-/** @typedef {{}} Team_Tag_Tech_Lead_DetailInputs */
-/** @typedef {{}} Team_Tag_Weak_FrontlineInputs */
-/** @typedef {{}} Team_Tag_Weak_Frontline_DetailInputs */
-/** @typedef {{}} Team_Tag_Writer_RaceInputs */
-/** @typedef {{}} Team_Tag_Writer_Race_DetailInputs */
 /** @typedef {{}} Trophy_AddInputs */
 /** @typedef {{}} Trophy_EventInputs */
 /** @typedef {{}} Trophy_LinkInputs */
@@ -5449,60 +5399,10 @@ export { tag_top_10 } from "./en.js"
 export { tag_top_10_fact } from "./en.js"
 export { tag_wide } from "./en.js"
 export { tag_wide_fact } from "./en.js"
-export { team_comp_ffa_label } from "./en.js"
-export { team_comp_label } from "./en.js"
-export { team_comp_stat_culture } from "./en.js"
-export { team_comp_stat_faith } from "./en.js"
-export { team_comp_stat_gold } from "./en.js"
-export { team_comp_stat_military } from "./en.js"
-export { team_comp_stat_production } from "./en.js"
-export { team_comp_stat_science } from "./en.js"
-export { team_comp_turn } from "./en.js"
-export { team_comp_turn_label } from "./en.js"
 
 export const team_spawns = /** @type {(inputs: Team_SpawnsInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Расположение команд`)
 };
-export { team_tag_admiral_race } from "./en.js"
-export { team_tag_admiral_race_detail } from "./en.js"
-export { team_tag_cavalry } from "./en.js"
-export { team_tag_cavalry_detail } from "./en.js"
-export { team_tag_city_states } from "./en.js"
-export { team_tag_city_states_detail } from "./en.js"
-export { team_tag_culture_threat } from "./en.js"
-export { team_tag_culture_threat_detail } from "./en.js"
-export { team_tag_defensive } from "./en.js"
-export { team_tag_defensive_detail } from "./en.js"
-export { team_tag_diplomacy } from "./en.js"
-export { team_tag_diplomacy_detail } from "./en.js"
-export { team_tag_early_pressure } from "./en.js"
-export { team_tag_early_pressure_detail } from "./en.js"
-export { team_tag_faith } from "./en.js"
-export { team_tag_faith_detail } from "./en.js"
-export { team_tag_gold_hungry } from "./en.js"
-export { team_tag_gold_hungry_detail } from "./en.js"
-export { team_tag_gold_support } from "./en.js"
-export { team_tag_gold_support_detail } from "./en.js"
-export { team_tag_great_people } from "./en.js"
-export { team_tag_great_people_detail } from "./en.js"
-export { team_tag_late_scaling } from "./en.js"
-export { team_tag_late_scaling_detail } from "./en.js"
-export { team_tag_low_culture } from "./en.js"
-export { team_tag_low_culture_detail } from "./en.js"
-export { team_tag_naval } from "./en.js"
-export { team_tag_naval_detail } from "./en.js"
-export { team_tag_science_threat } from "./en.js"
-export { team_tag_science_threat_detail } from "./en.js"
-export { team_tag_slow_start } from "./en.js"
-export { team_tag_slow_start_detail } from "./en.js"
-export { team_tag_strong_frontline } from "./en.js"
-export { team_tag_strong_frontline_detail } from "./en.js"
-export { team_tag_tech_lead } from "./en.js"
-export { team_tag_tech_lead_detail } from "./en.js"
-export { team_tag_weak_frontline } from "./en.js"
-export { team_tag_weak_frontline_detail } from "./en.js"
-export { team_tag_writer_race } from "./en.js"
-export { team_tag_writer_race_detail } from "./en.js"
 export { trophy_add } from "./en.js"
 export { trophy_event } from "./en.js"
 export { trophy_link } from "./en.js"

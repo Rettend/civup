@@ -91,11 +91,13 @@
   min-height: var(--client-voice-height, 48px);
 }
 .match-workspace-footer-actions {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 16px;
-  min-width: 0;
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+}
+/* Moves right only when an open voice box would cover it. */
+body:has(.client-voice:not([data-single])) .match-workspace-footer-actions {
+  left: max(50%, var(--client-voice-width, 352px) + 56px);
 }
 .match-workspace-format {
   color: var(--fg-subtle);
@@ -308,17 +310,11 @@
   border: 1px solid var(--border);
   border-radius: 8px;
 }
-.completed-draft-composition,
 .completed-draft-bans,
 .completed-draft-swaps,
 .completed-draft-next {
   max-width: 1100px;
   margin: 20px auto 0;
-}
-.completed-draft-composition {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
 }
 .completed-draft-bans {
   display: flex;
@@ -382,10 +378,6 @@
 @media (max-width: 760px) {
   .match-voice-slot {
     flex-basis: min(var(--client-voice-width, 320px), 45vw);
-  }
-  .match-workspace-footer-actions {
-    justify-content: end;
-    gap: 8px;
   }
   .match-workspace-format {
     display: none;

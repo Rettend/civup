@@ -61,12 +61,9 @@ export function paceDataPlugin(fixture?: PaceData): Plugin {
         if (!fixture && existsSync(path)) this.addWatchFile(path)
       }
       if (resolve(id) === replayStats) {
-        watch(resolve(gameDataDirectory, gameDataFiles.leaders))
         watch(resolve(gameDataDirectory, gameDataFiles.calibration))
-        const stats = fixture ? null : readGameData('leaders')
         const calibration = fixture ? null : readGameData('calibration')
-        return `export const leaderStats = () => (${JSON.stringify(stats)})
-                export const winCalibration = () => (${JSON.stringify(calibration)})`
+        return `export const winCalibration = () => (${JSON.stringify(calibration)})`
       }
       if (id === `\0${GUIDE}`) {
         watch(resolve(gameDataDirectory, gameDataFiles.guide))

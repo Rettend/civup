@@ -259,20 +259,6 @@ export {
   toLeaderboardMode,
 } from './mode.ts'
 export { createSeededRandom } from './random.ts'
-export { civggLeaderStats } from './leader-stats-civgg.ts'
-export type {
-  LeaderStatsTable,
-  TeamComposition,
-  TeamCompositionInput,
-  TeamStatKey,
-  TeamStats,
-  TeamStatTurn,
-  TeamStatValue,
-  TeamTag,
-  TeamTagId,
-  TeamTagPolarity,
-} from './team-composition.ts'
-export { analyzeTeamComposition, TEAM_STAT_KEYS, TEAM_STAT_TURNS, TEAM_TAG_IDS } from './team-composition.ts'
 export type { RandomSource } from './random.ts'
 export type {
   CompetitiveTier,
