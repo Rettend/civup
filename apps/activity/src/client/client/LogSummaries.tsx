@@ -4,7 +4,6 @@ import type { JSX } from '@solidjs/web'
 import { createMemo, For, Show } from 'solid-js'
 import { InfoTip } from '../components/stats/Figures'
 import { teamName } from '../components/stats/format'
-import { LeaderPortrait, PlayerName } from '../components/stats/Identity'
 import { valueAt } from './analysis-view'
 import { t } from './i18n'
 import { metricLabel } from './statistics-labels'
@@ -31,25 +30,12 @@ interface RangeProps {
   from: number
   to: number
   teamMode: boolean
-  compact?: boolean
 }
 
-function SubjectName(props: { subject?: AnalysisSubject; label: string; compact?: boolean }) {
+function SubjectName(props: { subject?: AnalysisSubject; label: string }) {
   return (
-    <Show
-      when={props.compact}
-      fallback={
-        <Show when={props.subject?.player} fallback={<span class="client-identity">{props.label}</span>}>
-          {player => <Identity player={player()} linked />}
-        </Show>
-      }
-    >
-      <span class="pg-summary-player">
-        <LeaderPortrait leaderId={props.subject?.leaderId ?? null} size={20} plain />
-        <Show when={props.subject?.player} fallback={<span>{props.label}</span>}>
-          {player => <PlayerName player={player()} avatar={false} />}
-        </Show>
-      </span>
+    <Show when={props.subject?.player} fallback={<span class="client-identity">{props.label}</span>}>
+      {player => <Identity player={player()} linked />}
     </Show>
   )
 }
@@ -110,7 +96,7 @@ function SummaryTable(props: RangeProps & { columns: SummaryColumn[]; label: str
             style={{ 'grid-template-columns': template() }}
           >
             <span role="cell">
-              <SubjectName subject={row.subject} label={row.label} compact={props.compact} />
+              <SubjectName subject={row.subject} label={row.label} />
             </span>
             <For each={props.columns}>
               {(column, index) => (
@@ -122,11 +108,7 @@ function SummaryTable(props: RangeProps & { columns: SummaryColumn[]; label: str
                       </span>
                     )}
                   </Show>
-                  {row.values[index()] == null
-                    ? props.compact
-                      ? '—'
-                      : t('stats_unavailable')
-                    : number(row.values[index()]!)}
+                  {row.values[index()] == null ? t('stats_unavailable') : number(row.values[index()]!)}
                 </span>
               )}
             </For>
@@ -142,33 +124,24 @@ function SummarySection(props: {
   tip: string
   from: number
   to: number
-  compact?: boolean
   recorded: boolean
   unavailable: string
   children: JSX.Element
 }) {
   return (
-    <Show when={!props.compact || props.recorded}>
-      <section
-        data-compact={props.compact || undefined}
-        class={['stats-summary', { 'pg-card': props.compact }]}
-        aria-label={props.title}
-      >
-        <div class={props.compact ? 'pg-card-head' : 'stats-list-heading'}>
-          <h3>
-            {props.title} <InfoTip text={props.tip} />
-          </h3>
-          <Show when={!props.compact}>
-            <span class="cu-num">
-              {t('stats_turn')} {props.from}-{props.to}
-            </span>
-          </Show>
-        </div>
-        <Show when={props.recorded} fallback={<p class="cu-muted">{props.unavailable}</p>}>
-          {props.children}
-        </Show>
-      </section>
-    </Show>
+    <section class="stats-summary" aria-label={props.title}>
+      <div class="stats-list-heading">
+        <h3>
+          {props.title} <InfoTip text={props.tip} />
+        </h3>
+        <span class="cu-num">
+          {t('stats_turn')} {props.from}-{props.to}
+        </span>
+      </div>
+      <Show when={props.recorded} fallback={<p class="cu-muted">{props.unavailable}</p>}>
+        {props.children}
+      </Show>
+    </section>
   )
 }
 
@@ -198,19 +171,15 @@ export function CombatSummary(props: RangeProps) {
     (...metrics: CivupAnalysisMetric[]) =>
     (subject: AnalysisSubject) =>
       growth(props.view, props.from, props.to, subject, metrics)
-  const recorded = (metric: CivupAnalysisMetric, ...related: CivupAnalysisMetric[]) =>
-    props.view.subjects.some(subject =>
-      props.compact ? [metric, ...related].some(key => range(key)(subject)) : range(metric)(subject) != null,
-    )
+  const recorded = (metric: CivupAnalysisMetric) => props.view.subjects.some(subject => range(metric)(subject) != null)
   return (
     <>
       <SummarySection
-        compact={props.compact}
         title={t('stats_damage_title')}
-        tip={recorded('damageDealt', 'damageTaken') ? t('stats_damage_note') : t('stats_damage_explanation')}
+        tip={recorded('damageDealt') ? t('stats_damage_note') : t('stats_damage_explanation')}
         from={props.from}
         to={props.to}
-        recorded={recorded('damageDealt', 'damageTaken')}
+        recorded={recorded('damageDealt')}
         unavailable={t('stats_damage_unavailable')}
       >
         <SummaryTable
@@ -223,18 +192,11 @@ export function CombatSummary(props: RangeProps) {
         />
       </SummarySection>
       <SummarySection
-        compact={props.compact}
         title={t('stats_losses_title')}
-        tip={
-          props.compact
-            ? t('stats_game_losses_note')
-            : recorded('kills')
-              ? t('stats_losses_note')
-              : t('stats_losses_explanation')
-        }
+        tip={recorded('kills') ? t('stats_losses_note') : t('stats_losses_explanation')}
         from={props.from}
         to={props.to}
-        recorded={recorded('kills', 'unitsLost', 'citiesConquered', 'citiesLost', ...PILLAGED)}
+        recorded={recorded('kills')}
         unavailable={t('stats_losses_unavailable')}
       >
         <SummaryTable
@@ -281,18 +243,11 @@ export function GoldSummary(props: RangeProps) {
   const subject = (key: string) => props.view.subjects.find(item => item.key === key)
   return (
     <SummarySection
-      compact={props.compact}
       title={t('stats_gold_deals_title')}
-      tip={
-        props.compact
-          ? t('stats_game_gold_note')
-          : props.view.transfers
-            ? t('stats_gold_deals_note')
-            : t('stats_gold_deals_explanation')
-      }
+      tip={props.view.transfers ? t('stats_gold_deals_note') : t('stats_gold_deals_explanation')}
       from={props.from}
       to={props.to}
-      recorded={props.compact ? transfers().some(item => item.amount > 0) : props.view.transfers != null}
+      recorded={props.view.transfers != null}
       unavailable={t('stats_gold_deals_unavailable')}
     >
       <Show when={transfers().length} fallback={<p class="cu-muted">{t('stats_gold_deals_none')}</p>}>
@@ -317,18 +272,10 @@ export function GoldSummary(props: RangeProps) {
             {pair => (
               <div class="stats-summary-row" role="row">
                 <span role="cell">
-                  <SubjectName
-                    subject={subject(pair.from)}
-                    label={subject(pair.from)?.label ?? pair.from}
-                    compact={props.compact}
-                  />
+                  <SubjectName subject={subject(pair.from)} label={subject(pair.from)?.label ?? pair.from} />
                 </span>
                 <span role="cell">
-                  <SubjectName
-                    subject={subject(pair.to)}
-                    label={subject(pair.to)?.label ?? pair.to}
-                    compact={props.compact}
-                  />
+                  <SubjectName subject={subject(pair.to)} label={subject(pair.to)?.label ?? pair.to} />
                 </span>
                 <span role="cell" class="stats-summary-value cu-num">
                   {pair.once ? number(pair.once) : '-'}

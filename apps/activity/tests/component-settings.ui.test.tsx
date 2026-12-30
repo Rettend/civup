@@ -1,11 +1,14 @@
 import type { ComponentAction, ComponentResult, Installation } from '../src/client/platform/companion'
-import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { beforeEach, expect, test, vi } from 'vite-plus/test'
 import { ComponentSettings } from '../src/client/client/ComponentSettings'
+import { OverlaySettings } from '../src/client/client/OverlaySettings'
+import { ModCheckPanel } from '../src/client/components/mod-check/ModCheck'
 
 const native = vi.hoisted(() => ({
   component: vi.fn(),
+  bgeAuto: vi.fn(),
   chooseGame: vi.fn(),
   setRunning: (_running: boolean) => {},
   setFolder: (_folder: string | null) => {},
@@ -16,7 +19,11 @@ const native = vi.hoisted(() => ({
 vi.mock('../src/client/platform/desktop-platform', () => ({ isDesktop: () => true }))
 vi.mock('../src/client/client/CompanionFeedback', () => ({ GameFeedback: () => null }))
 vi.mock('../src/client/client/GameConnectionSettings', () => ({ GameConnectionSettings: () => null }))
-vi.mock('../src/client/platform/mod-check', () => ({ runModCheck: native.check }))
+vi.mock('../src/client/platform/mod-check', async importOriginal => ({
+  ...(await importOriginal<typeof import('../src/client/platform/mod-check')>()),
+  runModCheck: native.check,
+  localCheck: () => ({ installation: selected, mods: null, logging: true, checkedAt: 0, release: null }),
+}))
 vi.mock('../src/client/platform/companion', () => {
   const [running, setRunning] = createSignal(false)
   const [folder, setFolder] = createSignal<string | null>(null)
@@ -25,7 +32,8 @@ vi.mock('../src/client/platform/companion', () => {
   native.setFolder = setFolder
   native.update = () => setVersion(value => value + 1)
   return {
-    companion: { component: native.component, chooseGame: native.chooseGame },
+    companion: { component: native.component, chooseGame: native.chooseGame, bgeAuto: native.bgeAuto },
+    companionBusy: () => false,
     componentOperationBusy: () => false,
     companionError: () => native.error,
     companionState: () => ({
@@ -82,6 +90,66 @@ beforeEach(() => {
     return { installation }
   })
 })
+
+test('automatic BGE updates default on and can be turned off in game settings', () => {
+  render(() => <OverlaySettings />)
+  const toggle = screen.getByRole('switch', { name: 'Update BGE automatically' })
+  expect(toggle.getAttribute('aria-checked')).toBe('true')
+  fireEvent.click(toggle)
+  expect(native.bgeAuto).toHaveBeenCalledWith(false)
+})
+
+test('the BGE row offers Update for an official pair installed without an ownership record', async () => {
+  selected = { ...installation, installedByHand: true, installedVersion: '1.0.0', update: 'available' }
+  render(() => <ModCheckPanel />)
+  expect(await screen.findByText('1.0.0')).toBeTruthy()
+  expect(screen.queryByText('Custom build')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Update' }))
+  await waitFor(() => expect(native.component).toHaveBeenCalledWith({ kind: 'update', release_id: release.id }))
+})
+
+test.each([false, true])(
+  'custom BGE replacement requires confirmation, installed by hand: %s',
+  async installedByHand => {
+    selected = {
+      ...installation,
+      state: installedByHand ? 'unmanaged' : 'repair_required',
+      installedByHand,
+      installedVersion: '1.0.0',
+      customBuild: true,
+    }
+    render(() => (
+      <>
+        <ModCheckPanel />
+        <ComponentSettings />
+      </>
+    ))
+    expect(await screen.findByText('Custom build')).toBeTruthy()
+    expect(screen.getByText('1.0.0')).toBeTruthy()
+    expect(screen.queryByText('BGE files need repair.')).toBeNull()
+    const button = screen.getByRole('button', { name: 'Replace with official BGE' })
+    native.setRunning(true)
+    flush()
+    expect(button).toHaveProperty('disabled', true)
+    native.setRunning(false)
+    flush()
+    fireEvent.click(button)
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    flush()
+    expect(native.component).not.toHaveBeenCalled()
+    fireEvent.click(button)
+    const confirmation = await screen.findByRole('dialog')
+    fireEvent.click(within(confirmation).getByRole('button', { name: 'Replace with official BGE' }))
+    await waitFor(() =>
+      expect(native.component).toHaveBeenCalledWith({
+        kind: 'replace',
+        release_id: release.id,
+        game_dir: selected.gameDir,
+      }),
+    )
+  },
+)
 
 test('component setup progresses from detection and folder selection to download and install', async () => {
   render(() => <ComponentSettings />)

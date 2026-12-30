@@ -22,17 +22,36 @@ export { localCheck, setLocalCheck, checking as modCheckRunning }
 let running: Promise<LocalCheck | null> | null = null
 let askingLatest = false
 
-async function component(kind: 'inspect' | 'check'): Promise<ComponentResult | null> {
+async function component(kind: 'inspect' | 'check' | 'cached_check'): Promise<ComponentResult | null> {
   try {
     return await invoke<ComponentResult>('companion_component', { action: { kind } })
   } catch (error) {
+    if (kind !== 'inspect') return component('inspect')
     console.warn('Game folder check failed', error)
     return null
   }
 }
 
+let updating = false
+export async function updateBgeAutomatically() {
+  if (!isDesktop() || updating) return null
+  updating = true
+  try {
+    const result = await invoke<ComponentResult | null>('companion_component', { action: { kind: 'automatic' } })
+    if (!result?.completed) return null
+    if (running) await running
+    await runModCheck({ latest: true })
+    return result.installation?.installedVersion ?? null
+  } catch {
+    // Background errors stay out of the player's manual install and recording feedback.
+    return null
+  } finally {
+    updating = false
+  }
+}
+
 /** Reads the mod list, BGE and capture options. With `latest`, also asks for the newest BGE release. */
-export function runModCheck(options: { latest?: boolean } = {}): Promise<LocalCheck | null> {
+export function runModCheck(options: { latest?: boolean; force?: boolean } = {}): Promise<LocalCheck | null> {
   if (!isDesktop()) return Promise.resolve(null)
   if (running) return options.latest && !askingLatest ? running.then(() => runModCheck(options)) : running
   askingLatest = !!options.latest
@@ -46,7 +65,7 @@ export function runModCheck(options: { latest?: boolean } = {}): Promise<LocalCh
           console.warn('Mod check failed', error)
           return null
         }),
-        component(options.latest ? 'check' : 'inspect'),
+        component(options.force ? 'check' : options.latest ? 'cached_check' : 'inspect'),
       ])
       const previous = localCheck()
       const next: LocalCheck = {
@@ -70,7 +89,8 @@ export function runModCheck(options: { latest?: boolean } = {}): Promise<LocalCh
 export function bgeState(check: LocalCheck): { installed: boolean; update: boolean } | null {
   const installation = check.installation
   if (!installation) return null
-  if (installation.installedByHand) return { installed: true, update: false }
+  if (installation.customBuild) return { installed: true, update: false }
+  if (installation.installedByHand) return { installed: true, update: installation.update === 'available' }
   const installed = installation.state === 'installed' && !!installation.installedVersion
   const update = installed && (installation.update === 'available' || installation.update === 'repair_required')
   return { installed, update }

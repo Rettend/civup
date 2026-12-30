@@ -187,6 +187,7 @@
 /** @typedef {{}} Civblitz_Download_ModInputs */
 /** @typedef {{}} CloseInputs */
 /** @typedef {{}} Close_VoiceInputs */
+/** @typedef {{}} Component_AutoInputs */
 /** @typedef {{}} Component_AvailableInputs */
 /** @typedef {{}} Component_CheckInputs */
 /** @typedef {{}} Component_Check_AgainInputs */
@@ -195,6 +196,7 @@
 /** @typedef {{}} Component_Close_GameInputs */
 /** @typedef {{}} Component_CompletedInputs */
 /** @typedef {{}} Component_Completed_Inspection_FailedInputs */
+/** @typedef {{}} Component_CustomInputs */
 /** @typedef {{}} Component_DetectInputs */
 /** @typedef {{}} Component_DownloadInputs */
 /** @typedef {{}} Component_Files_ChangedInputs */
@@ -209,9 +211,12 @@
 /** @typedef {{}} Component_RemoveInputs */
 /** @typedef {{}} Component_Remove_ConfirmationInputs */
 /** @typedef {{}} Component_Repair_RequiredInputs */
+/** @typedef {{}} Component_ReplaceInputs */
+/** @typedef {{}} Component_Replace_ConfirmationInputs */
 /** @typedef {{}} Component_RunningInputs */
 /** @typedef {{}} Component_TitleInputs */
 /** @typedef {{}} Component_UpdateInputs */
+/** @typedef {{ version: NonNullable<unknown> }} Component_UpdatedInputs */
 /** @typedef {{}} Connection_LostInputs */
 /** @typedef {{}} Correct_LeadersInputs */
 /** @typedef {{}} Correct_ResultInputs */
@@ -374,6 +379,16 @@
 /** @typedef {{}} Era_ModernInputs */
 /** @typedef {{}} Era_RenaissanceInputs */
 /** @typedef {{}} ExpandInputs */
+/** @typedef {{ leader: NonNullable<unknown>, turns: NonNullable<unknown> }} Fact_Enemy_LandInputs */
+/** @typedef {{ leader: NonNullable<unknown>, turns: NonNullable<unknown>, units: NonNullable<unknown> }} Fact_Enemy_Land_UnitsInputs */
+/** @typedef {{ name: NonNullable<unknown>, turn: NonNullable<unknown> }} Fact_First_ToInputs */
+/** @typedef {{ count: NonNullable<unknown> }} Fact_Lost_CitiesInputs */
+/** @typedef {{}} Fact_Lost_CityInputs */
+/** @typedef {{ count: NonNullable<unknown> }} Fact_Lost_UnitsInputs */
+/** @typedef {{ count: NonNullable<unknown> }} Fact_Took_CitiesInputs */
+/** @typedef {{}} Fact_Took_CityInputs */
+/** @typedef {{}} Fact_Took_City_StateInputs */
+/** @typedef {{ count: NonNullable<unknown> }} Fact_Took_City_StatesInputs */
 /** @typedef {{}} FileInputs */
 /** @typedef {{}} Finish_Current_DraftInputs */
 /** @typedef {{}} First_Place_RateInputs */
@@ -586,15 +601,16 @@
 /** @typedef {{}} Match_Bar_Your_PickInputs */
 /** @typedef {{}} Match_Changed_OnInputs */
 /** @typedef {{}} Match_ChangesInputs */
-/** @typedef {{}} Match_Copy_LinkInputs */
 /** @typedef {{}} Match_In_BrowserInputs */
-/** @typedef {{}} Match_Link_CopiedInputs */
 /** @typedef {{}} Match_Load_FailedInputs */
 /** @typedef {{}} Match_Result_ChangedInputs */
 /** @typedef {{}} Match_Result_Changed_ByInputs */
 /** @typedef {{}} Match_ScrappedInputs */
 /** @typedef {{}} Match_See_ChangesInputs */
 /** @typedef {{}} Match_TypeInputs */
+/** @typedef {{}} Match_Vote_FailedInputs */
+/** @typedef {{}} Match_Vote_QuestionInputs */
+/** @typedef {{}} Match_Vote_SkipInputs */
 /** @typedef {{}} Match_Workspace_Choose_LeadersInputs */
 /** @typedef {{}} Match_Workspace_Click_ConfirmInputs */
 /** @typedef {{}} Match_Workspace_Confirm_ScrapInputs */
@@ -628,6 +644,25 @@
 /** @typedef {{}} Match_Workspace_YouInputs */
 /** @typedef {{}} Match_Workspace_Your_TeamInputs */
 /** @typedef {{}} MaximizeInputs */
+/** @typedef {{}} Military_ArmyInputs */
+/** @typedef {{}} Military_Best_UnitInputs */
+/** @typedef {{}} Military_Damage_FromInputs */
+/** @typedef {{}} Military_Damage_Per_100Inputs */
+/** @typedef {{}} Military_Damage_Per_TurnInputs */
+/** @typedef {{}} Military_Damage_ToInputs */
+/** @typedef {{}} Military_HealedInputs */
+/** @typedef {{}} Military_Killed_WorthInputs */
+/** @typedef {{}} Military_Lost_WorthInputs */
+/** @typedef {{}} Military_MadeInputs */
+/** @typedef {{}} Military_MinorsInputs */
+/** @typedef {{}} Military_Own_Buildings_PillagedInputs */
+/** @typedef {{}} Military_Own_Districts_PillagedInputs */
+/** @typedef {{}} Military_Own_Improvements_PillagedInputs */
+/** @typedef {{}} Military_Own_Units_LostInputs */
+/** @typedef {{}} Military_Per_UnitInputs */
+/** @typedef {{}} Military_ProductionInputs */
+/** @typedef {{}} Military_UnitsInputs */
+/** @typedef {{}} Military_Units_KilledInputs */
 /** @typedef {{}} MinimizeInputs */
 /** @typedef {{}} Mod_Check_Bbg_MissingInputs */
 /** @typedef {{}} Mod_Check_Bbg_OffInputs */
@@ -1171,9 +1206,31 @@
 /** @typedef {{}} Stats_DefeatInputs */
 /** @typedef {{}} Stats_Development_TimelineInputs */
 /** @typedef {{}} Stats_DisabledInputs */
+/** @typedef {{ count: NonNullable<unknown>, total: NonNullable<unknown> }} Stats_Discounts_FewInputs */
+/** @typedef {{ count: NonNullable<unknown>, total: NonNullable<unknown> }} Stats_Discounts_FinishedInputs */
+/** @typedef {{ count: NonNullable<unknown>, total: NonNullable<unknown> }} Stats_Discounts_ManyInputs */
+/** @typedef {{ count: NonNullable<unknown>, total: NonNullable<unknown> }} Stats_Discounts_PlacedInputs */
+/** @typedef {{}} Stats_Districts_AllInputs */
+/** @typedef {{}} Stats_Districts_By_CityInputs */
+/** @typedef {{}} Stats_Districts_CapitalInputs */
+/** @typedef {{ number: NonNullable<unknown> }} Stats_Districts_CityInputs */
+/** @typedef {{ finished: NonNullable<unknown>, kinds: NonNullable<unknown> }} Stats_Districts_CountsInputs */
+/** @typedef {{ finished: NonNullable<unknown> }} Stats_Districts_Counts_One_KindInputs */
 /** @typedef {{}} Stats_Districts_DiscountedInputs */
+/** @typedef {{}} Stats_Districts_FinishedInputs */
+/** @typedef {{}} Stats_Districts_Finished_TotalInputs */
+/** @typedef {{}} Stats_Districts_FirstInputs */
+/** @typedef {{}} Stats_Districts_Fourth_CityInputs */
 /** @typedef {{}} Stats_Districts_Full_PriceInputs */
+/** @typedef {{}} Stats_Districts_Kinds_UnlockedInputs */
+/** @typedef {{}} Stats_Districts_Later_CitiesInputs */
+/** @typedef {{ step: NonNullable<unknown>, next: NonNullable<unknown> }} Stats_Districts_Needed_ForInputs */
+/** @typedef {{}} Stats_Districts_Not_Placed_YetInputs */
+/** @typedef {{}} Stats_Districts_PlacedInputs */
+/** @typedef {{}} Stats_Districts_Second_CityInputs */
+/** @typedef {{}} Stats_Districts_Third_CityInputs */
 /** @typedef {{}} Stats_Districts_TotalInputs */
+/** @typedef {{}} Stats_Districts_UnlockedInputs */
 /** @typedef {{}} Stats_DownloadInputs */
 /** @typedef {{}} Stats_DraftInputs */
 /** @typedef {{}} Stats_Draft_PartialInputs */
@@ -1223,8 +1280,6 @@
 /** @typedef {{}} Stats_FromInputs */
 /** @typedef {{}} Stats_From_TurnInputs */
 /** @typedef {{}} Stats_Frozen_RanksInputs */
-/** @typedef {{}} Stats_Game_Gold_NoteInputs */
-/** @typedef {{}} Stats_Game_Losses_NoteInputs */
 /** @typedef {{}} Stats_Game_ShortInputs */
 /** @typedef {{}} Stats_GamesInputs */
 /** @typedef {{}} Stats_Games_ShortInputs */
@@ -1238,6 +1293,7 @@
 /** @typedef {{}} Stats_Gold_PairsInputs */
 /** @typedef {{}} Stats_Gold_Per_TurnInputs */
 /** @typedef {{ amount: NonNullable<unknown>, turns: NonNullable<unknown> }} Stats_Gold_Per_Turn_ValueInputs */
+/** @typedef {{}} Stats_Gold_RecipientsInputs */
 /** @typedef {{}} Stats_Gold_Sent_ToInputs */
 /** @typedef {{}} Stats_Group_EconomyInputs */
 /** @typedef {{}} Stats_Group_ExpansionInputs */
@@ -1280,6 +1336,7 @@
 /** @typedef {{}} Stats_Losses_ShortInputs */
 /** @typedef {{}} Stats_Losses_TitleInputs */
 /** @typedef {{}} Stats_Losses_UnavailableInputs */
+/** @typedef {{}} Stats_Lost_A_CityInputs */
 /** @typedef {{ city: NonNullable<unknown> }} Stats_Lost_CityInputs */
 /** @typedef {{}} Stats_MapInputs */
 /** @typedef {{}} Stats_Map_UnknownInputs */
@@ -1378,6 +1435,8 @@
 /** @typedef {{}} Stats_Pace_Rank_LegionInputs */
 /** @typedef {{}} Stats_Pace_Rank_SquireInputs */
 /** @typedef {{}} Stats_Pace_RpInputs */
+/** @typedef {{ metric: NonNullable<unknown>, side: NonNullable<unknown>, other: NonNullable<unknown> }} Stats_Pace_Side_LeadInputs */
+/** @typedef {{ side: NonNullable<unknown> }} Stats_Pace_Side_Win_ChanceInputs */
 /** @typedef {{}} Stats_Pace_Source_ArchiveInputs */
 /** @typedef {{}} Stats_Pace_Source_CivggInputs */
 /** @typedef {{}} Stats_Pace_Source_CivupInputs */
@@ -1488,6 +1547,7 @@
 /** @typedef {{}} Stats_Timing_UniversityInputs */
 /** @typedef {{}} Stats_ToInputs */
 /** @typedef {{}} Stats_To_TurnInputs */
+/** @typedef {{}} Stats_Took_A_CityInputs */
 /** @typedef {{ city: NonNullable<unknown> }} Stats_Took_CityInputs */
 /** @typedef {{}} Stats_Treasury_ExplanationInputs */
 /** @typedef {{}} Stats_TurnInputs */
@@ -2195,6 +2255,10 @@ export const close_voice = /** @type {(inputs: Close_VoiceInputs) => LocalizedSt
 	return /** @type {LocalizedString} */ (`Закрыть сведения о голосовом чате`)
 };
 
+export const component_auto = /** @type {(inputs: Component_AutoInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`Обновлять BGE автоматически`)
+};
+
 export const component_available = /** @type {(inputs: Component_AvailableInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Доступные BGE`)
 };
@@ -2222,6 +2286,10 @@ export const component_completed = /** @type {(inputs: Component_CompletedInputs
 
 export const component_completed_inspection_failed = /** @type {(inputs: Component_Completed_Inspection_FailedInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Изменение DLL завершено, но файлы не удалось проверить. Обновите для проверки.`)
+};
+
+export const component_custom = /** @type {(inputs: Component_CustomInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`Своя сборка`)
 };
 
 export const component_detect = /** @type {(inputs: Component_DetectInputs) => LocalizedString} */ () => {
@@ -2273,6 +2341,14 @@ export const component_remove = /** @type {(inputs: Component_RemoveInputs) => L
 };
 export { component_remove_confirmation } from "./en.js"
 export { component_repair_required } from "./en.js"
+
+export const component_replace = /** @type {(inputs: Component_ReplaceInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`Заменить на официальную`)
+};
+
+export const component_replace_confirmation = /** @type {(inputs: Component_Replace_ConfirmationInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`Заменить эту сборку официальной версией BGE?`)
+};
 export { component_running } from "./en.js"
 
 export const component_title = /** @type {(inputs: Component_TitleInputs) => LocalizedString} */ () => {
@@ -2281,6 +2357,10 @@ export const component_title = /** @type {(inputs: Component_TitleInputs) => Loc
 
 export const component_update = /** @type {(inputs: Component_UpdateInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Обновить`)
+};
+
+export const component_updated = /** @type {(inputs: Component_UpdatedInputs) => LocalizedString} */ (i) => {
+	return /** @type {LocalizedString} */ (`BGE обновлён до версии ${i?.version}`)
 };
 export { connection_lost } from "./en.js"
 
@@ -2513,6 +2593,16 @@ export const era_renaissance = /** @type {(inputs: Era_RenaissanceInputs) => Loc
 	return /** @type {LocalizedString} */ (`Возрождение`)
 };
 export { expand } from "./en.js"
+export { fact_enemy_land } from "./en.js"
+export { fact_enemy_land_units } from "./en.js"
+export { fact_first_to } from "./en.js"
+export { fact_lost_cities } from "./en.js"
+export { fact_lost_city } from "./en.js"
+export { fact_lost_units } from "./en.js"
+export { fact_took_cities } from "./en.js"
+export { fact_took_city } from "./en.js"
+export { fact_took_city_state } from "./en.js"
+export { fact_took_city_states } from "./en.js"
 
 export const file = /** @type {(inputs: FileInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Файл`)
@@ -2896,12 +2986,10 @@ export { match_changed_on } from "./en.js"
 export const match_changes = /** @type {(inputs: Match_ChangesInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Изменения результата`)
 };
-export { match_copy_link } from "./en.js"
 
 export const match_in_browser = /** @type {(inputs: Match_In_BrowserInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Используйте браузер, чтобы присоединиться к матчу и участвовать в драфте.`)
 };
-export { match_link_copied } from "./en.js"
 
 export const match_load_failed = /** @type {(inputs: Match_Load_FailedInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Не удалось загрузить матч.`)
@@ -2917,6 +3005,9 @@ export { match_see_changes } from "./en.js"
 export const match_type = /** @type {(inputs: Match_TypeInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Тип матча`)
 };
+export { match_vote_failed } from "./en.js"
+export { match_vote_question } from "./en.js"
+export { match_vote_skip } from "./en.js"
 export { match_workspace_choose_leaders } from "./en.js"
 export { match_workspace_click_confirm } from "./en.js"
 export { match_workspace_confirm_scrap } from "./en.js"
@@ -2953,6 +3044,25 @@ export { match_workspace_your_team } from "./en.js"
 export const maximize = /** @type {(inputs: MaximizeInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Развернуть или восстановить`)
 };
+export { military_army } from "./en.js"
+export { military_best_unit } from "./en.js"
+export { military_damage_from } from "./en.js"
+export { military_damage_per_100 } from "./en.js"
+export { military_damage_per_turn } from "./en.js"
+export { military_damage_to } from "./en.js"
+export { military_healed } from "./en.js"
+export { military_killed_worth } from "./en.js"
+export { military_lost_worth } from "./en.js"
+export { military_made } from "./en.js"
+export { military_minors } from "./en.js"
+export { military_own_buildings_pillaged } from "./en.js"
+export { military_own_districts_pillaged } from "./en.js"
+export { military_own_improvements_pillaged } from "./en.js"
+export { military_own_units_lost } from "./en.js"
+export { military_per_unit } from "./en.js"
+export { military_production } from "./en.js"
+export { military_units } from "./en.js"
+export { military_units_killed } from "./en.js"
 
 export const minimize = /** @type {(inputs: MinimizeInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Свернуть`)
@@ -3270,7 +3380,7 @@ export const recording_active = /** @type {(inputs: Recording_ActiveInputs) => L
 };
 
 export const recording_auto_upload = /** @type {(inputs: Recording_Auto_UploadInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Автоматически отправлять завершённые матчи CivUp`)
+	return /** @type {LocalizedString} */ (`Делиться подробностями игры`)
 };
 
 export const recording_bundle_incomplete = /** @type {(inputs: Recording_Bundle_IncompleteInputs) => LocalizedString} */ () => {
@@ -3471,7 +3581,7 @@ export const recording_private_archive = /** @type {(inputs: Recording_Private_A
 };
 
 export const recording_public_notice = /** @type {(inputs: Recording_Public_NoticeInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Отправленные завершённые игры и их сохранения общедоступны. Тренировочные игры остаются на компьютере, пока вы сами не решите их отправить.`)
+	return /** @type {LocalizedString} */ (`Включает первое сохранение и несколько журналов Civ.`)
 };
 
 export const recording_recovering = /** @type {(inputs: Recording_RecoveringInputs) => LocalizedString} */ () => {
@@ -3706,7 +3816,7 @@ export const recording_upload_limit = /** @type {(inputs: Recording_Upload_Limit
 };
 
 export const recording_upload_match = /** @type {(inputs: Recording_Upload_MatchInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Отправить сохранения матча`)
+	return /** @type {LocalizedString} */ (`Отправить подробности игры`)
 };
 
 export const recording_upload_paused = /** @type {(inputs: Recording_Upload_PausedInputs) => LocalizedString} */ () => {
@@ -4390,15 +4500,15 @@ export const stats_all_time_rating = /** @type {(inputs: Stats_All_Time_RatingIn
 };
 
 export const stats_analysis_failed = /** @type {(inputs: Stats_Analysis_FailedInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Результат сохранён, но завершить анализ игры не удалось.`)
+	return /** @type {LocalizedString} */ (`Результат сохранён, но подготовить подробности игры не удалось.`)
 };
 
 export const stats_analysis_pending = /** @type {(inputs: Stats_Analysis_PendingInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Результат сохранён. Выполняется анализ игры.`)
+	return /** @type {LocalizedString} */ (`Результат сохранён. Подробности игры готовятся.`)
 };
 
 export const stats_analysis_unavailable = /** @type {(inputs: Stats_Analysis_UnavailableInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Подробный анализ этого матча недоступен.`)
+	return /** @type {LocalizedString} */ (`Подробности игры для этого матча недоступны.`)
 };
 export { stats_average } from "./en.js"
 export { stats_ban_rate } from "./en.js"
@@ -4474,9 +4584,31 @@ export const stats_development_timeline = /** @type {(inputs: Stats_Development_
 export const stats_disabled = /** @type {(inputs: Stats_DisabledInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Выключено`)
 };
+export { stats_discounts_few } from "./en.js"
+export { stats_discounts_finished } from "./en.js"
+export { stats_discounts_many } from "./en.js"
+export { stats_discounts_placed } from "./en.js"
+export { stats_districts_all } from "./en.js"
+export { stats_districts_by_city } from "./en.js"
+export { stats_districts_capital } from "./en.js"
+export { stats_districts_city } from "./en.js"
+export { stats_districts_counts } from "./en.js"
+export { stats_districts_counts_one_kind } from "./en.js"
 export { stats_districts_discounted } from "./en.js"
+export { stats_districts_finished } from "./en.js"
+export { stats_districts_finished_total } from "./en.js"
+export { stats_districts_first } from "./en.js"
+export { stats_districts_fourth_city } from "./en.js"
 export { stats_districts_full_price } from "./en.js"
+export { stats_districts_kinds_unlocked } from "./en.js"
+export { stats_districts_later_cities } from "./en.js"
+export { stats_districts_needed_for } from "./en.js"
+export { stats_districts_not_placed_yet } from "./en.js"
+export { stats_districts_placed } from "./en.js"
+export { stats_districts_second_city } from "./en.js"
+export { stats_districts_third_city } from "./en.js"
 export { stats_districts_total } from "./en.js"
+export { stats_districts_unlocked } from "./en.js"
 
 export const stats_download = /** @type {(inputs: Stats_DownloadInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Скачать`)
@@ -4603,7 +4735,7 @@ export const stats_external_contributed = /** @type {(inputs: Stats_External_Con
 };
 
 export const stats_external_failed = /** @type {(inputs: Stats_External_FailedInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Не удалось завершить анализ.`)
+	return /** @type {LocalizedString} */ (`Не удалось подготовить подробности игры.`)
 };
 
 export const stats_external_notice = /** @type {(inputs: Stats_External_NoticeInputs) => LocalizedString} */ () => {
@@ -4611,7 +4743,7 @@ export const stats_external_notice = /** @type {(inputs: Stats_External_NoticeIn
 };
 
 export const stats_external_pending = /** @type {(inputs: Stats_External_PendingInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Выполняется анализ.`)
+	return /** @type {LocalizedString} */ (`Подробности игры готовятся.`)
 };
 
 export const stats_external_player = /** @type {(inputs: Stats_External_PlayerInputs) => LocalizedString} */ () => {
@@ -4623,7 +4755,7 @@ export const stats_external_title = /** @type {(inputs: Stats_External_TitleInpu
 };
 
 export const stats_external_unavailable = /** @type {(inputs: Stats_External_UnavailableInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Подробный анализ этой загрузки недоступен.`)
+	return /** @type {LocalizedString} */ (`Подробности игры для этой загрузки недоступны.`)
 };
 export { stats_find_player } from "./en.js"
 export { stats_finding_builder_charges } from "./en.js"
@@ -4652,8 +4784,6 @@ export const stats_from_turn = /** @type {(inputs: Stats_From_TurnInputs) => Loc
 export const stats_frozen_ranks = /** @type {(inputs: Stats_Frozen_RanksInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Ранги выбранного сезона`)
 };
-export { stats_game_gold_note } from "./en.js"
-export { stats_game_losses_note } from "./en.js"
 export { stats_game_short } from "./en.js"
 export { stats_games } from "./en.js"
 export { stats_games_short } from "./en.js"
@@ -4670,6 +4800,7 @@ export { stats_gold_one_time } from "./en.js"
 export { stats_gold_pairs } from "./en.js"
 export { stats_gold_per_turn } from "./en.js"
 export { stats_gold_per_turn_value } from "./en.js"
+export { stats_gold_recipients } from "./en.js"
 export { stats_gold_sent_to } from "./en.js"
 
 export const stats_group_economy = /** @type {(inputs: Stats_Group_EconomyInputs) => LocalizedString} */ () => {
@@ -4745,6 +4876,7 @@ export { stats_losses_note } from "./en.js"
 export { stats_losses_short } from "./en.js"
 export { stats_losses_title } from "./en.js"
 export { stats_losses_unavailable } from "./en.js"
+export { stats_lost_a_city } from "./en.js"
 export { stats_lost_city } from "./en.js"
 
 export const stats_map = /** @type {(inputs: Stats_MapInputs) => LocalizedString} */ () => {
@@ -4963,6 +5095,8 @@ export { stats_pace_rank_gladiator } from "./en.js"
 export { stats_pace_rank_legion } from "./en.js"
 export { stats_pace_rank_squire } from "./en.js"
 export { stats_pace_rp } from "./en.js"
+export { stats_pace_side_lead } from "./en.js"
+export { stats_pace_side_win_chance } from "./en.js"
 export { stats_pace_source_archive } from "./en.js"
 export { stats_pace_source_civgg } from "./en.js"
 export { stats_pace_source_civup } from "./en.js"
@@ -5012,7 +5146,7 @@ export const stats_population_picks = /** @type {(inputs: Stats_Population_Picks
 };
 
 export const stats_postgame = /** @type {(inputs: Stats_PostgameInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Анализ после матча`)
+	return /** @type {LocalizedString} */ (`Подробности игры`)
 };
 export { stats_provisional } from "./en.js"
 export { stats_rank_graph_description } from "./en.js"
@@ -5229,6 +5363,7 @@ export const stats_to = /** @type {(inputs: Stats_ToInputs) => LocalizedString} 
 export const stats_to_turn = /** @type {(inputs: Stats_To_TurnInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`До хода`)
 };
+export { stats_took_a_city } from "./en.js"
 export { stats_took_city } from "./en.js"
 
 export const stats_treasury_explanation = /** @type {(inputs: Stats_Treasury_ExplanationInputs) => LocalizedString} */ () => {

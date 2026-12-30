@@ -122,7 +122,6 @@ export function computeListItemBoxShadow(
 
 function useLeaderCardState(props: LeaderCardProps) {
   const availability = untrack(() => (props.selectionOnly ? null : (props.availability ?? createLeaderAvailability())))
-  const state = () => draftStore.state
   const step = currentStep
 
   const isBanned = (): boolean => availability?.banned().has(props.leader.id) ?? false

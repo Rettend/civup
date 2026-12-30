@@ -27,6 +27,12 @@ const CAPTURE_VERSION: &str = "civup-native-1";
 
 type Analyzer = fn(&Path, &Path, &str, &CaptureContext) -> Result<Vec<u8>>;
 pub(super) trait Transport: Sync {
+    fn before_details(
+        &self,
+        _tickets: &[Upload],
+    ) -> impl std::future::Future<Output = Result<()>> + Send {
+        std::future::ready(self.current())
+    }
     fn analyzer(&self) -> Option<Analyzer> {
         Some(super::analysis::analyze_ranked)
     }
@@ -528,6 +534,55 @@ pub async fn run(
     let root = journal.canonical(&context)?;
     run_pinned(actor, lease, context, root, expected, progress, operation).await
 }
+fn details_received(response: &Value, attempt: &str) -> bool {
+    response["artifactId"].as_str() == Some(attempt)
+        && matches!(
+            response["status"].as_str(),
+            Some("stored" | "confirmed" | "retained" | "mismatch")
+        )
+}
+
+fn check_details(payload: &[u8]) -> Result<()> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Package {
+        version: u8,
+        #[serde(rename = "report")]
+        _report: serde::de::IgnoredAny,
+        #[serde(rename = "samples")]
+        _samples: serde::de::IgnoredAny,
+        first: String,
+        logs: Vec<Log>,
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Log {
+        name: String,
+        #[serde(rename = "text")]
+        _text: String,
+    }
+    let mut input = flate2::bufread::GzDecoder::new(payload).take(96 * 1024 * 1024);
+    let parsed: Package = serde_json::from_reader(std::io::BufReader::new(&mut input))
+        .map_err(|_| Failure::new("bundle_incomplete"))?;
+    if input.limit() == 0
+        || !input.into_inner().into_inner().is_empty()
+        || parsed.version != 1
+        || parsed.first.is_empty()
+        || parsed.logs.iter().any(|entry| {
+            !matches!(
+                entry.name.as_str(),
+                "CombatLog.csv"
+                    | "AI_MayhemTracker.csv"
+                    | "City_BuildQueue.csv"
+                    | "DiplomacyDeals.log"
+            )
+        })
+    {
+        return Err(Failure::new("bundle_incomplete"));
+    }
+    Ok(())
+}
+
 async fn run_pinned(
     actor: Actor,
     lease: impl Transport,
@@ -645,10 +700,10 @@ async fn run_pinned(
         save(&root, &bundle).await?;
         (bundle, tickets)
     };
-    if let Some(analyze) = lease
-        .analyzer()
-        .filter(|_| bundle.upload_id.is_none() && !bundle.init_uncertain && !bundle.init_terminal)
-    {
+    if let Some(analyze) = lease.analyzer() {
+        if bundle.upload_id.is_some() || bundle.init_uncertain || bundle.init_terminal {
+            return Err(Failure::new("upload_recovery_required"));
+        }
         let path = root.join("bundle.zip");
         let id = bundle.sha256.clone();
         let recording = actor.call(|r| Ok(r.root.clone())).await?;
@@ -656,7 +711,9 @@ async fn run_pinned(
         let guard = operation.clone();
         let payload = tauri::async_runtime::spawn_blocking(move || {
             let _guard = guard;
-            analyze(&path, &recording, &id, &capture)
+            let payload = analyze(&path, &recording, &id, &capture)?;
+            check_details(&payload)?;
+            Ok::<_, Failure>(payload)
         })
         .await
         .map_err(|e| Failure::diagnostic("bundle_failed", e))??;
@@ -681,6 +738,11 @@ async fn run_pinned(
             "/api/games/{}/attempts/{attempt}/analysis",
             fresh.session_id
         );
+        if fresh.phase.as_deref() != Some("reported") {
+            return Err(Failure::new("game_not_completed"));
+        }
+        lease.before_details(&tickets).await?;
+        check(&actor.epoch, expected)?;
         let bytes = payload.len() as u64;
         if let Ok(mut p) = progress.lock() {
             p.total_bytes = bytes;
@@ -695,7 +757,7 @@ async fn run_pinned(
                 Some((payload.into(), bytes)),
             )
             .await?;
-        if response["artifactId"].as_str() != Some(attempt) {
+        if !details_received(&response, attempt) {
             return Err(Failure::new("upload_interrupted"));
         }
         check(&actor.epoch, expected)?;
@@ -709,6 +771,10 @@ async fn run_pinned(
             p.sent_bytes = bytes
         }
         return archive_receipt(&root, &bundle);
+    }
+    // Only the legacy transport fixtures exercise multipart match uploads.
+    if !cfg!(test) {
+        return Err(Failure::new("bundle_incomplete"));
     }
     let target = Target::Canonical { context, tickets };
     transfer(
@@ -1494,6 +1560,55 @@ pub fn storage_summary(root: &Path) -> (u64, bool, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    pub(super) fn details_package(extra: Value) -> Vec<u8> {
+        let mut data = json!({"version":1,"report":{},"samples":[],"first":"YQ==","logs":[]});
+        for (key, value) in extra.as_object().unwrap() {
+            data[key] = value.clone();
+        }
+        let mut zip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        serde_json::to_writer(&mut zip, &data).unwrap();
+        zip.finish().unwrap()
+    }
+
+    #[test]
+    fn game_details_finish_for_every_acknowledged_outcome_of_this_attempt() {
+        for status in ["stored", "confirmed", "retained", "mismatch"] {
+            let response = json!({"artifactId":"attempt-a","status":status});
+            assert!(details_received(&response, "attempt-a"));
+            assert!(!details_received(&response, "attempt-b"));
+        }
+        assert!(!details_received(
+            &json!({"artifactId":"attempt-a","status":"pending"}),
+            "attempt-a"
+        ));
+    }
+
+    #[test]
+    fn game_details_accept_missing_logs_and_reject_extra_saves_or_logs() {
+        let valid = details_package(json!({}));
+        check_details(&valid).unwrap();
+        assert!(check_details(&[valid.clone(), valid].concat()).is_err());
+        for name in [
+            "CombatLog.csv",
+            "AI_MayhemTracker.csv",
+            "City_BuildQueue.csv",
+            "DiplomacyDeals.log",
+        ] {
+            check_details(&details_package(
+                json!({"logs":[{"name":name,"text":"data"}]}),
+            ))
+            .unwrap();
+        }
+        for extra in [
+            json!({"last":"Yg=="}),
+            json!({"first":""}),
+            json!({"logs":[{"name":"Player_Stats.csv","text":"data"}]}),
+        ] {
+            assert!(check_details(&details_package(extra)).is_err());
+        }
+    }
+
     #[test]
     fn acknowledgement_is_for_exact_part_and_success_only() {
         assert!(acknowledged_part(&json!({"ok":true,"partNumber":2,"etag":"accepted"}), 2).is_ok());

@@ -1,7 +1,7 @@
 import { createSignal } from 'solid-js'
 
 /** Newer parts of the server, which an older one doesn't have. */
-export type ServerFeature = 'leader-tiers' | 'leader-detail' | 'matchups' | 'benchmarks'
+export type ServerFeature = 'leader-tiers' | 'leader-detail' | 'matchups' | 'benchmarks' | 'match-votes'
 
 const known = new Map<ServerFeature, boolean>()
 const [revision, setRevision] = createSignal(0)

@@ -452,7 +452,7 @@ function MeasuredColumns(props: {
 }
 
 /** Collapsible leader grid overlay */
-export function LeaderGridOverlay() {
+export function LeaderGridOverlay(props: { toggleInFooter?: boolean }) {
   const state = () => draftStore.state
   const leaderDataVersion = () => draftStore.leaderDataVersion
   const step = currentStep
@@ -1833,7 +1833,8 @@ export function LeaderGridOverlay() {
       {/* Centered grid */}
       <div
         class={cn(
-          'flex pointer-events-none inset-x-0 bottom-14 justify-center absolute z-50',
+          'flex pointer-events-none inset-x-0 justify-center absolute z-50',
+          props.toggleInFooter ? 'bottom-2' : 'bottom-14',
           gridExpanded() || showStackedShelf() ? 'items-stretch top-3' : 'items-end top-6',
         )}
       >

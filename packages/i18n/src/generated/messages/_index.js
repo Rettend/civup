@@ -189,6 +189,7 @@ import { getLocale, experimentalStaticLocale } from "../runtime.js"
 /** @typedef {{}} Civblitz_Download_ModInputs */
 /** @typedef {{}} CloseInputs */
 /** @typedef {{}} Close_VoiceInputs */
+/** @typedef {{}} Component_AutoInputs */
 /** @typedef {{}} Component_AvailableInputs */
 /** @typedef {{}} Component_CheckInputs */
 /** @typedef {{}} Component_Check_AgainInputs */
@@ -197,6 +198,7 @@ import { getLocale, experimentalStaticLocale } from "../runtime.js"
 /** @typedef {{}} Component_Close_GameInputs */
 /** @typedef {{}} Component_CompletedInputs */
 /** @typedef {{}} Component_Completed_Inspection_FailedInputs */
+/** @typedef {{}} Component_CustomInputs */
 /** @typedef {{}} Component_DetectInputs */
 /** @typedef {{}} Component_DownloadInputs */
 /** @typedef {{}} Component_Files_ChangedInputs */
@@ -211,9 +213,12 @@ import { getLocale, experimentalStaticLocale } from "../runtime.js"
 /** @typedef {{}} Component_RemoveInputs */
 /** @typedef {{}} Component_Remove_ConfirmationInputs */
 /** @typedef {{}} Component_Repair_RequiredInputs */
+/** @typedef {{}} Component_ReplaceInputs */
+/** @typedef {{}} Component_Replace_ConfirmationInputs */
 /** @typedef {{}} Component_RunningInputs */
 /** @typedef {{}} Component_TitleInputs */
 /** @typedef {{}} Component_UpdateInputs */
+/** @typedef {{ version: NonNullable<unknown> }} Component_UpdatedInputs */
 /** @typedef {{}} Connection_LostInputs */
 /** @typedef {{}} Correct_LeadersInputs */
 /** @typedef {{}} Correct_ResultInputs */
@@ -376,6 +381,16 @@ import { getLocale, experimentalStaticLocale } from "../runtime.js"
 /** @typedef {{}} Era_ModernInputs */
 /** @typedef {{}} Era_RenaissanceInputs */
 /** @typedef {{}} ExpandInputs */
+/** @typedef {{ leader: NonNullable<unknown>, turns: NonNullable<unknown> }} Fact_Enemy_LandInputs */
+/** @typedef {{ leader: NonNullable<unknown>, turns: NonNullable<unknown>, units: NonNullable<unknown> }} Fact_Enemy_Land_UnitsInputs */
+/** @typedef {{ name: NonNullable<unknown>, turn: NonNullable<unknown> }} Fact_First_ToInputs */
+/** @typedef {{ count: NonNullable<unknown> }} Fact_Lost_CitiesInputs */
+/** @typedef {{}} Fact_Lost_CityInputs */
+/** @typedef {{ count: NonNullable<unknown> }} Fact_Lost_UnitsInputs */
+/** @typedef {{ count: NonNullable<unknown> }} Fact_Took_CitiesInputs */
+/** @typedef {{}} Fact_Took_CityInputs */
+/** @typedef {{}} Fact_Took_City_StateInputs */
+/** @typedef {{ count: NonNullable<unknown> }} Fact_Took_City_StatesInputs */
 /** @typedef {{}} FileInputs */
 /** @typedef {{}} Finish_Current_DraftInputs */
 /** @typedef {{}} First_Place_RateInputs */
@@ -588,15 +603,16 @@ import { getLocale, experimentalStaticLocale } from "../runtime.js"
 /** @typedef {{}} Match_Bar_Your_PickInputs */
 /** @typedef {{}} Match_Changed_OnInputs */
 /** @typedef {{}} Match_ChangesInputs */
-/** @typedef {{}} Match_Copy_LinkInputs */
 /** @typedef {{}} Match_In_BrowserInputs */
-/** @typedef {{}} Match_Link_CopiedInputs */
 /** @typedef {{}} Match_Load_FailedInputs */
 /** @typedef {{}} Match_Result_ChangedInputs */
 /** @typedef {{}} Match_Result_Changed_ByInputs */
 /** @typedef {{}} Match_ScrappedInputs */
 /** @typedef {{}} Match_See_ChangesInputs */
 /** @typedef {{}} Match_TypeInputs */
+/** @typedef {{}} Match_Vote_FailedInputs */
+/** @typedef {{}} Match_Vote_QuestionInputs */
+/** @typedef {{}} Match_Vote_SkipInputs */
 /** @typedef {{}} Match_Workspace_Choose_LeadersInputs */
 /** @typedef {{}} Match_Workspace_Click_ConfirmInputs */
 /** @typedef {{}} Match_Workspace_Confirm_ScrapInputs */
@@ -630,6 +646,25 @@ import { getLocale, experimentalStaticLocale } from "../runtime.js"
 /** @typedef {{}} Match_Workspace_YouInputs */
 /** @typedef {{}} Match_Workspace_Your_TeamInputs */
 /** @typedef {{}} MaximizeInputs */
+/** @typedef {{}} Military_ArmyInputs */
+/** @typedef {{}} Military_Best_UnitInputs */
+/** @typedef {{}} Military_Damage_FromInputs */
+/** @typedef {{}} Military_Damage_Per_100Inputs */
+/** @typedef {{}} Military_Damage_Per_TurnInputs */
+/** @typedef {{}} Military_Damage_ToInputs */
+/** @typedef {{}} Military_HealedInputs */
+/** @typedef {{}} Military_Killed_WorthInputs */
+/** @typedef {{}} Military_Lost_WorthInputs */
+/** @typedef {{}} Military_MadeInputs */
+/** @typedef {{}} Military_MinorsInputs */
+/** @typedef {{}} Military_Own_Buildings_PillagedInputs */
+/** @typedef {{}} Military_Own_Districts_PillagedInputs */
+/** @typedef {{}} Military_Own_Improvements_PillagedInputs */
+/** @typedef {{}} Military_Own_Units_LostInputs */
+/** @typedef {{}} Military_Per_UnitInputs */
+/** @typedef {{}} Military_ProductionInputs */
+/** @typedef {{}} Military_UnitsInputs */
+/** @typedef {{}} Military_Units_KilledInputs */
 /** @typedef {{}} MinimizeInputs */
 /** @typedef {{}} Mod_Check_Bbg_MissingInputs */
 /** @typedef {{}} Mod_Check_Bbg_OffInputs */
@@ -1173,9 +1208,31 @@ import { getLocale, experimentalStaticLocale } from "../runtime.js"
 /** @typedef {{}} Stats_DefeatInputs */
 /** @typedef {{}} Stats_Development_TimelineInputs */
 /** @typedef {{}} Stats_DisabledInputs */
+/** @typedef {{ count: NonNullable<unknown>, total: NonNullable<unknown> }} Stats_Discounts_FewInputs */
+/** @typedef {{ count: NonNullable<unknown>, total: NonNullable<unknown> }} Stats_Discounts_FinishedInputs */
+/** @typedef {{ count: NonNullable<unknown>, total: NonNullable<unknown> }} Stats_Discounts_ManyInputs */
+/** @typedef {{ count: NonNullable<unknown>, total: NonNullable<unknown> }} Stats_Discounts_PlacedInputs */
+/** @typedef {{}} Stats_Districts_AllInputs */
+/** @typedef {{}} Stats_Districts_By_CityInputs */
+/** @typedef {{}} Stats_Districts_CapitalInputs */
+/** @typedef {{ number: NonNullable<unknown> }} Stats_Districts_CityInputs */
+/** @typedef {{ finished: NonNullable<unknown>, kinds: NonNullable<unknown> }} Stats_Districts_CountsInputs */
+/** @typedef {{ finished: NonNullable<unknown> }} Stats_Districts_Counts_One_KindInputs */
 /** @typedef {{}} Stats_Districts_DiscountedInputs */
+/** @typedef {{}} Stats_Districts_FinishedInputs */
+/** @typedef {{}} Stats_Districts_Finished_TotalInputs */
+/** @typedef {{}} Stats_Districts_FirstInputs */
+/** @typedef {{}} Stats_Districts_Fourth_CityInputs */
 /** @typedef {{}} Stats_Districts_Full_PriceInputs */
+/** @typedef {{}} Stats_Districts_Kinds_UnlockedInputs */
+/** @typedef {{}} Stats_Districts_Later_CitiesInputs */
+/** @typedef {{ step: NonNullable<unknown>, next: NonNullable<unknown> }} Stats_Districts_Needed_ForInputs */
+/** @typedef {{}} Stats_Districts_Not_Placed_YetInputs */
+/** @typedef {{}} Stats_Districts_PlacedInputs */
+/** @typedef {{}} Stats_Districts_Second_CityInputs */
+/** @typedef {{}} Stats_Districts_Third_CityInputs */
 /** @typedef {{}} Stats_Districts_TotalInputs */
+/** @typedef {{}} Stats_Districts_UnlockedInputs */
 /** @typedef {{}} Stats_DownloadInputs */
 /** @typedef {{}} Stats_DraftInputs */
 /** @typedef {{}} Stats_Draft_PartialInputs */
@@ -1225,8 +1282,6 @@ import { getLocale, experimentalStaticLocale } from "../runtime.js"
 /** @typedef {{}} Stats_FromInputs */
 /** @typedef {{}} Stats_From_TurnInputs */
 /** @typedef {{}} Stats_Frozen_RanksInputs */
-/** @typedef {{}} Stats_Game_Gold_NoteInputs */
-/** @typedef {{}} Stats_Game_Losses_NoteInputs */
 /** @typedef {{}} Stats_Game_ShortInputs */
 /** @typedef {{}} Stats_GamesInputs */
 /** @typedef {{}} Stats_Games_ShortInputs */
@@ -1240,6 +1295,7 @@ import { getLocale, experimentalStaticLocale } from "../runtime.js"
 /** @typedef {{}} Stats_Gold_PairsInputs */
 /** @typedef {{}} Stats_Gold_Per_TurnInputs */
 /** @typedef {{ amount: NonNullable<unknown>, turns: NonNullable<unknown> }} Stats_Gold_Per_Turn_ValueInputs */
+/** @typedef {{}} Stats_Gold_RecipientsInputs */
 /** @typedef {{}} Stats_Gold_Sent_ToInputs */
 /** @typedef {{}} Stats_Group_EconomyInputs */
 /** @typedef {{}} Stats_Group_ExpansionInputs */
@@ -1282,6 +1338,7 @@ import { getLocale, experimentalStaticLocale } from "../runtime.js"
 /** @typedef {{}} Stats_Losses_ShortInputs */
 /** @typedef {{}} Stats_Losses_TitleInputs */
 /** @typedef {{}} Stats_Losses_UnavailableInputs */
+/** @typedef {{}} Stats_Lost_A_CityInputs */
 /** @typedef {{ city: NonNullable<unknown> }} Stats_Lost_CityInputs */
 /** @typedef {{}} Stats_MapInputs */
 /** @typedef {{}} Stats_Map_UnknownInputs */
@@ -1380,6 +1437,8 @@ import { getLocale, experimentalStaticLocale } from "../runtime.js"
 /** @typedef {{}} Stats_Pace_Rank_LegionInputs */
 /** @typedef {{}} Stats_Pace_Rank_SquireInputs */
 /** @typedef {{}} Stats_Pace_RpInputs */
+/** @typedef {{ metric: NonNullable<unknown>, side: NonNullable<unknown>, other: NonNullable<unknown> }} Stats_Pace_Side_LeadInputs */
+/** @typedef {{ side: NonNullable<unknown> }} Stats_Pace_Side_Win_ChanceInputs */
 /** @typedef {{}} Stats_Pace_Source_ArchiveInputs */
 /** @typedef {{}} Stats_Pace_Source_CivggInputs */
 /** @typedef {{}} Stats_Pace_Source_CivupInputs */
@@ -1490,6 +1549,7 @@ import { getLocale, experimentalStaticLocale } from "../runtime.js"
 /** @typedef {{}} Stats_Timing_UniversityInputs */
 /** @typedef {{}} Stats_ToInputs */
 /** @typedef {{}} Stats_To_TurnInputs */
+/** @typedef {{}} Stats_Took_A_CityInputs */
 /** @typedef {{ city: NonNullable<unknown> }} Stats_Took_CityInputs */
 /** @typedef {{}} Stats_Treasury_ExplanationInputs */
 /** @typedef {{}} Stats_TurnInputs */
@@ -5280,6 +5340,25 @@ export const close_voice = /** @type {((inputs?: Close_VoiceInputs, options?: { 
 /**
 * | output |
 * | --- |
+* | "Update BGE automatically" |
+*
+* @param {Component_AutoInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const component_auto = /** @type {((inputs?: Component_AutoInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Component_AutoInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.component_auto(inputs)
+	if (locale === "fr") return __fr.component_auto(inputs)
+	if (locale === "ja") return __ja.component_auto(inputs)
+	if (locale === "ko") return __ko.component_auto(inputs)
+	if (locale === "zh") return __zh.component_auto(inputs)
+	if (locale === "ru") return __ru.component_auto(inputs)
+	return __en.component_auto(inputs)
+});
+/**
+* | output |
+* | --- |
 * | "Available BGE" |
 *
 * @param {Component_AvailableInputs} inputs
@@ -5428,6 +5507,25 @@ export const component_completed_inspection_failed = /** @type {((inputs?: Compo
 	if (locale === "zh") return __zh.component_completed_inspection_failed(inputs)
 	if (locale === "ru") return __ru.component_completed_inspection_failed(inputs)
 	return __en.component_completed_inspection_failed(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Custom build" |
+*
+* @param {Component_CustomInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const component_custom = /** @type {((inputs?: Component_CustomInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Component_CustomInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.component_custom(inputs)
+	if (locale === "fr") return __fr.component_custom(inputs)
+	if (locale === "ja") return __ja.component_custom(inputs)
+	if (locale === "ko") return __ko.component_custom(inputs)
+	if (locale === "zh") return __zh.component_custom(inputs)
+	if (locale === "ru") return __ru.component_custom(inputs)
+	return __en.component_custom(inputs)
 });
 /**
 * | output |
@@ -5698,6 +5796,44 @@ export const component_repair_required = /** @type {((inputs?: Component_Repair_
 /**
 * | output |
 * | --- |
+* | "Replace with official BGE" |
+*
+* @param {Component_ReplaceInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const component_replace = /** @type {((inputs?: Component_ReplaceInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Component_ReplaceInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.component_replace(inputs)
+	if (locale === "fr") return __fr.component_replace(inputs)
+	if (locale === "ja") return __ja.component_replace(inputs)
+	if (locale === "ko") return __ko.component_replace(inputs)
+	if (locale === "zh") return __zh.component_replace(inputs)
+	if (locale === "ru") return __ru.component_replace(inputs)
+	return __en.component_replace(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Replace this custom build with the official BGE release?" |
+*
+* @param {Component_Replace_ConfirmationInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const component_replace_confirmation = /** @type {((inputs?: Component_Replace_ConfirmationInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Component_Replace_ConfirmationInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.component_replace_confirmation(inputs)
+	if (locale === "fr") return __fr.component_replace_confirmation(inputs)
+	if (locale === "ja") return __ja.component_replace_confirmation(inputs)
+	if (locale === "ko") return __ko.component_replace_confirmation(inputs)
+	if (locale === "zh") return __zh.component_replace_confirmation(inputs)
+	if (locale === "ru") return __ru.component_replace_confirmation(inputs)
+	return __en.component_replace_confirmation(inputs)
+});
+/**
+* | output |
+* | --- |
 * | "Close Civ to change BGE." |
 *
 * @param {Component_RunningInputs} inputs
@@ -5751,6 +5887,25 @@ export const component_update = /** @type {((inputs?: Component_UpdateInputs, op
 	if (locale === "zh") return __zh.component_update(inputs)
 	if (locale === "ru") return __ru.component_update(inputs)
 	return __en.component_update(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "BGE updated to {version}" |
+*
+* @param {Component_UpdatedInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const component_updated = /** @type {((inputs: Component_UpdatedInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Component_UpdatedInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.component_updated(inputs)
+	if (locale === "fr") return __fr.component_updated(inputs)
+	if (locale === "ja") return __ja.component_updated(inputs)
+	if (locale === "ko") return __ko.component_updated(inputs)
+	if (locale === "zh") return __zh.component_updated(inputs)
+	if (locale === "ru") return __ru.component_updated(inputs)
+	return __en.component_updated(inputs)
 });
 /**
 * | output |
@@ -8829,6 +8984,196 @@ export const expand = /** @type {((inputs?: ExpandInputs, options?: { locale?: "
 	if (locale === "zh") return __zh.expand(inputs)
 	if (locale === "ru") return __ru.expand(inputs)
 	return __en.expand(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "In {leader}’s land for {turns} turns" |
+*
+* @param {Fact_Enemy_LandInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const fact_enemy_land = /** @type {((inputs: Fact_Enemy_LandInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Fact_Enemy_LandInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.fact_enemy_land(inputs)
+	if (locale === "fr") return __fr.fact_enemy_land(inputs)
+	if (locale === "ja") return __ja.fact_enemy_land(inputs)
+	if (locale === "ko") return __ko.fact_enemy_land(inputs)
+	if (locale === "zh") return __zh.fact_enemy_land(inputs)
+	if (locale === "ru") return __ru.fact_enemy_land(inputs)
+	return __en.fact_enemy_land(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "In {leader}’s land for {turns} turns, up to {units} units" |
+*
+* @param {Fact_Enemy_Land_UnitsInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const fact_enemy_land_units = /** @type {((inputs: Fact_Enemy_Land_UnitsInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Fact_Enemy_Land_UnitsInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.fact_enemy_land_units(inputs)
+	if (locale === "fr") return __fr.fact_enemy_land_units(inputs)
+	if (locale === "ja") return __ja.fact_enemy_land_units(inputs)
+	if (locale === "ko") return __ko.fact_enemy_land_units(inputs)
+	if (locale === "zh") return __zh.fact_enemy_land_units(inputs)
+	if (locale === "ru") return __ru.fact_enemy_land_units(inputs)
+	return __en.fact_enemy_land_units(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "First to {name}, turn {turn}" |
+*
+* @param {Fact_First_ToInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const fact_first_to = /** @type {((inputs: Fact_First_ToInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Fact_First_ToInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.fact_first_to(inputs)
+	if (locale === "fr") return __fr.fact_first_to(inputs)
+	if (locale === "ja") return __ja.fact_first_to(inputs)
+	if (locale === "ko") return __ko.fact_first_to(inputs)
+	if (locale === "zh") return __zh.fact_first_to(inputs)
+	if (locale === "ru") return __ru.fact_first_to(inputs)
+	return __en.fact_first_to(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Lost {count} cities" |
+*
+* @param {Fact_Lost_CitiesInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const fact_lost_cities = /** @type {((inputs: Fact_Lost_CitiesInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Fact_Lost_CitiesInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.fact_lost_cities(inputs)
+	if (locale === "fr") return __fr.fact_lost_cities(inputs)
+	if (locale === "ja") return __ja.fact_lost_cities(inputs)
+	if (locale === "ko") return __ko.fact_lost_cities(inputs)
+	if (locale === "zh") return __zh.fact_lost_cities(inputs)
+	if (locale === "ru") return __ru.fact_lost_cities(inputs)
+	return __en.fact_lost_cities(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Lost 1 city" |
+*
+* @param {Fact_Lost_CityInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const fact_lost_city = /** @type {((inputs?: Fact_Lost_CityInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Fact_Lost_CityInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.fact_lost_city(inputs)
+	if (locale === "fr") return __fr.fact_lost_city(inputs)
+	if (locale === "ja") return __ja.fact_lost_city(inputs)
+	if (locale === "ko") return __ko.fact_lost_city(inputs)
+	if (locale === "zh") return __zh.fact_lost_city(inputs)
+	if (locale === "ru") return __ru.fact_lost_city(inputs)
+	return __en.fact_lost_city(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Lost {count} units" |
+*
+* @param {Fact_Lost_UnitsInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const fact_lost_units = /** @type {((inputs: Fact_Lost_UnitsInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Fact_Lost_UnitsInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.fact_lost_units(inputs)
+	if (locale === "fr") return __fr.fact_lost_units(inputs)
+	if (locale === "ja") return __ja.fact_lost_units(inputs)
+	if (locale === "ko") return __ko.fact_lost_units(inputs)
+	if (locale === "zh") return __zh.fact_lost_units(inputs)
+	if (locale === "ru") return __ru.fact_lost_units(inputs)
+	return __en.fact_lost_units(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Took {count} cities" |
+*
+* @param {Fact_Took_CitiesInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const fact_took_cities = /** @type {((inputs: Fact_Took_CitiesInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Fact_Took_CitiesInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.fact_took_cities(inputs)
+	if (locale === "fr") return __fr.fact_took_cities(inputs)
+	if (locale === "ja") return __ja.fact_took_cities(inputs)
+	if (locale === "ko") return __ko.fact_took_cities(inputs)
+	if (locale === "zh") return __zh.fact_took_cities(inputs)
+	if (locale === "ru") return __ru.fact_took_cities(inputs)
+	return __en.fact_took_cities(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Took 1 city" |
+*
+* @param {Fact_Took_CityInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const fact_took_city = /** @type {((inputs?: Fact_Took_CityInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Fact_Took_CityInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.fact_took_city(inputs)
+	if (locale === "fr") return __fr.fact_took_city(inputs)
+	if (locale === "ja") return __ja.fact_took_city(inputs)
+	if (locale === "ko") return __ko.fact_took_city(inputs)
+	if (locale === "zh") return __zh.fact_took_city(inputs)
+	if (locale === "ru") return __ru.fact_took_city(inputs)
+	return __en.fact_took_city(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Took 1 city-state" |
+*
+* @param {Fact_Took_City_StateInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const fact_took_city_state = /** @type {((inputs?: Fact_Took_City_StateInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Fact_Took_City_StateInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.fact_took_city_state(inputs)
+	if (locale === "fr") return __fr.fact_took_city_state(inputs)
+	if (locale === "ja") return __ja.fact_took_city_state(inputs)
+	if (locale === "ko") return __ko.fact_took_city_state(inputs)
+	if (locale === "zh") return __zh.fact_took_city_state(inputs)
+	if (locale === "ru") return __ru.fact_took_city_state(inputs)
+	return __en.fact_took_city_state(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Took {count} city-states" |
+*
+* @param {Fact_Took_City_StatesInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const fact_took_city_states = /** @type {((inputs: Fact_Took_City_StatesInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Fact_Took_City_StatesInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.fact_took_city_states(inputs)
+	if (locale === "fr") return __fr.fact_took_city_states(inputs)
+	if (locale === "ja") return __ja.fact_took_city_states(inputs)
+	if (locale === "ko") return __ko.fact_took_city_states(inputs)
+	if (locale === "zh") return __zh.fact_took_city_states(inputs)
+	if (locale === "ru") return __ru.fact_took_city_states(inputs)
+	return __en.fact_took_city_states(inputs)
 });
 /**
 * | output |
@@ -12861,25 +13206,6 @@ export const match_changes = /** @type {((inputs?: Match_ChangesInputs, options?
 /**
 * | output |
 * | --- |
-* | "Copy link" |
-*
-* @param {Match_Copy_LinkInputs} inputs
-* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
-* @returns {LocalizedString}
-*/
-export const match_copy_link = /** @type {((inputs?: Match_Copy_LinkInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Match_Copy_LinkInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
-	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
-	if (locale === "de") return __de.match_copy_link(inputs)
-	if (locale === "fr") return __fr.match_copy_link(inputs)
-	if (locale === "ja") return __ja.match_copy_link(inputs)
-	if (locale === "ko") return __ko.match_copy_link(inputs)
-	if (locale === "zh") return __zh.match_copy_link(inputs)
-	if (locale === "ru") return __ru.match_copy_link(inputs)
-	return __en.match_copy_link(inputs)
-});
-/**
-* | output |
-* | --- |
 * | "Use the browser to join and draft this match." |
 *
 * @param {Match_In_BrowserInputs} inputs
@@ -12895,25 +13221,6 @@ export const match_in_browser = /** @type {((inputs?: Match_In_BrowserInputs, op
 	if (locale === "zh") return __zh.match_in_browser(inputs)
 	if (locale === "ru") return __ru.match_in_browser(inputs)
 	return __en.match_in_browser(inputs)
-});
-/**
-* | output |
-* | --- |
-* | "Link copied" |
-*
-* @param {Match_Link_CopiedInputs} inputs
-* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
-* @returns {LocalizedString}
-*/
-export const match_link_copied = /** @type {((inputs?: Match_Link_CopiedInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Match_Link_CopiedInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
-	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
-	if (locale === "de") return __de.match_link_copied(inputs)
-	if (locale === "fr") return __fr.match_link_copied(inputs)
-	if (locale === "ja") return __ja.match_link_copied(inputs)
-	if (locale === "ko") return __ko.match_link_copied(inputs)
-	if (locale === "zh") return __zh.match_link_copied(inputs)
-	if (locale === "ru") return __ru.match_link_copied(inputs)
-	return __en.match_link_copied(inputs)
 });
 /**
 * | output |
@@ -13028,6 +13335,63 @@ export const match_type = /** @type {((inputs?: Match_TypeInputs, options?: { lo
 	if (locale === "zh") return __zh.match_type(inputs)
 	if (locale === "ru") return __ru.match_type(inputs)
 	return __en.match_type(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Vote not saved" |
+*
+* @param {Match_Vote_FailedInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const match_vote_failed = /** @type {((inputs?: Match_Vote_FailedInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Match_Vote_FailedInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.match_vote_failed(inputs)
+	if (locale === "fr") return __fr.match_vote_failed(inputs)
+	if (locale === "ja") return __ja.match_vote_failed(inputs)
+	if (locale === "ko") return __ko.match_vote_failed(inputs)
+	if (locale === "zh") return __zh.match_vote_failed(inputs)
+	if (locale === "ru") return __ru.match_vote_failed(inputs)
+	return __en.match_vote_failed(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Who played best?" |
+*
+* @param {Match_Vote_QuestionInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const match_vote_question = /** @type {((inputs?: Match_Vote_QuestionInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Match_Vote_QuestionInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.match_vote_question(inputs)
+	if (locale === "fr") return __fr.match_vote_question(inputs)
+	if (locale === "ja") return __ja.match_vote_question(inputs)
+	if (locale === "ko") return __ko.match_vote_question(inputs)
+	if (locale === "zh") return __zh.match_vote_question(inputs)
+	if (locale === "ru") return __ru.match_vote_question(inputs)
+	return __en.match_vote_question(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Skip" |
+*
+* @param {Match_Vote_SkipInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const match_vote_skip = /** @type {((inputs?: Match_Vote_SkipInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Match_Vote_SkipInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.match_vote_skip(inputs)
+	if (locale === "fr") return __fr.match_vote_skip(inputs)
+	if (locale === "ja") return __ja.match_vote_skip(inputs)
+	if (locale === "ko") return __ko.match_vote_skip(inputs)
+	if (locale === "zh") return __zh.match_vote_skip(inputs)
+	if (locale === "ru") return __ru.match_vote_skip(inputs)
+	return __en.match_vote_skip(inputs)
 });
 /**
 * | output |
@@ -13655,6 +14019,367 @@ export const maximize = /** @type {((inputs?: MaximizeInputs, options?: { locale
 	if (locale === "zh") return __zh.maximize(inputs)
 	if (locale === "ru") return __ru.maximize(inputs)
 	return __en.maximize(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Army" |
+*
+* @param {Military_ArmyInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const military_army = /** @type {((inputs?: Military_ArmyInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Military_ArmyInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.military_army(inputs)
+	if (locale === "fr") return __fr.military_army(inputs)
+	if (locale === "ja") return __ja.military_army(inputs)
+	if (locale === "ko") return __ko.military_army(inputs)
+	if (locale === "zh") return __zh.military_army(inputs)
+	if (locale === "ru") return __ru.military_army(inputs)
+	return __en.military_army(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Best single unit" |
+*
+* @param {Military_Best_UnitInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const military_best_unit = /** @type {((inputs?: Military_Best_UnitInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Military_Best_UnitInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.military_best_unit(inputs)
+	if (locale === "fr") return __fr.military_best_unit(inputs)
+	if (locale === "ja") return __ja.military_best_unit(inputs)
+	if (locale === "ko") return __ko.military_best_unit(inputs)
+	if (locale === "zh") return __zh.military_best_unit(inputs)
+	if (locale === "ru") return __ru.military_best_unit(inputs)
+	return __en.military_best_unit(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Damage from" |
+*
+* @param {Military_Damage_FromInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const military_damage_from = /** @type {((inputs?: Military_Damage_FromInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Military_Damage_FromInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.military_damage_from(inputs)
+	if (locale === "fr") return __fr.military_damage_from(inputs)
+	if (locale === "ja") return __ja.military_damage_from(inputs)
+	if (locale === "ko") return __ko.military_damage_from(inputs)
+	if (locale === "zh") return __zh.military_damage_from(inputs)
+	if (locale === "ru") return __ru.military_damage_from(inputs)
+	return __en.military_damage_from(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Damage per 100 production" |
+*
+* @param {Military_Damage_Per_100Inputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const military_damage_per_100 = /** @type {((inputs?: Military_Damage_Per_100Inputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Military_Damage_Per_100Inputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.military_damage_per_100(inputs)
+	if (locale === "fr") return __fr.military_damage_per_100(inputs)
+	if (locale === "ja") return __ja.military_damage_per_100(inputs)
+	if (locale === "ko") return __ko.military_damage_per_100(inputs)
+	if (locale === "zh") return __zh.military_damage_per_100(inputs)
+	if (locale === "ru") return __ru.military_damage_per_100(inputs)
+	return __en.military_damage_per_100(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Damage each turn" |
+*
+* @param {Military_Damage_Per_TurnInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const military_damage_per_turn = /** @type {((inputs?: Military_Damage_Per_TurnInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Military_Damage_Per_TurnInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.military_damage_per_turn(inputs)
+	if (locale === "fr") return __fr.military_damage_per_turn(inputs)
+	if (locale === "ja") return __ja.military_damage_per_turn(inputs)
+	if (locale === "ko") return __ko.military_damage_per_turn(inputs)
+	if (locale === "zh") return __zh.military_damage_per_turn(inputs)
+	if (locale === "ru") return __ru.military_damage_per_turn(inputs)
+	return __en.military_damage_per_turn(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Damage to" |
+*
+* @param {Military_Damage_ToInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const military_damage_to = /** @type {((inputs?: Military_Damage_ToInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Military_Damage_ToInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.military_damage_to(inputs)
+	if (locale === "fr") return __fr.military_damage_to(inputs)
+	if (locale === "ja") return __ja.military_damage_to(inputs)
+	if (locale === "ko") return __ko.military_damage_to(inputs)
+	if (locale === "zh") return __zh.military_damage_to(inputs)
+	if (locale === "ru") return __ru.military_damage_to(inputs)
+	return __en.military_damage_to(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Healed" |
+*
+* @param {Military_HealedInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const military_healed = /** @type {((inputs?: Military_HealedInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Military_HealedInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.military_healed(inputs)
+	if (locale === "fr") return __fr.military_healed(inputs)
+	if (locale === "ja") return __ja.military_healed(inputs)
+	if (locale === "ko") return __ko.military_healed(inputs)
+	if (locale === "zh") return __zh.military_healed(inputs)
+	if (locale === "ru") return __ru.military_healed(inputs)
+	return __en.military_healed(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Value killed" |
+*
+* @param {Military_Killed_WorthInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const military_killed_worth = /** @type {((inputs?: Military_Killed_WorthInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Military_Killed_WorthInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.military_killed_worth(inputs)
+	if (locale === "fr") return __fr.military_killed_worth(inputs)
+	if (locale === "ja") return __ja.military_killed_worth(inputs)
+	if (locale === "ko") return __ko.military_killed_worth(inputs)
+	if (locale === "zh") return __zh.military_killed_worth(inputs)
+	if (locale === "ru") return __ru.military_killed_worth(inputs)
+	return __en.military_killed_worth(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Value lost" |
+*
+* @param {Military_Lost_WorthInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const military_lost_worth = /** @type {((inputs?: Military_Lost_WorthInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Military_Lost_WorthInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.military_lost_worth(inputs)
+	if (locale === "fr") return __fr.military_lost_worth(inputs)
+	if (locale === "ja") return __ja.military_lost_worth(inputs)
+	if (locale === "ko") return __ko.military_lost_worth(inputs)
+	if (locale === "zh") return __zh.military_lost_worth(inputs)
+	if (locale === "ru") return __ru.military_lost_worth(inputs)
+	return __en.military_lost_worth(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Units made" |
+*
+* @param {Military_MadeInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const military_made = /** @type {((inputs?: Military_MadeInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Military_MadeInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.military_made(inputs)
+	if (locale === "fr") return __fr.military_made(inputs)
+	if (locale === "ja") return __ja.military_made(inputs)
+	if (locale === "ko") return __ko.military_made(inputs)
+	if (locale === "zh") return __zh.military_made(inputs)
+	if (locale === "ru") return __ru.military_made(inputs)
+	return __en.military_made(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "City-states and barbarians" |
+*
+* @param {Military_MinorsInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const military_minors = /** @type {((inputs?: Military_MinorsInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Military_MinorsInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.military_minors(inputs)
+	if (locale === "fr") return __fr.military_minors(inputs)
+	if (locale === "ja") return __ja.military_minors(inputs)
+	if (locale === "ko") return __ko.military_minors(inputs)
+	if (locale === "zh") return __zh.military_minors(inputs)
+	if (locale === "ru") return __ru.military_minors(inputs)
+	return __en.military_minors(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Own buildings pillaged" |
+*
+* @param {Military_Own_Buildings_PillagedInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const military_own_buildings_pillaged = /** @type {((inputs?: Military_Own_Buildings_PillagedInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Military_Own_Buildings_PillagedInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.military_own_buildings_pillaged(inputs)
+	if (locale === "fr") return __fr.military_own_buildings_pillaged(inputs)
+	if (locale === "ja") return __ja.military_own_buildings_pillaged(inputs)
+	if (locale === "ko") return __ko.military_own_buildings_pillaged(inputs)
+	if (locale === "zh") return __zh.military_own_buildings_pillaged(inputs)
+	if (locale === "ru") return __ru.military_own_buildings_pillaged(inputs)
+	return __en.military_own_buildings_pillaged(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Own districts pillaged" |
+*
+* @param {Military_Own_Districts_PillagedInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const military_own_districts_pillaged = /** @type {((inputs?: Military_Own_Districts_PillagedInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Military_Own_Districts_PillagedInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.military_own_districts_pillaged(inputs)
+	if (locale === "fr") return __fr.military_own_districts_pillaged(inputs)
+	if (locale === "ja") return __ja.military_own_districts_pillaged(inputs)
+	if (locale === "ko") return __ko.military_own_districts_pillaged(inputs)
+	if (locale === "zh") return __zh.military_own_districts_pillaged(inputs)
+	if (locale === "ru") return __ru.military_own_districts_pillaged(inputs)
+	return __en.military_own_districts_pillaged(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Own improvements pillaged" |
+*
+* @param {Military_Own_Improvements_PillagedInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const military_own_improvements_pillaged = /** @type {((inputs?: Military_Own_Improvements_PillagedInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Military_Own_Improvements_PillagedInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.military_own_improvements_pillaged(inputs)
+	if (locale === "fr") return __fr.military_own_improvements_pillaged(inputs)
+	if (locale === "ja") return __ja.military_own_improvements_pillaged(inputs)
+	if (locale === "ko") return __ko.military_own_improvements_pillaged(inputs)
+	if (locale === "zh") return __zh.military_own_improvements_pillaged(inputs)
+	if (locale === "ru") return __ru.military_own_improvements_pillaged(inputs)
+	return __en.military_own_improvements_pillaged(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Own units lost" |
+*
+* @param {Military_Own_Units_LostInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const military_own_units_lost = /** @type {((inputs?: Military_Own_Units_LostInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Military_Own_Units_LostInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.military_own_units_lost(inputs)
+	if (locale === "fr") return __fr.military_own_units_lost(inputs)
+	if (locale === "ja") return __ja.military_own_units_lost(inputs)
+	if (locale === "ko") return __ko.military_own_units_lost(inputs)
+	if (locale === "zh") return __zh.military_own_units_lost(inputs)
+	if (locale === "ru") return __ru.military_own_units_lost(inputs)
+	return __en.military_own_units_lost(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Production per unit" |
+*
+* @param {Military_Per_UnitInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const military_per_unit = /** @type {((inputs?: Military_Per_UnitInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Military_Per_UnitInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.military_per_unit(inputs)
+	if (locale === "fr") return __fr.military_per_unit(inputs)
+	if (locale === "ja") return __ja.military_per_unit(inputs)
+	if (locale === "ko") return __ko.military_per_unit(inputs)
+	if (locale === "zh") return __zh.military_per_unit(inputs)
+	if (locale === "ru") return __ru.military_per_unit(inputs)
+	return __en.military_per_unit(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Production spent" |
+*
+* @param {Military_ProductionInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const military_production = /** @type {((inputs?: Military_ProductionInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Military_ProductionInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.military_production(inputs)
+	if (locale === "fr") return __fr.military_production(inputs)
+	if (locale === "ja") return __ja.military_production(inputs)
+	if (locale === "ko") return __ko.military_production(inputs)
+	if (locale === "zh") return __zh.military_production(inputs)
+	if (locale === "ru") return __ru.military_production(inputs)
+	return __en.military_production(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Units" |
+*
+* @param {Military_UnitsInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const military_units = /** @type {((inputs?: Military_UnitsInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Military_UnitsInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.military_units(inputs)
+	if (locale === "fr") return __fr.military_units(inputs)
+	if (locale === "ja") return __ja.military_units(inputs)
+	if (locale === "ko") return __ko.military_units(inputs)
+	if (locale === "zh") return __zh.military_units(inputs)
+	if (locale === "ru") return __ru.military_units(inputs)
+	return __en.military_units(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Units killed" |
+*
+* @param {Military_Units_KilledInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const military_units_killed = /** @type {((inputs?: Military_Units_KilledInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Military_Units_KilledInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.military_units_killed(inputs)
+	if (locale === "fr") return __fr.military_units_killed(inputs)
+	if (locale === "ja") return __ja.military_units_killed(inputs)
+	if (locale === "ko") return __ko.military_units_killed(inputs)
+	if (locale === "zh") return __zh.military_units_killed(inputs)
+	if (locale === "ru") return __ru.military_units_killed(inputs)
+	return __en.military_units_killed(inputs)
 });
 /**
 * | output |
@@ -17136,7 +17861,7 @@ export const recording_active = /** @type {((inputs?: Recording_ActiveInputs, op
 /**
 * | output |
 * | --- |
-* | "Automatically send match analysis" |
+* | "Share game details" |
 *
 * @param {Recording_Auto_UploadInputs} inputs
 * @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
@@ -18105,7 +18830,7 @@ export const recording_private_archive = /** @type {((inputs?: Recording_Private
 /**
 * | output |
 * | --- |
-* | "Match analysis is public after the result is reported. CivUp also receives game logs and the first and last saves for review. Practice games stay on this com..." |
+* | "Includes the first save and a few of Civ’s logs." |
 *
 * @param {Recording_Public_NoticeInputs} inputs
 * @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
@@ -19264,7 +19989,7 @@ export const recording_upload_limit = /** @type {((inputs?: Recording_Upload_Lim
 /**
 * | output |
 * | --- |
-* | "Send match analysis" |
+* | "Send game details" |
 *
 * @param {Recording_Upload_MatchInputs} inputs
 * @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
@@ -23311,7 +24036,7 @@ export const stats_all_time_rating = /** @type {((inputs?: Stats_All_Time_Rating
 /**
 * | output |
 * | --- |
-* | "The result is saved, but game analysis could not be completed." |
+* | "The result is saved, but game details could not be prepared." |
 *
 * @param {Stats_Analysis_FailedInputs} inputs
 * @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
@@ -23330,7 +24055,7 @@ export const stats_analysis_failed = /** @type {((inputs?: Stats_Analysis_Failed
 /**
 * | output |
 * | --- |
-* | "The result is saved. Game analysis is processing." |
+* | "The result is saved. Game details are being prepared." |
 *
 * @param {Stats_Analysis_PendingInputs} inputs
 * @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
@@ -23349,7 +24074,7 @@ export const stats_analysis_pending = /** @type {((inputs?: Stats_Analysis_Pendi
 /**
 * | output |
 * | --- |
-* | "Detailed analysis is not available for this match." |
+* | "Game details are unavailable for this match." |
 *
 * @param {Stats_Analysis_UnavailableInputs} inputs
 * @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
@@ -23976,6 +24701,196 @@ export const stats_disabled = /** @type {((inputs?: Stats_DisabledInputs, option
 /**
 * | output |
 * | --- |
+* | "Few discounts {count}/{total}" |
+*
+* @param {Stats_Discounts_FewInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const stats_discounts_few = /** @type {((inputs: Stats_Discounts_FewInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Discounts_FewInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.stats_discounts_few(inputs)
+	if (locale === "fr") return __fr.stats_discounts_few(inputs)
+	if (locale === "ja") return __ja.stats_discounts_few(inputs)
+	if (locale === "ko") return __ko.stats_discounts_few(inputs)
+	if (locale === "zh") return __zh.stats_discounts_few(inputs)
+	if (locale === "ru") return __ru.stats_discounts_few(inputs)
+	return __en.stats_discounts_few(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "{count} of {total} finished districts discounted" |
+*
+* @param {Stats_Discounts_FinishedInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const stats_discounts_finished = /** @type {((inputs: Stats_Discounts_FinishedInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Discounts_FinishedInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.stats_discounts_finished(inputs)
+	if (locale === "fr") return __fr.stats_discounts_finished(inputs)
+	if (locale === "ja") return __ja.stats_discounts_finished(inputs)
+	if (locale === "ko") return __ko.stats_discounts_finished(inputs)
+	if (locale === "zh") return __zh.stats_discounts_finished(inputs)
+	if (locale === "ru") return __ru.stats_discounts_finished(inputs)
+	return __en.stats_discounts_finished(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Many discounts {count}/{total}" |
+*
+* @param {Stats_Discounts_ManyInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const stats_discounts_many = /** @type {((inputs: Stats_Discounts_ManyInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Discounts_ManyInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.stats_discounts_many(inputs)
+	if (locale === "fr") return __fr.stats_discounts_many(inputs)
+	if (locale === "ja") return __ja.stats_discounts_many(inputs)
+	if (locale === "ko") return __ko.stats_discounts_many(inputs)
+	if (locale === "zh") return __zh.stats_discounts_many(inputs)
+	if (locale === "ru") return __ru.stats_discounts_many(inputs)
+	return __en.stats_discounts_many(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "{count} of {total} placed districts discounted" |
+*
+* @param {Stats_Discounts_PlacedInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const stats_discounts_placed = /** @type {((inputs: Stats_Discounts_PlacedInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Discounts_PlacedInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.stats_discounts_placed(inputs)
+	if (locale === "fr") return __fr.stats_discounts_placed(inputs)
+	if (locale === "ja") return __ja.stats_discounts_placed(inputs)
+	if (locale === "ko") return __ko.stats_discounts_placed(inputs)
+	if (locale === "zh") return __zh.stats_discounts_placed(inputs)
+	if (locale === "ru") return __ru.stats_discounts_placed(inputs)
+	return __en.stats_discounts_placed(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Total districts" |
+*
+* @param {Stats_Districts_AllInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const stats_districts_all = /** @type {((inputs?: Stats_Districts_AllInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Districts_AllInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.stats_districts_all(inputs)
+	if (locale === "fr") return __fr.stats_districts_all(inputs)
+	if (locale === "ja") return __ja.stats_districts_all(inputs)
+	if (locale === "ko") return __ko.stats_districts_all(inputs)
+	if (locale === "zh") return __zh.stats_districts_all(inputs)
+	if (locale === "ru") return __ru.stats_districts_all(inputs)
+	return __en.stats_districts_all(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Districts by city" |
+*
+* @param {Stats_Districts_By_CityInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const stats_districts_by_city = /** @type {((inputs?: Stats_Districts_By_CityInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Districts_By_CityInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.stats_districts_by_city(inputs)
+	if (locale === "fr") return __fr.stats_districts_by_city(inputs)
+	if (locale === "ja") return __ja.stats_districts_by_city(inputs)
+	if (locale === "ko") return __ko.stats_districts_by_city(inputs)
+	if (locale === "zh") return __zh.stats_districts_by_city(inputs)
+	if (locale === "ru") return __ru.stats_districts_by_city(inputs)
+	return __en.stats_districts_by_city(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Capital" |
+*
+* @param {Stats_Districts_CapitalInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const stats_districts_capital = /** @type {((inputs?: Stats_Districts_CapitalInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Districts_CapitalInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.stats_districts_capital(inputs)
+	if (locale === "fr") return __fr.stats_districts_capital(inputs)
+	if (locale === "ja") return __ja.stats_districts_capital(inputs)
+	if (locale === "ko") return __ko.stats_districts_capital(inputs)
+	if (locale === "zh") return __zh.stats_districts_capital(inputs)
+	if (locale === "ru") return __ru.stats_districts_capital(inputs)
+	return __en.stats_districts_capital(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "City {number}" |
+*
+* @param {Stats_Districts_CityInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const stats_districts_city = /** @type {((inputs: Stats_Districts_CityInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Districts_CityInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.stats_districts_city(inputs)
+	if (locale === "fr") return __fr.stats_districts_city(inputs)
+	if (locale === "ja") return __ja.stats_districts_city(inputs)
+	if (locale === "ko") return __ko.stats_districts_city(inputs)
+	if (locale === "zh") return __zh.stats_districts_city(inputs)
+	if (locale === "ru") return __ru.stats_districts_city(inputs)
+	return __en.stats_districts_city(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "{finished} finished, {kinds} types unlocked" |
+*
+* @param {Stats_Districts_CountsInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const stats_districts_counts = /** @type {((inputs: Stats_Districts_CountsInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Districts_CountsInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.stats_districts_counts(inputs)
+	if (locale === "fr") return __fr.stats_districts_counts(inputs)
+	if (locale === "ja") return __ja.stats_districts_counts(inputs)
+	if (locale === "ko") return __ko.stats_districts_counts(inputs)
+	if (locale === "zh") return __zh.stats_districts_counts(inputs)
+	if (locale === "ru") return __ru.stats_districts_counts(inputs)
+	return __en.stats_districts_counts(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "{finished} finished, 1 type unlocked" |
+*
+* @param {Stats_Districts_Counts_One_KindInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const stats_districts_counts_one_kind = /** @type {((inputs: Stats_Districts_Counts_One_KindInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Districts_Counts_One_KindInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.stats_districts_counts_one_kind(inputs)
+	if (locale === "fr") return __fr.stats_districts_counts_one_kind(inputs)
+	if (locale === "ja") return __ja.stats_districts_counts_one_kind(inputs)
+	if (locale === "ko") return __ko.stats_districts_counts_one_kind(inputs)
+	if (locale === "zh") return __zh.stats_districts_counts_one_kind(inputs)
+	if (locale === "ru") return __ru.stats_districts_counts_one_kind(inputs)
+	return __en.stats_districts_counts_one_kind(inputs)
+});
+/**
+* | output |
+* | --- |
 * | "Discounted" |
 *
 * @param {Stats_Districts_DiscountedInputs} inputs
@@ -23991,6 +24906,82 @@ export const stats_districts_discounted = /** @type {((inputs?: Stats_Districts_
 	if (locale === "zh") return __zh.stats_districts_discounted(inputs)
 	if (locale === "ru") return __ru.stats_districts_discounted(inputs)
 	return __en.stats_districts_discounted(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Finished" |
+*
+* @param {Stats_Districts_FinishedInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const stats_districts_finished = /** @type {((inputs?: Stats_Districts_FinishedInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Districts_FinishedInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.stats_districts_finished(inputs)
+	if (locale === "fr") return __fr.stats_districts_finished(inputs)
+	if (locale === "ja") return __ja.stats_districts_finished(inputs)
+	if (locale === "ko") return __ko.stats_districts_finished(inputs)
+	if (locale === "zh") return __zh.stats_districts_finished(inputs)
+	if (locale === "ru") return __ru.stats_districts_finished(inputs)
+	return __en.stats_districts_finished(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Districts finished" |
+*
+* @param {Stats_Districts_Finished_TotalInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const stats_districts_finished_total = /** @type {((inputs?: Stats_Districts_Finished_TotalInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Districts_Finished_TotalInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.stats_districts_finished_total(inputs)
+	if (locale === "fr") return __fr.stats_districts_finished_total(inputs)
+	if (locale === "ja") return __ja.stats_districts_finished_total(inputs)
+	if (locale === "ko") return __ko.stats_districts_finished_total(inputs)
+	if (locale === "zh") return __zh.stats_districts_finished_total(inputs)
+	if (locale === "ru") return __ru.stats_districts_finished_total(inputs)
+	return __en.stats_districts_finished_total(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "First districts" |
+*
+* @param {Stats_Districts_FirstInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const stats_districts_first = /** @type {((inputs?: Stats_Districts_FirstInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Districts_FirstInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.stats_districts_first(inputs)
+	if (locale === "fr") return __fr.stats_districts_first(inputs)
+	if (locale === "ja") return __ja.stats_districts_first(inputs)
+	if (locale === "ko") return __ko.stats_districts_first(inputs)
+	if (locale === "zh") return __zh.stats_districts_first(inputs)
+	if (locale === "ru") return __ru.stats_districts_first(inputs)
+	return __en.stats_districts_first(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "4th city" |
+*
+* @param {Stats_Districts_Fourth_CityInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const stats_districts_fourth_city = /** @type {((inputs?: Stats_Districts_Fourth_CityInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Districts_Fourth_CityInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.stats_districts_fourth_city(inputs)
+	if (locale === "fr") return __fr.stats_districts_fourth_city(inputs)
+	if (locale === "ja") return __ja.stats_districts_fourth_city(inputs)
+	if (locale === "ko") return __ko.stats_districts_fourth_city(inputs)
+	if (locale === "zh") return __zh.stats_districts_fourth_city(inputs)
+	if (locale === "ru") return __ru.stats_districts_fourth_city(inputs)
+	return __en.stats_districts_fourth_city(inputs)
 });
 /**
 * | output |
@@ -24014,6 +25005,139 @@ export const stats_districts_full_price = /** @type {((inputs?: Stats_Districts_
 /**
 * | output |
 * | --- |
+* | "Types unlocked" |
+*
+* @param {Stats_Districts_Kinds_UnlockedInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const stats_districts_kinds_unlocked = /** @type {((inputs?: Stats_Districts_Kinds_UnlockedInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Districts_Kinds_UnlockedInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.stats_districts_kinds_unlocked(inputs)
+	if (locale === "fr") return __fr.stats_districts_kinds_unlocked(inputs)
+	if (locale === "ja") return __ja.stats_districts_kinds_unlocked(inputs)
+	if (locale === "ko") return __ko.stats_districts_kinds_unlocked(inputs)
+	if (locale === "zh") return __zh.stats_districts_kinds_unlocked(inputs)
+	if (locale === "ru") return __ru.stats_districts_kinds_unlocked(inputs)
+	return __en.stats_districts_kinds_unlocked(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "5th+" |
+*
+* @param {Stats_Districts_Later_CitiesInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const stats_districts_later_cities = /** @type {((inputs?: Stats_Districts_Later_CitiesInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Districts_Later_CitiesInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.stats_districts_later_cities(inputs)
+	if (locale === "fr") return __fr.stats_districts_later_cities(inputs)
+	if (locale === "ja") return __ja.stats_districts_later_cities(inputs)
+	if (locale === "ko") return __ko.stats_districts_later_cities(inputs)
+	if (locale === "zh") return __zh.stats_districts_later_cities(inputs)
+	if (locale === "ru") return __ru.stats_districts_later_cities(inputs)
+	return __en.stats_districts_later_cities(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "{step}, needed for {next}" |
+*
+* @param {Stats_Districts_Needed_ForInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const stats_districts_needed_for = /** @type {((inputs: Stats_Districts_Needed_ForInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Districts_Needed_ForInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.stats_districts_needed_for(inputs)
+	if (locale === "fr") return __fr.stats_districts_needed_for(inputs)
+	if (locale === "ja") return __ja.stats_districts_needed_for(inputs)
+	if (locale === "ko") return __ko.stats_districts_needed_for(inputs)
+	if (locale === "zh") return __zh.stats_districts_needed_for(inputs)
+	if (locale === "ru") return __ru.stats_districts_needed_for(inputs)
+	return __en.stats_districts_needed_for(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Unlocked, not placed" |
+*
+* @param {Stats_Districts_Not_Placed_YetInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const stats_districts_not_placed_yet = /** @type {((inputs?: Stats_Districts_Not_Placed_YetInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Districts_Not_Placed_YetInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.stats_districts_not_placed_yet(inputs)
+	if (locale === "fr") return __fr.stats_districts_not_placed_yet(inputs)
+	if (locale === "ja") return __ja.stats_districts_not_placed_yet(inputs)
+	if (locale === "ko") return __ko.stats_districts_not_placed_yet(inputs)
+	if (locale === "zh") return __zh.stats_districts_not_placed_yet(inputs)
+	if (locale === "ru") return __ru.stats_districts_not_placed_yet(inputs)
+	return __en.stats_districts_not_placed_yet(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Placed" |
+*
+* @param {Stats_Districts_PlacedInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const stats_districts_placed = /** @type {((inputs?: Stats_Districts_PlacedInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Districts_PlacedInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.stats_districts_placed(inputs)
+	if (locale === "fr") return __fr.stats_districts_placed(inputs)
+	if (locale === "ja") return __ja.stats_districts_placed(inputs)
+	if (locale === "ko") return __ko.stats_districts_placed(inputs)
+	if (locale === "zh") return __zh.stats_districts_placed(inputs)
+	if (locale === "ru") return __ru.stats_districts_placed(inputs)
+	return __en.stats_districts_placed(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "2nd city" |
+*
+* @param {Stats_Districts_Second_CityInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const stats_districts_second_city = /** @type {((inputs?: Stats_Districts_Second_CityInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Districts_Second_CityInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.stats_districts_second_city(inputs)
+	if (locale === "fr") return __fr.stats_districts_second_city(inputs)
+	if (locale === "ja") return __ja.stats_districts_second_city(inputs)
+	if (locale === "ko") return __ko.stats_districts_second_city(inputs)
+	if (locale === "zh") return __zh.stats_districts_second_city(inputs)
+	if (locale === "ru") return __ru.stats_districts_second_city(inputs)
+	return __en.stats_districts_second_city(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "3rd city" |
+*
+* @param {Stats_Districts_Third_CityInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const stats_districts_third_city = /** @type {((inputs?: Stats_Districts_Third_CityInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Districts_Third_CityInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.stats_districts_third_city(inputs)
+	if (locale === "fr") return __fr.stats_districts_third_city(inputs)
+	if (locale === "ja") return __ja.stats_districts_third_city(inputs)
+	if (locale === "ko") return __ko.stats_districts_third_city(inputs)
+	if (locale === "zh") return __zh.stats_districts_third_city(inputs)
+	if (locale === "ru") return __ru.stats_districts_third_city(inputs)
+	return __en.stats_districts_third_city(inputs)
+});
+/**
+* | output |
+* | --- |
 * | "Total" |
 *
 * @param {Stats_Districts_TotalInputs} inputs
@@ -24029,6 +25153,25 @@ export const stats_districts_total = /** @type {((inputs?: Stats_Districts_Total
 	if (locale === "zh") return __zh.stats_districts_total(inputs)
 	if (locale === "ru") return __ru.stats_districts_total(inputs)
 	return __en.stats_districts_total(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Unlocked" |
+*
+* @param {Stats_Districts_UnlockedInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const stats_districts_unlocked = /** @type {((inputs?: Stats_Districts_UnlockedInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Districts_UnlockedInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.stats_districts_unlocked(inputs)
+	if (locale === "fr") return __fr.stats_districts_unlocked(inputs)
+	if (locale === "ja") return __ja.stats_districts_unlocked(inputs)
+	if (locale === "ko") return __ko.stats_districts_unlocked(inputs)
+	if (locale === "zh") return __zh.stats_districts_unlocked(inputs)
+	if (locale === "ru") return __ru.stats_districts_unlocked(inputs)
+	return __en.stats_districts_unlocked(inputs)
 });
 /**
 * | output |
@@ -24622,7 +25765,7 @@ export const stats_external_contributed = /** @type {((inputs?: Stats_External_C
 /**
 * | output |
 * | --- |
-* | "Analysis could not be completed." |
+* | "Game details could not be prepared." |
 *
 * @param {Stats_External_FailedInputs} inputs
 * @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
@@ -24660,7 +25803,7 @@ export const stats_external_notice = /** @type {((inputs?: Stats_External_Notice
 /**
 * | output |
 * | --- |
-* | "Analysis is processing." |
+* | "Game details are being prepared." |
 *
 * @param {Stats_External_PendingInputs} inputs
 * @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
@@ -24717,7 +25860,7 @@ export const stats_external_title = /** @type {((inputs?: Stats_External_TitleIn
 /**
 * | output |
 * | --- |
-* | "Detailed analysis is unavailable for this upload." |
+* | "Game details are unavailable for this upload." |
 *
 * @param {Stats_External_UnavailableInputs} inputs
 * @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
@@ -24960,44 +26103,6 @@ export const stats_frozen_ranks = /** @type {((inputs?: Stats_Frozen_RanksInputs
 	if (locale === "zh") return __zh.stats_frozen_ranks(inputs)
 	if (locale === "ru") return __ru.stats_frozen_ranks(inputs)
 	return __en.stats_frozen_ranks(inputs)
-});
-/**
-* | output |
-* | --- |
-* | "Gold per turn includes all deals made during the game, even if they ended early." |
-*
-* @param {Stats_Game_Gold_NoteInputs} inputs
-* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
-* @returns {LocalizedString}
-*/
-export const stats_game_gold_note = /** @type {((inputs?: Stats_Game_Gold_NoteInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Game_Gold_NoteInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
-	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
-	if (locale === "de") return __de.stats_game_gold_note(inputs)
-	if (locale === "fr") return __fr.stats_game_gold_note(inputs)
-	if (locale === "ja") return __ja.stats_game_gold_note(inputs)
-	if (locale === "ko") return __ko.stats_game_gold_note(inputs)
-	if (locale === "zh") return __zh.stats_game_gold_note(inputs)
-	if (locale === "ru") return __ru.stats_game_gold_note(inputs)
-	return __en.stats_game_gold_note(inputs)
-});
-/**
-* | output |
-* | --- |
-* | "Units defeated and lost count other players’ units only. Cities captured include city-states. Pillaged counts your improvements, buildings and districts pill..." |
-*
-* @param {Stats_Game_Losses_NoteInputs} inputs
-* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
-* @returns {LocalizedString}
-*/
-export const stats_game_losses_note = /** @type {((inputs?: Stats_Game_Losses_NoteInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Game_Losses_NoteInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
-	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
-	if (locale === "de") return __de.stats_game_losses_note(inputs)
-	if (locale === "fr") return __fr.stats_game_losses_note(inputs)
-	if (locale === "ja") return __ja.stats_game_losses_note(inputs)
-	if (locale === "ko") return __ko.stats_game_losses_note(inputs)
-	if (locale === "zh") return __zh.stats_game_losses_note(inputs)
-	if (locale === "ru") return __ru.stats_game_losses_note(inputs)
-	return __en.stats_game_losses_note(inputs)
 });
 /**
 * | output |
@@ -25245,6 +26350,25 @@ export const stats_gold_per_turn_value = /** @type {((inputs: Stats_Gold_Per_Tur
 	if (locale === "zh") return __zh.stats_gold_per_turn_value(inputs)
 	if (locale === "ru") return __ru.stats_gold_per_turn_value(inputs)
 	return __en.stats_gold_per_turn_value(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Sent to" |
+*
+* @param {Stats_Gold_RecipientsInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const stats_gold_recipients = /** @type {((inputs?: Stats_Gold_RecipientsInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Gold_RecipientsInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.stats_gold_recipients(inputs)
+	if (locale === "fr") return __fr.stats_gold_recipients(inputs)
+	if (locale === "ja") return __ja.stats_gold_recipients(inputs)
+	if (locale === "ko") return __ko.stats_gold_recipients(inputs)
+	if (locale === "zh") return __zh.stats_gold_recipients(inputs)
+	if (locale === "ru") return __ru.stats_gold_recipients(inputs)
+	return __en.stats_gold_recipients(inputs)
 });
 /**
 * | output |
@@ -26043,6 +27167,25 @@ export const stats_losses_unavailable = /** @type {((inputs?: Stats_Losses_Unava
 	if (locale === "zh") return __zh.stats_losses_unavailable(inputs)
 	if (locale === "ru") return __ru.stats_losses_unavailable(inputs)
 	return __en.stats_losses_unavailable(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Lost a city" |
+*
+* @param {Stats_Lost_A_CityInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const stats_lost_a_city = /** @type {((inputs?: Stats_Lost_A_CityInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Lost_A_CityInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.stats_lost_a_city(inputs)
+	if (locale === "fr") return __fr.stats_lost_a_city(inputs)
+	if (locale === "ja") return __ja.stats_lost_a_city(inputs)
+	if (locale === "ko") return __ko.stats_lost_a_city(inputs)
+	if (locale === "zh") return __zh.stats_lost_a_city(inputs)
+	if (locale === "ru") return __ru.stats_lost_a_city(inputs)
+	return __en.stats_lost_a_city(inputs)
 });
 /**
 * | output |
@@ -27939,6 +29082,44 @@ export const stats_pace_rp = /** @type {((inputs?: Stats_Pace_RpInputs, options?
 /**
 * | output |
 * | --- |
+* | "{metric}: {side}'s lead over {other}" |
+*
+* @param {Stats_Pace_Side_LeadInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const stats_pace_side_lead = /** @type {((inputs: Stats_Pace_Side_LeadInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Pace_Side_LeadInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.stats_pace_side_lead(inputs)
+	if (locale === "fr") return __fr.stats_pace_side_lead(inputs)
+	if (locale === "ja") return __ja.stats_pace_side_lead(inputs)
+	if (locale === "ko") return __ko.stats_pace_side_lead(inputs)
+	if (locale === "zh") return __zh.stats_pace_side_lead(inputs)
+	if (locale === "ru") return __ru.stats_pace_side_lead(inputs)
+	return __en.stats_pace_side_lead(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "{side}: chance to win, turn by turn" |
+*
+* @param {Stats_Pace_Side_Win_ChanceInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const stats_pace_side_win_chance = /** @type {((inputs: Stats_Pace_Side_Win_ChanceInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Pace_Side_Win_ChanceInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.stats_pace_side_win_chance(inputs)
+	if (locale === "fr") return __fr.stats_pace_side_win_chance(inputs)
+	if (locale === "ja") return __ja.stats_pace_side_win_chance(inputs)
+	if (locale === "ko") return __ko.stats_pace_side_win_chance(inputs)
+	if (locale === "zh") return __zh.stats_pace_side_win_chance(inputs)
+	if (locale === "ru") return __ru.stats_pace_side_win_chance(inputs)
+	return __en.stats_pace_side_win_chance(inputs)
+});
+/**
+* | output |
+* | --- |
 * | "Recorded games" |
 *
 * @param {Stats_Pace_Source_ArchiveInputs} inputs
@@ -28433,7 +29614,7 @@ export const stats_population_picks = /** @type {((inputs?: Stats_Population_Pic
 /**
 * | output |
 * | --- |
-* | "Post-game analysis" |
+* | "Game details" |
 *
 * @param {Stats_PostgameInputs} inputs
 * @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
@@ -30038,6 +31219,25 @@ export const stats_to_turn = /** @type {((inputs?: Stats_To_TurnInputs, options?
 	if (locale === "zh") return __zh.stats_to_turn(inputs)
 	if (locale === "ru") return __ru.stats_to_turn(inputs)
 	return __en.stats_to_turn(inputs)
+});
+/**
+* | output |
+* | --- |
+* | "Captured a city" |
+*
+* @param {Stats_Took_A_CityInputs} inputs
+* @param {{ locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }} options
+* @returns {LocalizedString}
+*/
+export const stats_took_a_city = /** @type {((inputs?: Stats_Took_A_CityInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & import('../runtime.js').MessageMetadata<Stats_Took_A_CityInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>} */ ((inputs = {}, options = {}) => {
+	const locale = experimentalStaticLocale ?? options.locale ?? getLocale()
+	if (locale === "de") return __de.stats_took_a_city(inputs)
+	if (locale === "fr") return __fr.stats_took_a_city(inputs)
+	if (locale === "ja") return __ja.stats_took_a_city(inputs)
+	if (locale === "ko") return __ko.stats_took_a_city(inputs)
+	if (locale === "zh") return __zh.stats_took_a_city(inputs)
+	if (locale === "ru") return __ru.stats_took_a_city(inputs)
+	return __en.stats_took_a_city(inputs)
 });
 /**
 * | output |

@@ -1,12 +1,12 @@
 import type { ComponentAction, ComponentResult } from '../platform/companion'
-import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import { SkeletonRows } from '../components/stats/Figures'
 import { Button } from '../components/ui/Button'
 import { Switch } from '../components/ui/Switch'
 import { companion, companionError, componentOperationBusy, companionState } from '../platform/companion'
 import { installAdoptsExistingFiles } from '../platform/component-install'
 import { isDesktop } from '../platform/desktop-platform'
-import { runModCheck } from '../platform/mod-check'
+import { localCheck, runModCheck } from '../platform/mod-check'
 import { shownPath } from '../platform/shown-path'
 import { GameFeedback } from './CompanionFeedback'
 import { GameConnectionSettings } from './GameConnectionSettings'
@@ -18,6 +18,8 @@ export function ComponentSettings() {
   const [acknowledged, setAcknowledged] = createSignal(false)
   const accept = (result: ComponentResult | null | undefined, selected = false) => {
     if (!result) return
+    if (result.installation?.update === 'available' && result.release) void runModCheck({ latest: true })
+    else if (result.completed || result.detection) void runModCheck()
     setValue(previous => ({
       ...(selected ? {} : previous),
       ...result,
@@ -50,6 +52,20 @@ export function ComponentSettings() {
   const running = () => companionState()?.game.gameRunning === true
   const mutable = () => !!value().installation && !busy() && !recovery() && !running()
   const folder = createMemo(() => (isDesktop() ? (companionState()?.preferences.gameFolder ?? null) : null))
+  createEffect(
+    () => localCheck()?.installation,
+    installation => {
+      if (!installation || installation.gameDir !== untrack(folder)) return
+      const previous = untrack(value).installation
+      if (
+        previous &&
+        (previous.installedVersion !== installation.installedVersion ||
+          previous.state !== installation.state ||
+          previous.customBuild !== installation.customBuild)
+      )
+        accept({ installation }, true)
+    },
+  )
   const [checked, setChecked] = createSignal<string | null>(null)
   const waiting = () =>
     !value().installation && ((!companionState() && !companionError()) || (folder() && checked() !== folder()))
@@ -82,7 +98,12 @@ export function ComponentSettings() {
           <Button
             variant="quiet"
             disabled={busy()}
-            onClick={() => void companion.chooseGame().then(result => accept(result, true))}
+            onClick={() =>
+              void companion.chooseGame().then(result => {
+                accept(result, true)
+                if (result) void runModCheck()
+              })
+            }
           >
             {t('component_choose_game')}
           </Button>
@@ -93,7 +114,7 @@ export function ComponentSettings() {
             <For each={value().detection?.candidates ?? []}>{candidate => <li>{shownPath(candidate.gameDir)}</li>}</For>
           </ul>
         </Show>
-        <Show when={value().installation}>
+        <Show when={value().installation && !value().installation?.customBuild}>
           <Show when={version() || byHand()}>
             <p>
               {t('component_installed')}
@@ -129,7 +150,8 @@ export function ComponentSettings() {
                                 variant="primary"
                                 disabled={!mutable()}
                                 onClick={() => {
-                                  if (managed()) run({ kind: 'update', release_id: release().id })
+                                  if (managed() || (byHand() && value().installation?.update === 'available'))
+                                    run({ kind: 'update', release_id: release().id })
                                   else if (installAdoptsExistingFiles(value().installation)) setConfirming('install')
                                   else install(release().id)
                                 }}

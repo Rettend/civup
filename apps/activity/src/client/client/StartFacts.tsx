@@ -5,6 +5,8 @@ import { CIV_ICON_FILES } from '../components/icons/civ-icon-manifest'
 import { LeaderPortrait } from '../components/stats/Identity'
 import { Tooltip } from '../components/ui/Tooltip'
 import { CivIcon, RefBar } from '../components/viz'
+import { isEmbedded } from '../platform/desktop-platform'
+import { playerOrder } from './analysis-view'
 import { t } from './i18n'
 import { leaderIdForType } from './leader-types'
 import { formatStatistic } from './StatisticsChart'
@@ -70,20 +72,20 @@ function Art(props: { type: string; label: string }) {
 export function Starts(props: { view: AnalysisView; you: AnalysisSubject | null }) {
   const rows = createMemo(() => {
     const starts = new Map(props.view.starts?.map(start => [start.seat, start]))
-    return props.view.subjects
-      .flatMap(subject => {
-        const start = subject.slot == null ? undefined : starts.get(subject.slot)
-        return start ? [{ subject, start }] : []
-      })
-      .sort(
-        (a, b) =>
-          Number(b.subject.team === props.you?.team) - Number(a.subject.team === props.you?.team) ||
-          (a.subject.team == null
-            ? Number(b.subject.key === props.you?.key) - Number(a.subject.key === props.you?.key)
-            : 0) ||
-          (a.subject.team ?? 0) - (b.subject.team ?? 0) ||
-          a.start.seat - b.start.seat,
-      )
+    const known = playerOrder(props.view).flatMap(subject => {
+      const start = subject.slot == null ? undefined : starts.get(subject.slot)
+      return start ? [{ subject, start }] : []
+    })
+    if (!isEmbedded()) return known
+    return known.sort(
+      (a, b) =>
+        Number(b.subject.team === props.you?.team) - Number(a.subject.team === props.you?.team) ||
+        (a.subject.team == null
+          ? Number(b.subject.key === props.you?.key) - Number(a.subject.key === props.you?.key)
+          : 0) ||
+        (a.subject.team ?? 0) - (b.subject.team ?? 0) ||
+        a.start.seat - b.start.seat,
+    )
   })
   const leader = (subject: AnalysisSubject) =>
     subject.leaderId ?? leaderIdForType(props.view.pace?.players.find(player => player.slot === subject.slot)?.leader)

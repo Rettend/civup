@@ -1,7 +1,7 @@
 import type { Tone } from '../components/viz'
 import type { AnalysisSubject, AnalysisView } from './analysis-view'
 import type { BenchmarkData, PaceChartMetric, PaceKeyword, TimingLane } from './pace-review'
-import type { BenchmarkCohort, CivupPacePlayer } from '@civup/analyzer/pace'
+import type { BenchmarkCohort, CivupPacePlayer, CivupPaceSection } from '@civup/analyzer/pace'
 import type { CivupAnalysisMetric } from '@civup/analyzer/postgame'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { ALL_LEADERS, isTeamMode } from '@civup/analyzer/pace/benchmarks'
@@ -26,7 +26,10 @@ import {
   TurnTimeline,
 } from '../components/viz'
 import { isEmbedded } from '../platform/desktop-platform'
+import { playerOrder } from './analysis-view'
 import { benchmarkReferences, loadBenchmarks } from './benchmarks'
+import { discountShare, discountTone, placedDistricts } from './discount-story'
+import { DistrictSections } from './DistrictSections'
 import { createGoalResults, GoalChip } from './Habits'
 import { t } from './i18n'
 import { leaderIdForType } from './leader-types'
@@ -55,11 +58,13 @@ import {
   timingRows,
   valueAtTurn,
 } from './pace-review'
+import { PlayerFacts } from './PlayerFacts'
 import { searchValue } from './public-data'
 import { Starts } from './StartFacts'
 import { metricLabel } from './statistics-labels'
 import { formatStatistic } from './StatisticsChart'
 import './pace-review.css'
+import './district-sections.css'
 
 type Search = Record<string, string | string[] | undefined>
 interface Entry {
@@ -215,6 +220,46 @@ export function selectedSubject(view: AnalysisView, search: Search, viewerId?: s
   )
 }
 
+function benchmarkQuery(section: CivupPaceSection | undefined, entry: Entry | undefined) {
+  return entry?.player.leader && section?.speed
+    ? {
+        leader: entry.player.leader,
+        mode: section.mode,
+        speed: section.speed,
+        rankBand: entry.subject.rankBand ?? null,
+      }
+    : null
+}
+
+async function loadReview(query: NonNullable<ReturnType<typeof benchmarkQuery>>): Promise<BenchmarkData> {
+  const [benchmarks, references] = await Promise.all([loadBenchmarks(query), benchmarkReferences()])
+  return !isEmbedded() && isTeamMode(query.mode)
+    ? {
+        benchmarks: benchmarks.filter(row => row.cohort.pooled),
+        references: references.filter(row => row.cohort.mode === 'team'),
+      }
+    : { benchmarks, references }
+}
+
+type Source = BenchmarkCohort['source']
+
+const gameSources = (section: CivupPaceSection, player: CivupPacePlayer, data: BenchmarkData | null | undefined) =>
+  data ? paceSources(data.benchmarks, paceTarget(section, player, paceBasis(player), 'civup')) : []
+
+function pickSource(sources: Source[], search: Search) {
+  const requested = searchValue(search, 'paceSource') as Source
+  return sources.includes(requested) ? requested : (sources[0] ?? null)
+}
+
+const reviewTarget = (section: CivupPaceSection, { player, subject }: Entry, source: Source | null) =>
+  source ? paceTarget(section, player, paceBasis(player), source, subject.rankBand ?? null) : null
+
+const reviewReferences = (
+  section: CivupPaceSection,
+  data: BenchmarkData | null | undefined,
+  target: BenchmarkCohort | null,
+) => findOtherGames(referenceFinder(data?.references ?? [], section, data?.benchmarks ?? [], target))
+
 /** A player's game against similar games: verdicts, yields, timings, and how the teams compared. */
 export function PaceReview(props: {
   view: AnalysisView
@@ -230,18 +275,7 @@ export function PaceReview(props: {
   const selected = createMemo(() => subjects().find(entry => entry.subject === you()))
   const [data, setData] = createSignal<BenchmarkData | null | undefined>(undefined)
   createEffect(
-    () => {
-      const player = selected()?.player
-      const pace = props.view.pace
-      return props.part !== 'teams' && player?.leader && pace?.speed
-        ? {
-            leader: player.leader,
-            mode: pace.mode,
-            speed: pace.speed,
-            rankBand: selected()?.subject.rankBand ?? null,
-          }
-        : null
-    },
+    () => (props.part === 'teams' ? null : benchmarkQuery(props.view.pace, selected())),
     query => {
       if (!query) {
         setData(null)
@@ -249,17 +283,9 @@ export function PaceReview(props: {
       }
       const controller = new AbortController()
       setData(undefined)
-      Promise.all([loadBenchmarks(query), benchmarkReferences()])
-        .then(([benchmarks, references]) => {
-          if (controller.signal.aborted) return
-          setData(
-            !isEmbedded() && isTeamMode(query.mode)
-              ? {
-                  benchmarks: benchmarks.filter(row => row.cohort.pooled),
-                  references: references.filter(row => row.cohort.mode === 'team'),
-                }
-              : { benchmarks, references },
-          )
+      loadReview(query)
+        .then(loaded => {
+          if (!controller.signal.aborted) setData(loaded)
         })
         .catch(error => {
           if (controller.signal.aborted) return
@@ -287,9 +313,11 @@ export function PaceReview(props: {
       </Show>
       <Show when={props.part !== 'player'}>
         <TeamBlocks view={props.view} you={you()} />
-        <Districts view={props.view} you={you()} />
+        <Show when={isEmbedded()} fallback={<DistrictSections view={props.view} you={you()} update={props.update} />}>
+          <Districts view={props.view} you={you()} />
+        </Show>
         <Show when={!props.part}>
-          <Board view={props.view} entries={subjects()} you={you()} data={data()} />
+          <Board view={props.view} entries={subjects()} you={you()} data={data()} search={props.search} />
         </Show>
         <Starts view={props.view} you={you()} />
       </Show>
@@ -297,7 +325,7 @@ export function PaceReview(props: {
   )
 }
 
-function districtIcon(type: number | string | null | undefined) {
+export function districtIcon(type: number | string | null | undefined) {
   const icon = `ICON_${districtType(type)?.type}`
   return icon in CIV_ICON_FILES ? icon : 'ICON_DISTRICT'
 }
@@ -381,17 +409,9 @@ function PlayerPace(props: {
   const player = () => props.entry.player
   const subject = () => props.entry.subject
   const basis = createMemo(() => paceBasis(player()))
-  const sources = createMemo(() => {
-    const target = paceTarget(section(), player(), basis(), 'civup')
-    return props.data ? paceSources(props.data.benchmarks, target) : []
-  })
-  const source = createMemo(() => {
-    const requested = searchValue(props.search, 'paceSource') as BenchmarkCohort['source']
-    return sources().includes(requested) ? requested : (sources()[0] ?? null)
-  })
-  const target = createMemo(() =>
-    source() ? paceTarget(section(), player(), basis(), source()!, subject().rankBand ?? null) : null,
-  )
+  const sources = createMemo(() => gameSources(section(), player(), props.data))
+  const source = createMemo(() => pickSource(sources(), props.search))
+  const target = createMemo(() => reviewTarget(section(), props.entry, source()))
   const finder = createMemo(() => createCohortFinder(props.data?.benchmarks ?? []))
   const lastTurn = () => player().turns.at(-1)?.turn ?? props.cursor
   const settled = createMemo(() => citySettled(player(), subject().turns))
@@ -424,9 +444,7 @@ function PlayerPace(props: {
     }).filter(chart => chart.values.some(point => point.value != null)),
   )
   const cohort = createMemo(() => charts().find(chart => chart.similar)?.similar ?? null)
-  const references = createMemo(() =>
-    findOtherGames(referenceFinder(props.data?.references ?? [], section(), props.data?.benchmarks ?? [], target())),
-  )
+  const references = createMemo(() => reviewReferences(section(), props.data, target()))
   const comparedWith = (entry: PaceKeyword) => {
     const found =
       entry.kind === 'chart'
@@ -454,14 +472,26 @@ function PlayerPace(props: {
   const judged = createMemo(() => enough(references()))
   const keywords = createMemo(() => reviewKeywords(player(), subject().turns, target(), finder(), judged()))
   const goals = createGoalResults(section, () => player().slot)
+  const discounts = createMemo(() => {
+    const share = isEmbedded() ? null : discountShare(placedDistricts(props.view, subject()) ?? [])
+    const tone: Tone | null = share && discountTone(share)
+    if (!share || !tone) return null
+    const value = { count: String(share.discounted), total: String(share.placed) }
+    return {
+      tone,
+      label: tone === 'bad' ? t('stats_discounts_few', value) : t('stats_discounts_many', value),
+      fact: t('stats_discounts_placed', value),
+    }
+  })
   const verdicts = createMemo(() =>
     (['good', 'bad'] as const)
       .map(tone => ({
         label: tone === 'good' ? t('stats_pace_went_well') : t('stats_pace_work_on'),
         goals: goals().filter(({ game }) => game.hit === (tone === 'good')),
         keywords: keywords().filter(entry => entry.tone === tone),
+        discounts: discounts()?.tone === tone ? discounts() : null,
       }))
-      .filter(row => row.goals.length || row.keywords.length),
+      .filter(row => row.goals.length || row.keywords.length || row.discounts),
   )
   const [chosen, setChosen] = createSignal<string | null | undefined>(undefined)
   const keyword = () => {
@@ -524,6 +554,11 @@ function PlayerPace(props: {
                     />
                   )}
                 </For>
+                <Show when={row.discounts}>
+                  {entry => (
+                    <KeywordPill icon="i-ph:tag-fill" label={entry().label} tone={entry().tone} fact={entry().fact} />
+                  )}
+                </Show>
               </dd>
             </>
           )}
@@ -544,6 +579,9 @@ function PlayerPace(props: {
               {comparison()}
             </div>
             {verdictList()}
+            <Show when={props.named && !isEmbedded()}>
+              <PlayerFacts view={props.view} subject={subject()} />
+            </Show>
           </div>
         }
       >
@@ -808,9 +846,14 @@ interface Sides {
   other: AnalysisSubject[]
 }
 
-/** The two teams, or the two players of a duel, with yours first. Null for free-for-all and other player counts. */
+/**
+ * The two teams, or the two players of a duel. Null for free-for-all and other player counts.
+ * Yours is first in Discord. The game page keeps the order of its player buttons.
+ */
 function sidesOf(view: AnalysisView, you: AnalysisSubject | null): Sides | null {
-  const lead = you ?? view.subjects.find(subject => subject.placement === 1) ?? view.subjects[0]
+  const lead = isEmbedded()
+    ? (you ?? view.subjects.find(subject => subject.placement === 1) ?? view.subjects[0])
+    : playerOrder(view)[0]
   if (!lead) return null
   const teams = new Set(view.subjects.map(subject => subject.team))
   if (teams.size === 2 && !teams.has(null)) {
@@ -848,7 +891,7 @@ function TeamBlocks(props: { view: AnalysisView; you: AnalysisSubject | null }) 
     <Show when={sides()}>
       {value => (
         <>
-          <WinChance view={props.view} own={value().own[0]!.team} />
+          <WinChance view={props.view} own={value().own} />
           <TeamSection view={props.view} sides={value()} />
         </>
       )}
@@ -859,11 +902,12 @@ function TeamBlocks(props: { view: AnalysisView; you: AnalysisSubject | null }) 
 const WIN_TURNS = { from: 40, to: 75 }
 
 /** Never reaches 0 or 100%, also after the game was decided. */
-function WinChance(props: { view: AnalysisView; own: number | null }) {
+function WinChance(props: { view: AnalysisView; own: AnalysisSubject[] }) {
+  const team = () => props.own[0]!.team
   const points = createMemo(() => {
     const chance = props.view.winChance
-    if (!chance || (props.own !== chance.team && props.own !== chance.opponent)) return []
-    const sign = props.own === chance.team ? 1 : -1
+    if (!chance || (team() !== chance.team && team() !== chance.opponent)) return []
+    const sign = team() === chance.team ? 1 : -1
     return chance.points.map(({ turn, probability }) => ({
       turn,
       value: probability == null ? null : sign * (probability * 100 - 50),
@@ -887,21 +931,26 @@ function WinChance(props: { view: AnalysisView; own: number | null }) {
             { value: -40, label: '10%' },
           ]}
           height={120}
-          label={t('stats_pace_win_chance_label')}
+          label={
+            isEmbedded()
+              ? t('stats_pace_win_chance_label')
+              : t('stats_pace_side_win_chance', { side: sideName(props.own) })
+          }
         />
       </section>
     </Show>
   )
 }
 
+const sideName = (side: AnalysisSubject[]) => (side.length > 1 ? teamName(side[0]!.team ?? 0) : side[0]!.label)
+
 function SideValue(props: { side: AnalysisSubject[]; value: number | null; color: string }) {
-  const name = () => (props.side.length > 1 ? teamName(props.side[0]!.team ?? 0) : props.side[0]!.label)
   return (
     <span class="pg-side">
       <span class="pg-side-leaders" aria-hidden="true">
         <For each={props.side}>{subject => <LeaderPortrait leaderId={subject.leaderId ?? null} size={20} plain />}</For>
       </span>
-      <span class="pg-side-name">{name()}</span>
+      <span class="pg-side-name">{sideName(props.side)}</span>
       <strong class="cu-num" style={{ color: props.color }}>
         {props.value == null ? '—' : whole(props.value)}
       </strong>
@@ -981,9 +1030,15 @@ function TeamSection(props: { view: AnalysisView; sides: Sides }) {
               cursor={hover()}
               onCursor={setHover}
               label={
-                duel()
-                  ? t('stats_pace_lead_label', { metric: entry().label() })
-                  : t('stats_pace_team_lead_label', { metric: entry().label() })
+                !isEmbedded()
+                  ? t('stats_pace_side_lead', {
+                      metric: entry().label(),
+                      side: sideName(props.sides.own),
+                      other: sideName(props.sides.other),
+                    })
+                  : duel()
+                    ? t('stats_pace_lead_label', { metric: entry().label() })
+                    : t('stats_pace_team_lead_label', { metric: entry().label() })
               }
             />
           </section>
@@ -995,8 +1050,8 @@ function TeamSection(props: { view: AnalysisView; sides: Sides }) {
 
 const whole = (value: number) => formatStatistic(Math.round(value))
 
-/** Everything a player built, by district, and how many they placed at the discounted price. */
-function districtSummary(view: AnalysisView, subject: AnalysisSubject) {
+/** The districts a player completed, in the order they placed them. */
+export function completedDistricts(view: AnalysisView, subject: AnalysisSubject) {
   const recorded = view.pace?.players.find(player => player.slot === subject.slot)?.districts
   const placed =
     recorded ??
@@ -1009,8 +1064,13 @@ function districtSummary(view: AnalysisView, subject: AnalysisSubject) {
           ? [{ type, placed: event.turn, built: event.turn, discounted: null }]
           : []
       })
-  const types = new Map<number, { type: number; discounted: boolean | null }[]>()
-  const completed = placed.filter(district => district.built != null)
+  return placed.flatMap(district => (district.built == null ? [] : [{ ...district, built: district.built }]))
+}
+
+/** Everything a player built, by district, and how many they placed at the discounted price. */
+function districtSummary(view: AnalysisView, subject: AnalysisSubject) {
+  const completed = completedDistricts(view, subject)
+  const types = new Map<number, typeof completed>()
   for (const district of completed) types.set(district.type, [...(types.get(district.type) ?? []), district])
   return {
     subject,
@@ -1089,6 +1149,44 @@ function Districts(props: { view: AnalysisView; you: AnalysisSubject | null }) {
   )
 }
 
+/** Players by team, or one group when nobody shares a team. Yours is first in Discord. */
+export function playerGroups(
+  view: AnalysisView,
+  you: AnalysisSubject | null,
+): { team: number | null; subjects: AnalysisSubject[] }[] {
+  if (!isEmbedded()) {
+    const subjects = playerOrder(view)
+    const byTeam = Map.groupBy(subjects, subject => subject.team)
+    if (byTeam.has(null) || byTeam.size < 2 || byTeam.size === subjects.length) return [{ team: null, subjects }]
+    return [...byTeam].map(([team, members]) => ({ team, subjects: members }))
+  }
+  const sorted = (list: AnalysisSubject[]) =>
+    list.toSorted((a, b) => (a.placement ?? 99) - (b.placement ?? 99) || (a.slot ?? 0) - (b.slot ?? 0))
+  const pair = sidesOf(view, you)
+  if (pair && (pair.own.length > 1 || pair.other.length > 1))
+    return [pair.own, pair.other].map(side => ({ team: side[0]!.team, subjects: sorted(side) }))
+  const teams = new Set(view.subjects.map(subject => subject.team))
+  if (teams.size > 2 && teams.size < view.subjects.length && !teams.has(null)) {
+    const own = you?.team
+    return [...teams]
+      .sort((a, b) => Number(b === own) - Number(a === own) || a! - b!)
+      .map(team => ({ team, subjects: sorted(view.subjects.filter(subject => subject.team === team)) }))
+  }
+  return [{ team: null, subjects: sorted(view.subjects) }]
+}
+type PlayerGroup = ReturnType<typeof playerGroups>[number]
+
+function groupResult({ team, subjects }: PlayerGroup) {
+  const placement = subjects[0]?.placement
+  return team == null || placement == null ? null : placement === 1 ? 'win' : 'loss'
+}
+
+function groupName(group: PlayerGroup) {
+  const result = groupResult(group)
+  if (result) return t(result === 'win' ? 'stats_victory' : 'stats_defeat')
+  return group.team == null ? t('stats_players') : `${t('stats_team')} ${group.team + 1}`
+}
+
 const BOARD_METRICS = ['science', 'culture', 'production'] as const
 
 function Board(props: {
@@ -1096,8 +1194,29 @@ function Board(props: {
   entries: Entry[]
   you: AnalysisSubject | null
   data: BenchmarkData | null | undefined
+  search: Search
 }) {
-  const sides = createMemo(() => sidesOf(props.view, props.you))
+  const [reviews, setReviews] = createSignal<ReadonlyMap<string, BenchmarkData>>(new Map())
+  createEffect(
+    () => (isEmbedded() ? null : { entries: props.entries, section: props.view.pace }),
+    input => {
+      if (!input) return
+      let current = true
+      setReviews(new Map())
+      for (const entry of input.entries) {
+        const query = entry.player.isHuman === false ? null : benchmarkQuery(input.section, entry)
+        if (!query) continue
+        loadReview(query)
+          .then(loaded => {
+            if (current) setReviews(known => new Map(known).set(entry.subject.key, loaded))
+          })
+          .catch(error => console.error('Could not load pace benchmarks', error))
+      }
+      return () => {
+        current = false
+      }
+    },
+  )
   /** Every row shows the same turn, so a player whose recording stopped earlier has no value. */
   const turn = createMemo(() =>
     props.view.coverage.turns.findLast(turn =>
@@ -1111,23 +1230,22 @@ function Board(props: {
   const max = (metric: CivupAnalysisMetric) =>
     Math.max(1, ...props.view.subjects.map(subject => last(subject, metric) ?? 0))
   const paceOf = (subject: AnalysisSubject) => props.entries.find(entry => entry.subject.key === subject.key)
-  const groups = createMemo(() => {
-    const sorted = (list: AnalysisSubject[]) =>
-      list.toSorted((a, b) => (a.placement ?? 99) - (b.placement ?? 99) || (a.slot ?? 0) - (b.slot ?? 0))
-    const pair = sides()
-    if (pair && (pair.own.length > 1 || pair.other.length > 1))
-      return [pair.own, pair.other].map(side => ({ team: side[0]!.team, subjects: sorted(side) }))
-    const teams = new Set(props.view.subjects.map(subject => subject.team))
-    if (teams.size > 2 && teams.size < props.view.subjects.length && !teams.has(null)) {
-      const own = props.you?.team
-      return [...teams]
-        .sort((a, b) => Number(b === own) - Number(a === own) || a! - b!)
-        .map(team => ({ team, subjects: sorted(props.view.subjects.filter(subject => subject.team === team)) }))
-    }
-    return [{ team: null, subjects: sorted(props.view.subjects) }]
-  })
+  const groups = createMemo(() => playerGroups(props.view, props.you))
+  /** The strongest of the chips this player has at the top when selected. */
+  const strongest = (subject: AnalysisSubject) => {
+    const entry = paceOf(subject)
+    const section = props.view.pace
+    const data = reviews().get(subject.key)
+    if (!entry || !section || !data) return null
+    const source = pickSource(gameSources(section, entry.player, data), props.search)
+    const target = reviewTarget(section, entry, source)
+    const judged = enough(reviewReferences(section, data, target))
+    const chips = reviewKeywords(entry.player, subject.turns, target, createCohortFinder(data.benchmarks), judged)
+    return chips.toSorted((a, b) => b.score - a.score)[0] ?? null
+  }
   /** Each player against their own leader's games. Too few games, or an AI, gives no verdict. */
   const verdict = (subject: AnalysisSubject) => {
+    if (!isEmbedded()) return strongest(subject)
     const player = paceOf(subject)?.player
     const section = props.view.pace
     if (!player || !section || !props.data || player.isHuman === false) return null
@@ -1138,10 +1256,6 @@ function Board(props: {
     )
     return best ?? null
   }
-  const groupResult = ({ team, subjects }: { team: number | null; subjects: AnalysisSubject[] }) => {
-    const placement = subjects[0]?.placement
-    return team == null || placement == null ? null : placement === 1 ? 'win' : 'loss'
-  }
   return (
     <section class="pg-card pg-board" aria-label={t('stats_players')}>
       <For each={groups()}>
@@ -1149,13 +1263,7 @@ function Board(props: {
           <div class="pg-board-team">
             <div class="pg-board-row pg-board-header">
               <span class="pg-board-teamname" data-result={groupResult(group) ?? undefined}>
-                {groupResult(group) === 'win'
-                  ? t('stats_victory')
-                  : groupResult(group) === 'loss'
-                    ? t('stats_defeat')
-                    : group.team == null
-                      ? t('stats_players')
-                      : `${t('stats_team')} ${group.team + 1}`}
+                {groupName(group)}
               </span>
               <span>
                 <CivIcon id="ICON_CAPITAL" size={16} label={t('stats_col_cities')} tip />
@@ -1221,7 +1329,21 @@ function Board(props: {
   )
 }
 
-function NumBar(props: { value: number | null; max: number }) {
+/** A player's portrait and name in the first cell of a table row. */
+export function Who(props: { subject: AnalysisSubject }) {
+  return (
+    <span class="pg-board-who" role="cell">
+      <LeaderPortrait leaderId={props.subject.leaderId ?? null} size={32} plain />
+      <span class="pg-board-name">
+        <Show when={props.subject.player} fallback={props.subject.label}>
+          {player => <PlayerName player={player()} avatar={false} />}
+        </Show>
+      </span>
+    </span>
+  )
+}
+
+export function NumBar(props: { value: number | null; max: number }) {
   return (
     <span class="pg-numbar">
       <span class="cu-num">{props.value == null ? '—' : whole(props.value)}</span>

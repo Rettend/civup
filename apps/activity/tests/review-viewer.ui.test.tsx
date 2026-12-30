@@ -1,4 +1,5 @@
 import type { PublicMatch } from '../src/client/client/public-data'
+import type { CivupPostgameReport } from '@civup/analyzer/postgame'
 import type { PublicGameAnalysis } from '@civup/session/game-archive'
 import { createRouter } from '@solidjs/router'
 import { fireEvent, render, waitFor } from '@solidjs/testing-library'
@@ -7,9 +8,11 @@ import { afterEach, expect, test, vi } from 'vite-plus/test'
 import { CIVUP_ANALYSIS_METRICS } from '@civup/analyzer/postgame'
 import { getLeaders } from '@civup/game'
 import { compactPublicGameAnalysis } from '@civup/session/game-archive'
+import * as details from '../src/client/client/match-details'
 import { MatchPageView } from '../src/client/client/MatchPage'
 import { chooseLanguage } from '../src/client/client/preferences'
 import { forgetPublicPages } from '../src/client/client/public-data'
+import * as platform from '../src/client/platform/desktop-platform'
 
 const signedIn = vi.hoisted(() => ({ playerId: '' }))
 vi.mock('../src/client/client/account', async importOriginal => ({
@@ -83,7 +86,7 @@ const report: PublicGameAnalysis = {
   performance: { status: 'unavailable', reason: 'not-calibrated' },
 }
 
-function open(viewer: string, search = '', analysis = report) {
+function open(viewer: string, search = '', analysis: PublicGameAnalysis | null = report) {
   signedIn.playerId = viewer
   chooseLanguage('en')
   flush()
@@ -91,7 +94,8 @@ function open(viewer: string, search = '', analysis = report) {
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.endsWith('/analysis')) return Response.json(compactPublicGameAnalysis(analysis))
+      if (url.endsWith('/analysis'))
+        return analysis ? Response.json(compactPublicGameAnalysis(analysis)) : new Response(null, { status: 404 })
       if (url.includes('/api/public/statistics/matches/')) return Response.json(match)
       return new Response(null, { status: 404 })
     }),
@@ -120,11 +124,72 @@ afterEach(() => {
 const headings = (container: Element) =>
   [...container.querySelectorAll('.cu-panel-header h2')].map(heading => heading.textContent)
 
+test('the match page uses local details when the server returns no recording', async () => {
+  const local = vi.spyOn(details, 'savedMatchDetails').mockResolvedValue(report)
+  const desktop = vi.spyOn(platform, 'isDesktop').mockReturnValue(true)
+  vi.stubGlobal('__TAURI_INTERNALS__', { invoke: vi.fn(async () => null) })
+  try {
+    const { container } = open('102', '', null)
+    await waitFor(() => expect(headings(container)).toContain('Game details'))
+    expect(local).toHaveBeenCalled()
+    await waitFor(() => expect(headings(container)).toContain('Statistics'))
+  } finally {
+    local.mockRestore()
+    desktop.mockRestore()
+  }
+})
+
+test('a linked local report wins on equal coverage and server details fill in a longer game', () => {
+  const { localMatchDetails, preferDetails } = details
+  const local = localMatchDetails(
+    {
+      ...report,
+      coverage: { ...report.coverage, failed: [] },
+      players: report.players
+        .map((player, slot) => ({
+          ...player,
+          classification: 'major',
+          identities: [{ leader: `LEADER_SAMPLE_${slot}` }],
+        }))
+        .toReversed(),
+      events: [
+        {
+          slot: 1,
+          type: 'cityFirstObserved',
+          turn: 2,
+          previousTurn: 1,
+          evidence: 'snapshot-difference',
+          details: { name: 'Sample' },
+        },
+      ],
+      goldTransfers: [{ from: 1, to: 0, turn: 2, amount: 10, duration: 0 }],
+    } as unknown as CivupPostgameReport,
+    match,
+    id => `LEADER_SAMPLE_${match.participants.findIndex(p => p.leaderId === id)}`,
+    'local',
+  )
+  expect(local?.players.map(p => [p.playerId, p.slot])).toEqual([
+    ['101', 0],
+    ['102', 1],
+  ])
+  expect(local?.events[0]?.playerId).toBe('102')
+  expect(local?.goldTransfers?.[0]?.toPlayerId).toBe('101')
+  expect(preferDetails(null, report)).toBe(report)
+  expect(preferDetails(local, null)).toBe(local)
+  expect(preferDetails(local, report)).toBe(local)
+  const longer = { ...report, coverage: { ...report.coverage, turns: [1, 2, 3] } }
+  expect(preferDetails(local, longer)).toBe(longer)
+  expect(preferDetails(longer, report)).toBe(longer)
+  expect(preferDetails({ ...report, matchId: 'other' }, report)).toBe(report)
+})
+
 test('the review comes right after the scoreboard and the statistics after the overview', async () => {
   const { container } = open('102')
   await waitFor(() => expect(headings(container)).toContain('Statistics'))
-  expect(container.querySelector('.cu-scoreboards')?.nextElementSibling?.textContent).toContain('Post-game analysis')
-  expect(headings(container).slice(0, 2)).toEqual(['Post-game analysis', 'Team totals'])
+  expect(container.querySelector('.cu-scoreboards')?.nextElementSibling?.textContent).toContain('Game details')
+  expect(headings(container).slice(0, 2)).toEqual(['Game details', 'Team totals'])
+  expect(container.querySelector('.cu-match-actions')?.textContent).toBe('')
+  expect(container.textContent).not.toContain('Copy link')
   expect(container.querySelector('.pg-board, .cu-split')).toBeNull()
 })
 
@@ -132,7 +197,7 @@ test('a recording without pace data leaves the review out and keeps the statisti
   const { pace: _pace, ...without } = report
   const { container } = open('102', '', without)
   await waitFor(() => expect(headings(container)).toContain('Statistics'))
-  expect(headings(container)).not.toContain('Post-game analysis')
+  expect(headings(container)).not.toContain('Game details')
 })
 
 test('the review opens on the viewer', async () => {

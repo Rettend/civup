@@ -35,6 +35,12 @@ const NOT_VARIANT = /_(FOW|WHITE|BLACK)$/
 const CATEGORIES: Category[] = [
   {
     dir: 'units',
+    match: /^ICON_UNIT_(LINE_INFANTRY|MAN_AT_ARMS|TREBUCHET)_PORTRAIT$/,
+    size: PORTRAIT_SIZE,
+    packed: true,
+  },
+  {
+    dir: 'units',
     match: /^ICON_UNIT_[A-Z0-9_]+_PORTRAIT$/,
     exclude: /_(FOW|WHITE|BLACK)$|CIVILIZATION/,
     size: PORTRAIT_SIZE,
@@ -434,7 +440,13 @@ async function main() {
   const tempDir = await mkdtemp(join(tmpdir(), 'civ-icons-'))
   try {
     const { skipped } = planJobs(parsed, textures, options, shipped)
-    await unpackTextures(skipped, parsed, textures, [join(options.civ6Dir, 'DLC'), ...modDirs], tempDir)
+    await unpackTextures(
+      skipped,
+      parsed,
+      textures,
+      [join(options.civ6Dir, 'Base'), join(options.civ6Dir, 'DLC'), ...modDirs],
+      tempDir,
+    )
     await extract(planJobs(parsed, textures, options, shipped), parsed, options, tempDir)
   } finally {
     await rm(tempDir, { recursive: true, force: true })

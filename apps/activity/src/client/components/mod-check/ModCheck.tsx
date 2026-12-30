@@ -1,13 +1,14 @@
 import type { MessageKey } from '../../client/i18n'
 import type { InstalledMod, ModCheckItem, ModCheckReport, RequiredModKey, RequiredModResult } from '@civup/game'
 import type { JSX } from '@solidjs/web'
-import { createMemo, For, onSettled, Show } from 'solid-js'
+import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { compareMods, formatModVersion, isModCheckProblem, isRequiredMod, requiredMods } from '@civup/game'
 import { t } from '../../client/i18n'
 import { companion, companionState, componentOperationBusy } from '../../platform/companion'
 import { bgeState, localCheck, modCheckRunning, runModCheck } from '../../platform/mod-check'
 import { SkeletonRows } from '../stats/Figures'
 import { Button } from '../ui/Button'
+import { Dialog } from '../ui/Dialog'
 import { IconButton } from '../ui/IconButton'
 import { Tooltip } from '../ui/Tooltip'
 import './mod-check.css'
@@ -179,8 +180,9 @@ export function ModCheckPanel() {
   const version = () => {
     const installation = check()?.installation
     const game = companionState()?.game
+    if (installation?.installedVersion) return installation.installedVersion
     if (installation?.installedByHand) return game?.connected ? (game.dllVersion ?? null) : null
-    return installation?.installedVersion ?? null
+    return null
   }
   const bge = () => {
     const value = check()
@@ -192,6 +194,21 @@ export function ModCheckPanel() {
   })
   const uiMods = () => check()?.mods?.filter(mod => mod.enabled && !mod.gameplay && !isRequiredMod(mod)) ?? []
   const refresh = () => void runModCheck()
+  const custom = () => check()?.installation?.customBuild === true
+  const [confirmBuild, setConfirmBuild] = createSignal<string | null>(null)
+  const replaceBuild = async () => {
+    const folder = confirmBuild()
+    setConfirmBuild(null)
+    const result = await companion.component({ kind: 'check' })
+    if (result?.release && result.installation?.customBuild && result.installation.gameDir === folder) {
+      await companion.component({
+        kind: 'replace',
+        release_id: result.release.id,
+        game_dir: result.installation.gameDir,
+      })
+    }
+    refresh()
+  }
   const fixBge = async () => {
     let release = (await companion.component({ kind: 'check' }))?.release
     if (!release) return refresh()
@@ -212,7 +229,7 @@ export function ModCheckPanel() {
           variant="plain"
           size="sm"
           disabled={busy()}
-          onClick={() => void runModCheck({ latest: true })}
+          onClick={() => void runModCheck({ latest: true, force: true })}
         >
           <span class={['i-ph-arrows-clockwise-bold', modCheckRunning() && 'cu-modcheck-spin']} aria-hidden="true" />
         </IconButton>
@@ -245,9 +262,15 @@ export function ModCheckPanel() {
               value={
                 <>
                   {version() ?? (bge()?.installed ? undefined : t('mod_check_missing'))}
+                  <Show when={custom()}>
+                    <span class="cu-modcheck-sub">{t('component_custom')}</span>
+                  </Show>
                   <Show
                     when={
-                      check()?.release && (version() || !bge()?.installed) && check()?.release?.version !== version()
+                      !custom() &&
+                      check()?.release &&
+                      (version() || !bge()?.installed) &&
+                      check()?.release?.version !== version()
                     }
                   >
                     <span class="cu-modcheck-sub">
@@ -257,9 +280,14 @@ export function ModCheckPanel() {
                 </>
               }
               action={
-                <Show when={!bge()?.installed || bge()?.update}>
-                  <Button variant="secondary" size="sm" disabled={busy() || running()} onClick={() => void fixBge()}>
-                    {t(bge()?.installed ? 'component_update' : 'component_install')}
+                <Show when={custom() || !bge()?.installed || bge()?.update}>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={busy() || running()}
+                    onClick={() => (custom() ? setConfirmBuild(check()?.installation?.gameDir ?? null) : void fixBge())}
+                  >
+                    {t(custom() ? 'component_replace' : bge()?.installed ? 'component_update' : 'component_install')}
                   </Button>
                 </Show>
               }
@@ -320,6 +348,21 @@ export function ModCheckPanel() {
           </Show>
         </ul>
       </Show>
+      <Dialog
+        open={!!confirmBuild() && custom() && confirmBuild() === check()?.installation?.gameDir}
+        title={t('component_replace_confirmation')}
+        closeLabel={t('close')}
+        onClose={() => setConfirmBuild(null)}
+      >
+        <div class="client-actions">
+          <Button variant="quiet" onClick={() => setConfirmBuild(null)}>
+            {t('cancel')}
+          </Button>
+          <Button variant="primary" disabled={busy() || running()} onClick={() => void replaceBuild()}>
+            {t('component_replace')}
+          </Button>
+        </div>
+      </Dialog>
     </section>
   )
 }

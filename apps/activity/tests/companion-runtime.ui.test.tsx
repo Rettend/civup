@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   listen: vi.fn(),
   focus: vi.fn(),
+  bge: vi.fn(),
   navigate: vi.fn(),
   path: (): string => '/match/session-a',
   owner: (): string => 'account-a',
@@ -34,7 +35,10 @@ vi.mock('../src/client/client/MatchProvider', () => ({
     }),
   }),
 }))
-vi.mock('../src/client/client/notification-runtime', () => ({ setNotificationGameFocus: mocks.focus }))
+vi.mock('../src/client/client/notification-runtime', () => ({
+  setNotificationGameFocus: mocks.focus,
+  notifyBgeUpdate: mocks.bge,
+}))
 vi.mock('../src/client/stores/connection-store', () => ({
   subscribeSelectedNotifications: (_session: string, accept: (message: unknown) => void) => {
     mocks.notify = accept
@@ -93,6 +97,46 @@ afterEach(async () => {
   flush()
   await Promise.resolve()
   await Promise.resolve()
+})
+
+test('automatic BGE checks follow the setting and match phase, not every lobby revision', async () => {
+  frame.preferences = { gameFolder: 'C:/Games/Example', bgeAuto: false } as CompanionState['preferences']
+  frame.game.gameRunning = false
+  mocks.bge.mockClear()
+  let reported = false
+  const automatic = () =>
+    mocks.invoke.mock.calls.filter(([cmd, args]) => cmd === 'companion_component' && args.action.kind === 'automatic')
+  mocks.invoke.mockImplementation(async (cmd, args) => {
+    if (cmd === 'companion_state') return frame
+    if (cmd === 'companion_mod_check') return { mods: null, captureOptions: { logging: true } }
+    if (cmd === 'companion_component' && args.action.kind === 'cached_check')
+      return { installation: { state: 'installed', installedVersion: '1.2.3', update: 'current' } }
+    if (cmd === 'companion_component' && args.action.kind === 'automatic' && reported)
+      return { completed: true, installation: { installedVersion: '1.2.3' } }
+    return {}
+  })
+  await refreshCompanion(undefined, true)
+  render(() => <CompanionRuntime />)
+  await waitFor(() => expect(subscriptions()).toHaveLength(1))
+  expect(automatic()).toHaveLength(0)
+  frame = { ...frame, preferences: { ...frame.preferences, bgeAuto: true }, game: { ...frame.game, gameRunning: true } }
+  await refreshCompanion(undefined, true)
+  flush()
+  expect(automatic()).toHaveLength(0)
+  frame = { ...frame, game: { ...frame.game, gameRunning: false } }
+  await refreshCompanion(undefined, true)
+  await waitFor(() => expect(automatic()).toHaveLength(1))
+  setVersion(42)
+  flush()
+  expect(automatic()).toHaveLength(1)
+  expect(mocks.bge).not.toHaveBeenCalled()
+  reported = true
+  setPhase('reported')
+  flush()
+  await waitFor(() => expect(mocks.bge).toHaveBeenCalledWith('1.2.3'))
+  expect(mocks.bge).toHaveBeenCalledOnce()
+  const { localCheck } = await import('../src/client/platform/mod-check')
+  expect(localCheck()?.installation?.installedVersion).toBe('1.2.3')
 })
 
 test('one app subscription supplies actual nullable foreground and survives ordinary status/route updates', async () => {

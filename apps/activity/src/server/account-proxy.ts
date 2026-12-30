@@ -31,6 +31,7 @@ const socialWrites = new RegExp(
 )
 const socialUpdates = new RegExp(`^/api/social/(?:privacy|preferences|controls/${segment})$`)
 const socialRemovals = new RegExp(`^/api/social/(?:friends/(?:requests/)?${segment}|invites/${segment})$`)
+const matchVotes = new RegExp(`^/api/match/${segment}/votes$`)
 const changeReads = new RegExp(
   `^/api/(?:match/${segment}/changes(?:/history)?|match-notifications|moderation/(?:activity-features|matches(?:/${segment})?/audit|accounts(?:/audit)?))$`,
 )
@@ -172,6 +173,12 @@ export async function proxyAccountTransport(request: Request, env: AccountProxyE
       (request.method === 'POST' && /^\/api\/account\/(token|signout|unlink\/(discord|steam))$/.test(url.pathname))
   } else if (socket) {
     allowed = request.method === 'GET' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket'
+  } else if (matchVotes.test(url.pathname)) {
+    allowed =
+      (request.method === 'GET' || request.method === 'POST') &&
+      !url.search &&
+      !request.headers.has('Origin') &&
+      /^Bearer [^\s]+$/.test(request.headers.get('Authorization') ?? '')
   } else if (bootstrap) {
     allowed = request.method === 'GET'
   } else {

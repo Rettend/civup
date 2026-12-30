@@ -18,8 +18,8 @@ test('the server rows still show when the shipped files fail to load', async () 
     'fetch',
     vi.fn(async () => Response.json([row])),
   )
-  expect(await loadBenchmarks({ leader: 'LEADER_TRAJAN', speed: 'GAMESPEED_ONLINE', mode: 'duel', rankBand: null })).toEqual(
-    [row],
-  )
+  expect(
+    await loadBenchmarks({ leader: 'LEADER_TRAJAN', speed: 'GAMESPEED_ONLINE', mode: 'duel', rankBand: null }),
+  ).toEqual([row])
   expect(await benchmarkReferences()).toEqual([])
 })

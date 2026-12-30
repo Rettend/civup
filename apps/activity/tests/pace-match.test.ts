@@ -1,5 +1,5 @@
-import type { LivePace } from '../src/client/client/pace/types'
 import type { MatchController } from '../src/client/client/match-controller'
+import type { LivePace } from '../src/client/client/pace/types'
 import { createRoot, createSignal, flush } from 'solid-js'
 import { expect, test, vi } from 'vite-plus/test'
 import { sharePaceMatchWithOverlay } from '../src/client/client/pace/pace-match'

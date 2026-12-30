@@ -627,7 +627,7 @@ test('the comparison ignores old filters, keeps all players, and offers only add
   const source = report()
   for (const player of source.players) {
     for (const point of player.turns)
-      Object.assign(point.values, { treasury: point.turn * 4, units: point.turn, kills: 0 })
+      Object.assign(point.values, { treasury: point.turn * 4, technologies: point.turn, units: point.turn })
   }
   const view = canonicalAnalysisView(source, match().participants)
   const [search, setSearch] = createSignal<Record<string, string | undefined>>({
@@ -648,13 +648,13 @@ test('the comparison ignores old filters, keeps all players, and offers only add
     />
   ))
   const buttons = within(screen.getByRole('group', { name: 'Metric' })).getAllByRole('button')
-  expect(buttons.map(button => button.getAttribute('aria-label'))).toEqual(['Treasury', 'Units present'])
+  expect(buttons.map(button => button.getAttribute('aria-label'))).toEqual(['Treasury', metricLabel('technologies')])
   expect(page.container.querySelectorAll('g[data-series]')).toHaveLength(2)
   expect(screen.queryByRole('slider')).toBeNull()
   expect(screen.queryByRole('table')).toBeNull()
   fireEvent.click(buttons[1]!)
   flush()
-  expect(page.container.querySelector('figcaption')?.textContent).toBe('Units present')
+  expect(page.container.querySelector('figcaption')?.textContent).toBe(metricLabel('technologies'))
   expect(screen.getByRole('button', { name: 'Player 102' }).getAttribute('aria-pressed')).toBe('true')
   const plot = page.container.querySelector<HTMLElement>('.pg-plot')!
   fireEvent.focus(plot)
@@ -726,7 +726,7 @@ test('local players use readable leader names and the selected player’s named 
   fireEvent.click(screen.getByRole('button', { name: 'Mariner' }))
   flush()
   expect(search().pacePlayer).toBe('1')
-  expect(page.container.querySelector('.pg-player-name')?.textContent).toBe('Mariner')
+  expect(screen.getByRole('button', { name: 'Mariner' }).getAttribute('aria-pressed')).toBe('true')
   expect(page.container.querySelector('.pg-end[data-active]')?.textContent).toBe('Mariner')
   expect(timeline()).toContain('Oracle')
   expect(timeline()).not.toContain('Pyramids')
@@ -744,7 +744,11 @@ test('twelve players keep separate curves and breaks across 1500 turns', () => {
       status: index === 749 ? ('missing' as const) : ('observed' as const),
     })),
   }))
-  const view = render(() => <CompareChart title="Treasury" series={series} />)
+  const game = {
+    ...comparisonView(),
+    subjects: series.map(({ id, label }) => ({ key: id, label, team: null, turns: [] })),
+  }
+  const view = render(() => <CompareChart title="Treasury" view={game} series={series} />)
   flush()
   const groups = [...view.container.querySelectorAll('svg g[data-series]')]
   expect(groups).toHaveLength(series.length)
@@ -761,7 +765,7 @@ test('whole-game summaries hide missing logs and ignore old turn filters', () =>
     <AnalysisExplorer view={game} teamMode search={{ turnFrom: '70' }} update={() => {}} />
   ))
   expect(within(screen.getByRole('table', { name: 'Gold in deals' })).getAllByText('90').length).toBeGreaterThan(0)
-  expect(screen.getByRole('table', { name: 'Damage' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Military' })).toBeTruthy()
   page.unmount()
   showExplorer(() => (
     <AnalysisExplorer

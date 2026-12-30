@@ -11,6 +11,7 @@ export interface RecordingPreferences {
   retentionDays: number
   saveFolders: string[]
   gameFolder: string | null
+  bgeAuto?: boolean
   bridgeEnabled: boolean
   bridgeDx12: boolean
   /** The pace overlay opens by itself during a game. */
@@ -229,6 +230,7 @@ export interface Installation {
   originalsVerified: boolean | null
   /** BGE was copied into the game folder without CivUp. */
   installedByHand?: boolean
+  customBuild?: boolean
   update: 'unknown' | 'current' | 'available' | 'older_release' | 'repair_required'
   files: { name: string; state: 'missing' | 'unmanaged' | 'installed' | 'recorded_original' | 'changed' }[]
 }
@@ -248,6 +250,7 @@ export interface ComponentResult {
 export type ComponentAction =
   | { kind: 'detect' | 'inspect' | 'check' | 'remove' | 'recover' }
   | { kind: 'download' | 'update'; release_id: string }
+  | { kind: 'replace'; release_id: string; game_dir: string }
   | { kind: 'install'; release_id: string; acknowledge_unverified_originals: boolean }
 
 const [companionState, setState] = createSignal<CompanionState | null>(null)
@@ -567,6 +570,7 @@ export function lobbyChanged() {
 export const companion = {
   enableCapture: () => companionAction('companion_enable_capture'),
   chooseSource: () => companionAction<boolean>('companion_choose_source'),
+  bgeAuto: (enabled: boolean) => companionAction('companion_bge_auto', { enabled }),
   overlayAuto: (enabled: boolean) => companionAction('pace_overlay_auto', { enabled }),
   gameEnable: (enabled: boolean, dx12: boolean) => companionAction('companion_game_enable', { enabled, dx12 }),
   lobby: async (session: string, command: LobbyCommand) => {

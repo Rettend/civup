@@ -146,6 +146,7 @@ pub fn allowed_api(method: &str, value: &str) -> bool {
         }
     }
     match (method, parts.as_slice()) {
+        ("GET" | "POST", ["match", _, "votes"]) => true,
         (
             "GET",
             ["match", _, "changes"]
@@ -930,6 +931,15 @@ mod tests {
             "GET",
             &format!("/api/social/presence?playerIds={players}")
         ));
+    }
+    #[test]
+    fn match_votes_are_private_reads_and_single_team_writes() {
+        let path = "/api/match/match-1/votes";
+        assert!(allowed_api("GET", path));
+        assert!(allowed_api("POST", path));
+        assert!(!allowed_api("DELETE", path));
+        assert!(!allowed_api("GET", "/api/match/match-1/votes?playerId=1"));
+        assert!(!allowed_api("GET", "/api/match/match-1/votes/all"));
     }
     #[test]
     fn corrections_and_moderation_expose_only_contracted_controls_and_audits() {

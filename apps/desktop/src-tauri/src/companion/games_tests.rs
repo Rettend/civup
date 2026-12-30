@@ -292,6 +292,62 @@ fn a_match_stays_hidden_from_its_own_context_after_the_account_changes() {
 }
 
 #[tokio::test]
+async fn game_details_follow_only_linked_saves_newest_first() {
+    let f = fixture();
+    let now = now_ms();
+    let old = f
+        .save("first", seeded(1, 4, &[ME, FRIEND]), now - 3 * HOUR)
+        .await;
+    let new = f
+        .save("second", seeded(2, 4, &[ME, FRIEND]), now - 2 * HOUR)
+        .await;
+    let practice = f
+        .save("practice", seeded(3, 5, &[ME, COMPUTER]), now - HOUR)
+        .await;
+    f.index().await;
+    f.run(move |r| {
+        let store = r.store().unwrap();
+        assert!(store.multiplayer_saves(std::slice::from_ref(&new)).unwrap());
+        assert!(!store
+            .multiplayer_saves(std::slice::from_ref(&practice))
+            .unwrap());
+        assert!(!store.multiplayer_saves(&[new.clone(), practice]).unwrap());
+        store.link("a", &[old], &[], now).unwrap();
+        store
+            .link("b", std::slice::from_ref(&new), &[], now)
+            .unwrap();
+        let data = AnalysisFacts {
+            hashes: vec![new.clone()],
+            ..Default::default()
+        };
+        store.index_analysis("linked", 1, &data).unwrap();
+        assert_eq!(store.match_analyses("b").unwrap(), ["linked"]);
+        assert!(store.match_analyses("a").unwrap().is_empty());
+        assert_eq!(store.pending_game_details("account").unwrap(), ["b", "a"]);
+        let auth = civup_native::ServerAssociation::from_authenticated_server(
+            "account".into(),
+            "b".into(),
+            "attempt".into(),
+            1,
+            now + 60_000,
+        )
+        .unwrap()
+        .on(&crate::account::server_key());
+        store.queue_manual_upload(&new, &auth, now).unwrap();
+        assert_eq!(store.pending_game_details("other").unwrap(), ["a"]);
+        let ticket = store
+            .eligible_uploads(&auth, now, 1)
+            .unwrap()
+            .pop()
+            .unwrap();
+        store.finish_upload(&ticket, &auth, now, true).unwrap();
+        assert_eq!(store.pending_game_details("account").unwrap(), ["a"]);
+    })
+    .await;
+    f.actor.join();
+}
+
+#[tokio::test]
 async fn saves_are_listed_by_game_after_a_restart() {
     let mut f = fixture();
     let now = now_ms();

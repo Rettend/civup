@@ -95,14 +95,13 @@ test('game connection uses the real backend preference and current discovery gen
   expect(screen.queryByRole('button')).toBeNull()
 })
 
-test('recording switches preserve upload and retention preferences when changing one value', async () => {
+test('recording switches preserve upload and retention preferences when changing one value', () => {
   render(() => <RecordingSettings />)
   fireEvent.click(screen.getByRole('switch', { name: 'Save my games automatically' }))
   expect(native.preferences).toHaveBeenCalledWith(false, false, 30)
   native.preferences.mockClear()
-  fireEvent.click(screen.getByRole('switch', { name: 'Automatically send match analysis' }))
-  const turnOn = await screen.findByRole('button', { name: 'Turn on' })
-  expect(native.preferences).not.toHaveBeenCalled()
-  fireEvent.click(turnOn)
+  expect(screen.getByText('Includes the first save and a few of Civ’s logs.')).toBeTruthy()
+  fireEvent.click(screen.getByRole('switch', { name: 'Share game details' }))
+  expect(screen.queryByRole('dialog')).toBeNull()
   expect(native.preferences).toHaveBeenCalledWith(true, true, 30)
 })

@@ -194,6 +194,14 @@ impl Work {
     }
 }
 
+/// Tests must not pause for a real game open on this computer.
+fn civ_running() -> Option<bool> {
+    if cfg!(test) {
+        return Some(false);
+    }
+    super::capture_options::running()
+}
+
 fn move_code(error: &civup_native::Error) -> &'static str {
     eprintln!("[companion:archive] {error:?}");
     match error {
@@ -431,7 +439,7 @@ impl Recorder {
                         .is_none_or(|t| t.elapsed() >= Duration::from_millis(100))
                     {
                         last.set(Some(Instant::now()));
-                        if super::capture_options::running() != Some(false) {
+                        if civ_running() != Some(false) {
                             stopped.store(true, Ordering::Release);
                             return true;
                         }
@@ -510,7 +518,7 @@ impl Recorder {
             let stop = || {
                 let (at, mut civ) = looked.get();
                 if at.elapsed() >= Duration::from_millis(200) {
-                    civ = super::capture_options::running() == Some(true);
+                    civ = civ_running() == Some(true);
                     looked.set((Instant::now(), civ));
                 }
                 civ || halt.load(Ordering::Acquire)
@@ -533,7 +541,7 @@ impl Recorder {
             // The store is held until the new folder is saved.
             Ok((_held, Ok(copy))) => {
                 if self.halt.load(Ordering::Acquire)
-                    || self.app.is_some() && super::capture_options::running() != Some(false)
+                    || self.app.is_some() && civ_running() != Some(false)
                 {
                     copy.discard();
                     Ok(())
@@ -621,6 +629,7 @@ impl Recorder {
         (!idle
             || self.work.logged.is_some()
             || self.store.is_none()
+            || self.practice.rebuilding()
             || !self.practice.analysing.keys().0.is_empty())
         .then_some("busy")
     }
@@ -654,7 +663,7 @@ impl Recorder {
                 {
                     return false;
                 }
-                let running = super::capture_options::running() != Some(false);
+                let running = civ_running() != Some(false);
                 if running {
                     stopped.store(true, Ordering::Release);
                 }

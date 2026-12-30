@@ -1966,6 +1966,7 @@ tbody[data-result='loss'] .cu-scoreboard-result {
 }
 .cu-build-order-item {
   position: absolute;
+  display: flex;
   transform: translateX(-50%);
 }
 .cu-build-order-item[data-kind='governor'] .cu-step-icon {

@@ -10,12 +10,23 @@ pub enum RecoveryAction {
     RemoveLocal,
 }
 
-pub async fn recovery_items(lease: &impl Transport, roots: &[PathBuf; 2]) -> Result<Value> {
-    let (owner, player) = identity(lease).await?;
+pub async fn recovery_items(
+    lease: &impl Transport,
+    roots: &[PathBuf; 2],
+    include_matches: bool,
+) -> Result<Value> {
+    let mut account = None;
     let mut items = Vec::new();
     for (index, root) in roots.iter().enumerate() {
+        if index == 0 && !include_matches {
+            continue;
+        }
         let store = Receipts::open(root)?;
         for (id, path) in store.paths()? {
+            if account.is_none() {
+                account = Some(identity(lease).await?);
+            }
+            let (owner, player) = account.as_ref().unwrap();
             if let Some(bundle) = read_bundle(&path)? {
                 if bundle.owner()? != (owner.as_str(), player.as_str()) {
                     continue;
@@ -46,7 +57,7 @@ pub async fn recovery_items(lease: &impl Transport, roots: &[PathBuf; 2]) -> Res
                     "canStop":bundle.unresolved(),"canPreserve":bundle.unresolved(),"canRemove":!bundle.unresolved()}));
             } else {
                 let prepared = preparation(&path)?;
-                if prepared["owner"] != owner || prepared["player"] != player {
+                if prepared["owner"] != *owner || prepared["player"] != *player {
                     continue;
                 }
                 let disposed = prepared["disposed"] == true;

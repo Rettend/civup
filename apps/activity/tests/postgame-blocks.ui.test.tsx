@@ -9,7 +9,14 @@ import { PaceReview } from '../src/client/client/PaceReview'
 import { chooseLanguage } from '../src/client/client/preferences'
 import { duelView, localGameView, STARTS, uploadedGameView, winChanceView } from '../src/client/gallery/fixtures-game'
 
+const mocks = vi.hoisted(() => ({ embedded: false }))
+vi.mock('../src/client/platform/desktop-platform', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  isEmbedded: () => mocks.embedded,
+}))
+
 beforeEach(() => {
+  mocks.embedded = false
   chooseLanguage('en')
   flush()
   vi.spyOn(benchmarks, 'loadBenchmarks').mockResolvedValue([])
@@ -37,7 +44,6 @@ test('a team game has team blocks and one row per player under each result', () 
   const { container } = show(uploadedGameView())
   expect(screen.getByRole('heading', { name: 'Team lead' })).toBeTruthy()
   expect(container.querySelectorAll('.pg-side')).toHaveLength(2)
-  expect(container.querySelectorAll('.pg-district-row:not(.pg-district-header)')).toHaveLength(8)
   expect(within(board()).getByText('Victory')).toBeTruthy()
   expect(within(board()).getByText('Defeat')).toBeTruthy()
   expect(container.querySelectorAll('.pg-board-row:not(.pg-board-header)')).toHaveLength(8)
@@ -84,7 +90,7 @@ test('next to a scoreboard, the team part keeps win chance, team lead and starts
 test('the player part has only that player', () => {
   const { container } = show({ ...uploadedGameView(), starts: STARTS }, 'player')
   expect(container.querySelector('.pg-player-result')).toBeTruthy()
-  expect(container.querySelector('.pg-sides, .pg-districts, .pg-board, .pg-start')).toBeNull()
+  expect(container.querySelector('.pg-sides, .dt-card, .pg-board, .pg-start')).toBeNull()
 })
 
 test('a duel compares the two players and a free-for-all has only the board', () => {
@@ -98,15 +104,15 @@ test('a duel compares the two players and a free-for-all has only the board', ()
   expect(container.querySelectorAll('.pg-board-row:not(.pg-board-header)')).toHaveLength(8)
 })
 
-test('more than two teams are listed team by team, yours first', () => {
+test('more than two teams are listed team by team, in the order of the player buttons', () => {
   const view = uploadedGameView()
   const subjects = view.subjects.map((subject, index) => ({ ...subject, team: 3 - (index >> 1), placement: null }))
   const { container } = show({ ...view, subjects })
   expect([...container.querySelectorAll('.pg-board-teamname')].map(node => node.textContent)).toEqual([
-    'Team 4',
     'Team 1',
     'Team 2',
     'Team 3',
+    'Team 4',
   ])
   expect(container.querySelector('.pg-sides')).toBeNull()
 })
@@ -145,7 +151,7 @@ test('a team game is only compared with team games, never with one team size', a
     {
       cohort: { ...cohort, mode: 'squad', source: 'civgg', pooled: true },
       metric: 'production',
-      points: [{ ...point, n: 14 }],
+      points: [{ ...point, turn: 79, n: 14 }],
     },
   ])
   const view = uploadedGameView()
@@ -155,6 +161,65 @@ test('a team game is only compared with team games, never with one team size', a
   )
   expect(screen.queryByRole('img', { name: /Squad|CivGG/ })).toBeNull()
   expect(screen.queryByRole('combobox', { name: 'Compare with' })).toBeNull()
+})
+
+test('each player keeps their own strongest chip, which is also at the top when they are selected', async () => {
+  vi.mocked(benchmarks.loadBenchmarks).mockImplementation(async ({ leader, speed }) => {
+    const cohort = {
+      leader,
+      speed,
+      mode: 'squad' as const,
+      pooled: true as const,
+      rankBand: null,
+      source: 'archive' as const,
+    }
+    const typical = leader.length * 9
+    const points = Array.from({ length: 80 }, (_, index) => ({
+      turn: index + 1,
+      n: 30,
+      p25: typical * 0.9,
+      p50: typical,
+      p75: typical * 1.1,
+    }))
+    return (['production', 'science', 'culture'] as const).map(metric => ({ cohort, metric, points }))
+  })
+  const view = uploadedGameView()
+  const read = async (slot: number) => {
+    window.history.replaceState(null, '', '/game')
+    const Router = createRouter({
+      routes: [
+        {
+          path: '/game',
+          component: () => (
+            <PaceReview view={view} cursor={80} search={{ pacePlayer: String(slot) }} update={() => {}} />
+          ),
+        },
+      ],
+    })
+    const { container, unmount } = render(() => <Router />)
+    const chips = () =>
+      new Map(
+        [...container.querySelectorAll('.pg-board-row:not(.pg-board-header)')].map(row => [
+          row.querySelector('.pg-board-name')!.textContent,
+          row.querySelector('.cu-kw')?.textContent,
+        ]),
+      )
+    await vi.waitFor(() => {
+      expect([...chips().values()].filter(Boolean).length).toBeGreaterThan(5)
+      expect(container.querySelector('.pg-verdicts .cu-kw')).toBeTruthy()
+    })
+    const own = container.querySelector('.pg-board-row[data-you] .pg-board-name')!.textContent
+    const result = {
+      own,
+      chips: chips(),
+      top: [...container.querySelectorAll('.pg-verdicts .cu-kw')].map(n => n.textContent),
+    }
+    unmount()
+    return result
+  }
+  const [first, second] = [await read(view.subjects[0]!.slot!), await read(view.subjects[5]!.slot!)]
+  expect(second.chips).toEqual(first.chips)
+  for (const { own, chips, top } of [first, second]) expect(top).toContain(chips.get(own))
 })
 
 test('a game longer than the similar ones is still compared up to their last turn', async () => {
@@ -175,7 +240,8 @@ test('a game longer than the similar ones is still compared up to their last tur
   expect(container.querySelector('[data-metric="culture"] .cu-chart-median')?.getAttribute('d') ?? '').toBe('')
 })
 
-test('districts are counted by type, with the discounted ones marked', () => {
+test('the embedded Activity counts districts by type, with the discounted ones marked', () => {
+  mocks.embedded = true
   const { container } = show(uploadedGameView())
   const [first] = container.querySelectorAll('.pg-district-row:not(.pg-district-header)')
   expect(first!.querySelector('strong')!.textContent).toBe('5')
@@ -189,7 +255,7 @@ test('a game without pace data keeps the team blocks and the board', () => {
   const { pace: _pace, ...view } = localGameView()
   const { container } = show(view)
   expect(container.querySelectorAll('.pg-side')).toHaveLength(2)
-  expect(container.querySelector('.pg-districts')).toBeNull()
+  expect(container.querySelector('.dt-card')).toBeNull()
   expect(board()).toBeTruthy()
 })
 

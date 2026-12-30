@@ -659,6 +659,7 @@ button.cu-kw[aria-pressed='true'] {
 .cu-tl-icon {
   display: block;
   width: 24px;
+  max-width: none;
   height: 24px;
   object-fit: contain;
 }

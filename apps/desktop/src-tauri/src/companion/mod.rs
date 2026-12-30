@@ -10,6 +10,7 @@ mod cadence;
 mod capture_options;
 mod civ_logs;
 mod components;
+mod details;
 mod evidence;
 mod game;
 pub(crate) mod games;
@@ -64,6 +65,7 @@ pub struct Companion {
     export_active: ExportSlot,
     upload_cancel: Mutex<Option<ActiveUpload>>,
     upload_progress: Arc<Mutex<upload::Progress>>,
+    sharing: details::Sharing,
     uploads: PathBuf,
     manual_uploads: PathBuf,
 }
@@ -245,6 +247,7 @@ impl Companion {
             export_active: Arc::new(Mutex::new(None)),
             upload_cancel: Mutex::new(None),
             upload_progress: Arc::new(Mutex::new(upload::Progress::default())),
+            sharing: details::Sharing::default(),
             uploads: server.join("recording-upload"),
             manual_uploads: server.join("manual-game-upload"),
         })
@@ -314,7 +317,11 @@ pub async fn companion_state(app: tauri::AppHandle) -> Result<Value> {
     snapshot["componentBusy"] = json!(state.busy());
     snapshot["adding"] = json!(state.adding.load(Ordering::Acquire));
     snapshot["manualUploadPending"] = json!(manual_pending);
-    snapshot["canonicalUploadPending"] = json!(canonical_pending);
+    let available = state.sharing.enabled() && !state.upload_busy.load(Ordering::Acquire);
+    if !available {
+        snapshot["status"]["pending_uploads"] = json!(0);
+    }
+    snapshot["canonicalUploadPending"] = json!(available && canonical_pending);
     snapshot["exportId"] = json!(state
         .export_active
         .lock()
@@ -710,6 +717,9 @@ pub fn companion_associate(app: tauri::AppHandle, session: String, intent: Strin
 }
 #[tauri::command]
 pub fn companion_upload(app: tauri::AppHandle) -> Result<()> {
+    if !app.state::<Companion>().sharing.enabled() {
+        return Ok(());
+    }
     launch_upload(app, UploadMode::Canonical)
 }
 #[tauri::command]
@@ -718,7 +728,6 @@ pub fn companion_resume_finished_game(app: tauri::AppHandle) -> Result<()> {
 }
 enum UploadMode {
     Canonical,
-    Automatic,
     ManualResume,
     Recovery {
         id: String,
@@ -731,6 +740,12 @@ pub fn companion_recover_upload(
     id: String,
     action: upload::RecoveryAction,
 ) -> Result<()> {
+    if id.starts_with("0-")
+        && matches!(action, upload::RecoveryAction::Resume)
+        && !app.state::<Companion>().sharing.enabled()
+    {
+        return Ok(());
+    }
     launch_upload(app, UploadMode::Recovery { id, action })
 }
 #[tauri::command]
@@ -741,6 +756,7 @@ pub async fn companion_upload_recovery(app: tauri::AppHandle) -> Result<Value> {
     upload::recovery_items(
         &lease,
         &[state.uploads.clone(), state.manual_uploads.clone()],
+        state.sharing.enabled(),
     )
     .await
 }
@@ -750,13 +766,14 @@ fn launch_upload(app: tauri::AppHandle, mode: UploadMode) -> Result<()> {
     let busy = components::Busy::admitted(&state.upload_busy, &state.lifecycle)
         .map_err(|_| Failure::new("upload_busy"))?;
     let actor = state.actor.clone();
-    let root = if matches!(mode, UploadMode::Canonical | UploadMode::Automatic)
+    let root = if matches!(mode, UploadMode::Canonical)
         || matches!(&mode,UploadMode::Recovery{id,..} if id.starts_with("0-"))
     {
         state.uploads.clone()
     } else {
         state.manual_uploads.clone()
     };
+    let canonical = root == state.uploads;
     let progress = state.upload_progress.clone();
     let roots = [state.uploads.clone(), state.manual_uploads.clone()];
     let cancelled_root = root.clone();
@@ -813,7 +830,7 @@ fn launch_upload(app: tauri::AppHandle, mode: UploadMode) -> Result<()> {
                     )
                     .await
                 }
-                UploadMode::Canonical | UploadMode::Automatic => {}
+                UploadMode::Canonical => {}
             }
             let session = actor
                 .call(|r| {
@@ -825,18 +842,6 @@ fn launch_upload(app: tauri::AppHandle, mode: UploadMode) -> Result<()> {
                 .await?;
             if let Ok(mut p) = progress.lock() {
                 p.session_id = Some(session.clone());
-            }
-            if matches!(mode, UploadMode::Automatic) {
-                return upload::automatic_run(
-                    actor,
-                    lease,
-                    session,
-                    root,
-                    expected,
-                    progress.clone(),
-                    Some(busy),
-                )
-                .await;
             }
             upload::run(
                 actor,
@@ -864,6 +869,19 @@ fn launch_upload(app: tauri::AppHandle, mode: UploadMode) -> Result<()> {
                     eprintln!("[companion:pause] {error:?}");
                 }
             }
+        }
+        if canonical
+            && (result.as_ref().is_err_and(|e| e.code == "details_disabled")
+                || (result.is_ok()
+                    && progress
+                        .lock()
+                        .is_ok_and(|p| matches!(p.state.as_str(), "preparing" | "uploading"))))
+        {
+            if let Ok(mut p) = progress.lock() {
+                *p = upload::Progress::default();
+            }
+            app.state::<Companion>().actor.notify();
+            return;
         }
         if let Ok(mut p) = progress.lock() {
             p.state = if result.is_ok()
@@ -941,6 +959,62 @@ mod cancellation_tests {
     }
 }
 
+fn bge_allowed(enabled: bool, closed: bool, local_match: bool, server_idle: Option<bool>) -> bool {
+    enabled && closed && !local_match && server_idle == Some(true)
+}
+
+async fn bge_idle(app: &tauri::AppHandle, automatic: bool, revision: u64) -> bool {
+    let state = app.state::<Companion>();
+    let account = app.state::<crate::account::AccountState>();
+    if !account.is_revision(revision) || !civ_closed() {
+        return false;
+    }
+    let idle = session_idle(app, true).await;
+    let Ok((enabled, playing)) = state
+        .actor
+        .call(move |r| {
+            Ok((
+                !automatic || r.preferences.bge_auto,
+                r.list.live.is_some() || r.list.playing.is_some(),
+            ))
+        })
+        .await
+    else {
+        return false;
+    };
+    !state.lifecycle.closed()
+        && account.is_revision(revision)
+        && bge_allowed(enabled, civ_closed(), playing, idle)
+}
+
+#[test]
+fn bge_requires_closed_civ_and_positive_idle_confirmation_even_after_a_crash() {
+    assert!(bge_allowed(true, true, false, Some(true)));
+    assert!(!bge_allowed(false, true, false, Some(true)));
+    assert!(!bge_allowed(true, false, false, Some(true)));
+    assert!(!bge_allowed(true, true, true, Some(true)));
+    assert!(!bge_allowed(true, true, false, Some(false)));
+    assert!(!bge_allowed(true, true, false, None));
+}
+
+#[tauri::command]
+pub async fn companion_bge_auto(app: tauri::AppHandle, enabled: bool) -> Result<()> {
+    let state = app.state::<Companion>();
+    let _admission = state.lifecycle.enter()?;
+    state
+        .actor
+        .call(move |r| {
+            let before = r.preferences.bge_auto;
+            r.preferences.bge_auto = enabled;
+            if let Err(error) = r.save_preferences() {
+                r.preferences.bge_auto = before;
+                return Err(error);
+            }
+            Ok(())
+        })
+        .await
+}
+
 #[tauri::command]
 pub async fn companion_component(
     app: tauri::AppHandle,
@@ -949,10 +1023,37 @@ pub async fn companion_component(
     let state = app.state::<Companion>();
     let busy = components::Busy::wait(&state.component_busy, &state.lifecycle).await?;
     let _operation = busy.clone();
+    let automatic = matches!(action, components::Action::Automatic);
+    if automatic
+        && (!civ_closed()
+            || !state
+                .actor
+                .call(|r| {
+                    Ok(r.preferences.bge_auto && r.list.live.is_none() && r.list.playing.is_none())
+                })
+                .await?)
+    {
+        return Ok(Value::Null);
+    }
+    let revision = if matches!(
+        action,
+        components::Action::Automatic
+            | components::Action::Update { .. }
+            | components::Action::Replace { .. }
+    ) {
+        Some(http::Lease::capture(&app)?.revision)
+    } else {
+        None
+    };
     let manager = state.components.clone();
+    let handle = app.clone();
     let value = tauri::async_runtime::spawn_blocking(move || {
         let _busy = busy;
-        components::perform(&manager, action)
+        components::perform(&manager, action, || {
+            revision.is_some_and(|revision| {
+                tauri::async_runtime::block_on(bge_idle(&handle, automatic, revision))
+            })
+        })
     })
     .await
     .map_err(|e| Failure::diagnostic("component_internal", e))??;
@@ -1243,6 +1344,7 @@ pub fn start_supervisor(app: tauri::AppHandle) {
             };
             if let Ok((owner, player)) = upload::identity(&lease).await {
                 let generation = lease.revision;
+                let details_owner = owner.clone();
                 let report_owner = owner.clone();
                 let report_player = player.clone();
                 let _ = actor
@@ -1263,53 +1365,16 @@ pub fn start_supervisor(app: tauri::AppHandle) {
                         eprintln!("[companion:automatic-result] {error:?}");
                     }
                 }
+                let _ = details::tick(&app, &lease, details_owner).await;
             }
-            let saved_upload = upload::storage_summary(&state.uploads).2;
-            let blocked = state.upload_progress.lock().ok().is_some_and(|p| {
-                matches!(
-                    p.code.as_deref(),
-                    Some(
-                        "upload_recovery_required"
-                            | "upload_paused"
-                            | "bundle_incomplete"
-                            | "upload_limit"
-                            | "recording_missing"
-                            | "recording_changed"
-                            | "save_damaged"
-                    )
-                )
-            });
             let expected = actor.epoch.load(Ordering::Acquire);
             let selected = actor
                 .call(move |r| {
-                    if r.epoch.load(Ordering::Acquire) != expected {
-                        return Ok(None);
-                    }
-                    if !r.preferences.auto_upload && !r.preferences.bridge_enabled {
-                        return Ok(None);
-                    }
-                    if blocked
-                        && r.context
-                            .as_ref()
-                            .is_some_and(|(c, _)| c.phase.as_deref() == Some("reported"))
-                    {
-                        return Ok(None);
-                    }
-                    let needs_capture_grant = (r.preferences.record
-                        || r.preferences.bridge_enabled)
-                        && r.context
-                            .as_ref()
-                            .is_some_and(|(c, _)| c.phase.as_deref() == Some("active"));
-                    let pending = saved_upload
-                        || r.store
-                            .as_ref()
-                            .and_then(|s| s.status().ok())
-                            .is_some_and(|s| s.pending_uploads > 0);
-                    Ok(if needs_capture_grant || pending {
-                        r.context.clone()
-                    } else {
-                        None
-                    })
+                    Ok(r.context.clone().filter(|(context, _)| {
+                        r.epoch.load(Ordering::Acquire) == expected
+                            && (r.preferences.record || r.preferences.bridge_enabled)
+                            && context.phase.as_deref() == Some("active")
+                    }))
                 })
                 .await;
             let Ok(Some((previous, revision))) = selected else {
@@ -1328,34 +1393,13 @@ pub fn start_supervisor(app: tauri::AppHandle) {
                 if !fresh.same_attempt(&previous) {
                     continue;
                 }
-                let auto = actor
+                let _ = actor
                     .call(move |r| {
-                        r.associate(fresh, revision, expected)?;
-                        let context = r
-                            .context
-                            .as_ref()
-                            .ok_or_else(|| Failure::new("association_required"))?
-                            .0
-                            .clone();
-                        let auth = context.association()?;
-                        let ready = r.upload_ready(&context);
-                        // A batch waiting to be resumed needs its saves to stay queued.
-                        r.follow_saves(&context, None, !saved_upload)?;
-                        Ok(ready
-                            && !r.is_held(&context)
-                            && !blocked
-                            && r.preferences.auto_upload
-                            && (saved_upload
-                                || !r
-                                    .store()?
-                                    .eligible_uploads(&auth, model::now_ms(), 1)?
-                                    .is_empty()))
+                        r.associate(fresh.clone(), revision, expected)?;
+                        r.follow_saves(&fresh, None, false)?;
+                        Ok(())
                     })
-                    .await
-                    .unwrap_or(false);
-                if auto && !state.upload_busy.load(Ordering::Acquire) {
-                    let _ = launch_upload(app.clone(), UploadMode::Automatic);
-                }
+                    .await;
             }
         }
     });

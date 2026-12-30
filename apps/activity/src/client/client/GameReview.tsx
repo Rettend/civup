@@ -1,20 +1,26 @@
 import type { AnalysisView } from './analysis-view'
+import type { MatchVote } from './match-votes'
 import type { StatisticsSearch } from './public-data'
 import type { CivupAnalysisMetric } from '@civup/analyzer/postgame'
 import { createMemo, For, Show } from 'solid-js'
 import { InfoTip } from '../components/stats/Figures'
 import { teamName } from '../components/stats/format'
 import { LeaderPortrait } from '../components/stats/Identity'
+import { Tabs } from '../components/ui/Tabs'
 import { Tooltip } from '../components/ui/Tooltip'
 import { CivIcon, TurnTimeline } from '../components/viz'
 import { counted, viewSeries } from './analysis-view'
 import { CompareChart } from './CompareChart'
 import { formatStatistic as number } from './format-statistic'
 import { outcomeLabel, outcomeWinners } from './game-outcome'
+import { GoldDeals } from './GoldDeals'
 import { t } from './i18n'
 import { keyEvents } from './key-events'
-import { CombatSummary, GoldSummary } from './LogSummaries'
+import { MatchVoteRow } from './MatchVoteRow'
+import { hasMilitary, MilitaryTab } from './MilitaryTab'
 import { PaceReview, PlayerResult, selectedSubject } from './PaceReview'
+import { PlayerButtons } from './PlayerButtons'
+import { PlayerFacts } from './PlayerFacts'
 import { searchValue } from './public-data'
 import { metricLabel } from './statistics-labels'
 import './game-review.css'
@@ -24,37 +30,49 @@ export interface ExplorerProps {
   teamMode: boolean
   viewerId?: string | null
   reviewPart?: 'teams'
+  vote?: MatchVote | null
   search: StatisticsSearch
   update: (value: Record<string, string | undefined>) => void
 }
 
 type PlayerProps = Pick<ExplorerProps, 'view' | 'viewerId' | 'search' | 'update'>
 
-export function PlayerBar(props: PlayerProps) {
-  const subjects = createMemo(() => props.view.subjects.toSorted((a, b) => (a.team ?? -1) - (b.team ?? -1)))
+const militaryShown = (props: Pick<ExplorerProps, 'view' | 'search'>) =>
+  searchValue(props.search, 'tab') === 'military' && hasMilitary(props.view)
+
+function GameTabs(props: Pick<ExplorerProps, 'view' | 'search' | 'update'>) {
+  return (
+    <Show when={hasMilitary(props.view)}>
+      <Tabs
+        class="pg-game-tabs"
+        ariaLabel={t('stats_postgame')}
+        value={militaryShown(props) ? 'military' : 'overview'}
+        options={[
+          { value: 'overview', label: t('profile_overview') },
+          { value: 'military', label: t('stats_group_military') },
+        ]}
+        onChange={value => props.update({ tab: value === 'military' ? value : undefined })}
+      />
+    </Show>
+  )
+}
+
+export function PlayerBar(props: PlayerProps & { tabs?: boolean }) {
   const selected = createMemo(() => selectedSubject(props.view, props.search, props.viewerId))
   return (
-    <Show when={subjects().length > 1}>
+    <Show
+      when={props.view.subjects.length > 1}
+      fallback={
+        <Show when={props.tabs}>
+          <GameTabs {...props} />
+        </Show>
+      }
+    >
       <div class="pg-players" role="group" aria-label={t('stats_pace_player')}>
-        <For each={subjects()}>
-          {(subject, index) => (
-            <Tooltip content={subject.label}>
-              {trigger => (
-                <button
-                  {...trigger}
-                  type="button"
-                  aria-label={subject.label}
-                  aria-pressed={selected() === subject ? 'true' : 'false'}
-                  data-team-start={(index() > 0 && subjects()[index() - 1]?.team !== subject.team) || undefined}
-                  onClick={() => props.update({ pacePlayer: String(subject.slot ?? subject.key) })}
-                >
-                  <LeaderPortrait leaderId={subject.leaderId ?? null} size={32} plain />
-                  <span class="pg-player-label">{subject.label}</span>
-                </button>
-              )}
-            </Tooltip>
-          )}
-        </For>
+        <PlayerButtons view={props.view} selected={selected()} update={props.update} />
+        <Show when={props.tabs}>
+          <GameTabs view={props.view} search={props.search} update={props.update} />
+        </Show>
       </div>
     </Show>
   )
@@ -77,44 +95,44 @@ export function GameHeader(props: PlayerProps) {
     return second && first!.team != null ? teamName(first!.team) : first!.label
   }
   const selected = createMemo(() => selectedSubject(props.view, props.search, props.viewerId))
+  const won = () => winners().length > 0
   const result = () => (selected()?.placement == null ? undefined : selected()!.placement === 1 ? 'win' : 'loss')
   return (
     <>
-      <header class="pg-game" data-result={result()}>
-        <Show when={winners().length}>
-          <span class="pg-side-leaders" aria-hidden="true">
-            <For each={winners()}>{row => <LeaderPortrait leaderId={row.leaderId ?? null} size={32} plain />}</For>
+      <header class="pg-game" data-compact={!won() || undefined} data-result={result()}>
+        <div class="pg-game-row">
+          <Show when={won()}>
+            <span class="pg-side-leaders" aria-hidden="true">
+              <For each={winners()}>{row => <LeaderPortrait leaderId={row.leaderId ?? null} size={32} plain />}</For>
+            </span>
+            <strong class="pg-game-winner">
+              {name()} {t('stats_won')}
+            </strong>
+            <Show when={props.view.outcome}>{outcome => <span class="pg-tag">{outcomeLabel(outcome())}</span>}</Show>
+          </Show>
+          <span class="pg-game-facts cu-num">
+            <span>
+              {t('stats_turn')} {props.view.coverage.turns.at(-1) ?? 0}
+            </span>
+            <Show when={gameMode(props.view)}>{mode => <span>{mode()}</span>}</Show>
           </span>
-          <strong class="pg-game-winner">
-            {name()} {t('stats_won')}
-          </strong>
-          <Show when={props.view.outcome}>{outcome => <span class="pg-tag">{outcomeLabel(outcome())}</span>}</Show>
-        </Show>
-        <span class="pg-game-facts cu-num">
-          <span>
-            {t('stats_turn')} {props.view.coverage.turns.at(-1) ?? 0}
-          </span>
-          <Show when={gameMode(props.view)}>{mode => <span>{mode()}</span>}</Show>
-        </span>
-        <Show when={selected()}>{subject => <PlayerResult subject={subject()} />}</Show>
+          <Show when={won() && selected()}>{subject => <PlayerResult subject={subject()} />}</Show>
+        </div>
+        <PlayerFacts view={props.view} subject={selected()} fighting={militaryShown(props)} />
       </header>
-      <PlayerBar {...props} />
+      <PlayerBar {...props} tabs />
     </>
   )
 }
 
 const metrics = [
   ['treasury', 'ICON_GOLD'],
-  ['militaryStrength', 'ICON_STRENGTH'],
-  ['units', 'ICON_UNIT_WARRIOR'],
   ['technologies', 'ICON_TECHBOOSTED'],
   ['civics', 'ICON_CIVICBOOSTED'],
   ['districtsBuilt', 'ICON_DISTRICT'],
   ['improvements', 'ICON_UNIT_BUILDER'],
   ['tradeRoutes', 'ICON_TRADEROUTE'],
   ['wonders', 'ICON_DISTRICT_WONDER'],
-  ['kills', 'ICON_UNIT_SWORDSMAN'],
-  ['damageDealt', 'ICON_RANGED'],
 ] as const satisfies readonly [CivupAnalysisMetric, string][]
 
 function ComparePlayers(props: PlayerProps) {
@@ -160,6 +178,7 @@ function ComparePlayers(props: PlayerProps) {
           </div>
           <CompareChart
             title={metricLabel(key())}
+            view={props.view}
             series={series()}
             selected={selectedSubject(props.view, props.search, props.viewerId)}
           />
@@ -172,11 +191,12 @@ function ComparePlayers(props: PlayerProps) {
 export function GameReview(props: ExplorerProps) {
   const coverage = () => props.view.coverage
   const last = () => coverage().turns.at(-1) ?? 0
-  const events = createMemo(() => keyEvents(props.view, selectedSubject(props.view, props.search, props.viewerId)))
+  const you = createMemo(() => selectedSubject(props.view, props.search, props.viewerId))
+  const events = createMemo(() => keyEvents(props.view, you()))
   return (
     <>
-      <Show when={!props.reviewPart}>
-        <GameHeader {...props} />
+      <Show when={props.reviewPart} fallback={<GameHeader {...props} />}>
+        <GameTabs {...props} />
       </Show>
       <Show when={coverage().gaps.length || coverage().failedCaptures}>
         <div class="stats-analysis-coverage">
@@ -201,36 +221,32 @@ export function GameReview(props: ExplorerProps) {
         when={coverage().state !== 'unavailable' && props.view.subjects.some(subject => subject.turns.some(counted))}
         fallback={<p role="status">{t('stats_no_observations')}</p>}
       >
-        <PaceReview
-          part={props.reviewPart}
-          view={props.view}
-          viewerId={props.viewerId}
-          cursor={last()}
-          search={props.search}
-          update={props.update}
-        />
-        <ComparePlayers {...props} />
-        <Show when={events().length}>
-          <section class="pg-card pg-events">
-            <div class="pg-card-head">
-              <h4>{t('stats_key_events')}</h4>
-            </div>
-            <TurnTimeline
-              items={events()}
-              to={Math.max(10, Math.ceil(last() / 10) * 10)}
-              names
-              label={t('stats_key_events')}
-            />
-          </section>
+        <Show when={!militaryShown(props)} fallback={<MilitaryTab view={props.view} you={you()} />}>
+          <MatchVoteRow vote={props.vote} />
+          <PaceReview
+            part={props.reviewPart}
+            view={props.view}
+            viewerId={props.viewerId}
+            cursor={last()}
+            search={props.search}
+            update={props.update}
+          />
+          <ComparePlayers {...props} />
+          <Show when={events().length}>
+            <section class="pg-card pg-events">
+              <div class="pg-card-head">
+                <h4>{t('stats_key_events')}</h4>
+              </div>
+              <TurnTimeline
+                items={events()}
+                to={Math.max(10, Math.ceil(last() / 10) * 10)}
+                names
+                label={t('stats_key_events')}
+              />
+            </section>
+          </Show>
+          <GoldDeals view={props.view} you={you()} />
         </Show>
-        <CombatSummary
-          view={props.view}
-          compact
-          from={coverage().turns[0] ?? 0}
-          to={last()}
-          teamMode={props.teamMode}
-        />
-        <GoldSummary view={props.view} compact from={coverage().turns[0] ?? 0} to={last()} teamMode={props.teamMode} />
       </Show>
     </>
   )

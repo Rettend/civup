@@ -142,3 +142,24 @@ test("a recorded game takes its match's confirmed winner", () => {
   expect(result([2, 1], recording(), culture)!.outcome).toEqual(culture)
   expect(result([null, null], recording())).toBeNull()
 })
+
+test('yields come from the stats log on turns where it has every player', () => {
+  const saved = (turn: number) => ({
+    turn,
+    coverage: 'observed',
+    values: { science: 25, culture: 9, goldIncome: 30, maintenance: 4 },
+  })
+  const log = (turns: number[]) => turns.map(turn => ({ turn, metrics: { science: 30, gold: 65 } }))
+  const report = {
+    coverage: { turns: [1, 2], gaps: [], failed: [] },
+    players: [0, 1].map(slot => ({ slot, classification: 'major', identities: [], turns: [saved(1), saved(2)] })),
+    events: [],
+    goldTransfers: null,
+    pace: { players: [0, 1].map(slot => ({ slot, log: log(slot ? [1] : [1, 2]) })) },
+  } as unknown as CivupPostgameReport
+  const [first] = localAnalysisView(report, String).subjects
+  expect(first!.turns.map(point => point.values)).toMatchObject([
+    { science: 30, culture: 9, goldIncome: 26 },
+    { science: 25, culture: 9, goldIncome: 26 },
+  ])
+})

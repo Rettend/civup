@@ -215,7 +215,6 @@ function ArchiveSettings(props: { state: CompanionState }) {
 
 export function RecordingSettings() {
   const update = (record: boolean, upload: boolean, days: number) => void companion.preferences(record, upload, days)
-  const [askUpload, setAskUpload] = createSignal(false)
   const upload = (on: boolean) => {
     const { record, retentionDays } = companionState()!.preferences
     update(record, on, retentionDays)
@@ -243,31 +242,9 @@ export function RecordingSettings() {
               label={t('recording_auto_upload')}
               checked={state().preferences.autoUpload}
               disabled={companionBusy()}
-              onChange={checked => (checked ? setAskUpload(true) : upload(false))}
+              onChange={upload}
             />
-            <Dialog
-              open={askUpload()}
-              title={t('recording_auto_upload')}
-              closeLabel={t('close')}
-              onClose={() => setAskUpload(false)}
-            >
-              <p>{t('recording_public_notice')}</p>
-              <div class="client-actions">
-                <Button variant="quiet" onClick={() => setAskUpload(false)}>
-                  {t('cancel')}
-                </Button>
-                <Button
-                  variant="primary"
-                  disabled={companionBusy()}
-                  onClick={() => {
-                    setAskUpload(false)
-                    upload(true)
-                  }}
-                >
-                  {t('mod_check_turn_on')}
-                </Button>
-              </div>
-            </Dialog>
+            <p class="client-muted">{t('recording_public_notice')}</p>
             <ArchiveSettings state={state()} />
             <Show when={state().status?.available}>
               <p class="client-muted">{t('recording_storage', { size: storageUsed(state().status) })}</p>

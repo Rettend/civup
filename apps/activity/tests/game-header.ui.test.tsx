@@ -49,7 +49,8 @@ test('the header names the winner once and shows whether the selected player won
 test('without a known winner the header keeps the turn, the mode and the players', () => {
   const page = show(unknownWinnerView())
   expect(page.querySelector('.pg-game-winner')).toBeNull()
-  expect(page.querySelector('.pg-player-result strong')).toBeNull()
+  expect(page.querySelector('.pg-player-result')).toBeNull()
+  expect(page.querySelector('.pg-game')!.hasAttribute('data-compact')).toBe(true)
   expect(page.querySelector('.pg-game-facts')!.textContent).toMatch(/^Turn \d+\dv\d$/)
   expect(page.querySelector('.pg-players')).toBeTruthy()
 })

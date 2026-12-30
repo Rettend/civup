@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     fs::{self, File},
-    io::{self, Read},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     process::Command,
     sync::{
@@ -13,6 +13,8 @@ use std::{
     },
 };
 use tauri::{Emitter, Manager};
+
+mod rebuild;
 
 pub(super) static ANALYZER: Mutex<()> = Mutex::new(());
 fn failed(e: impl std::fmt::Debug) -> Failure {
@@ -63,6 +65,7 @@ fn update_ranked_phase(root: &Path, game: &mut Value) {
 #[derive(Clone, Copy)]
 pub(super) enum Mode<'a> {
     Open,
+    Rebuild,
     Local { imported: bool },
     Ranked { reported: bool, attempt: &'a str },
 }
@@ -75,7 +78,14 @@ fn run_sidecar(input: &Path, output: &Path, mode: Mode<'_>) -> Result<std::proce
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
+        use windows_sys::Win32::System::Threading::{
+            BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW,
+        };
+        let mut flags = CREATE_NO_WINDOW;
+        if matches!(mode, Mode::Rebuild) {
+            flags |= BELOW_NORMAL_PRIORITY_CLASS;
+        }
+        command.creation_flags(flags);
     }
     command
         .current_dir(
@@ -92,7 +102,7 @@ fn run_sidecar(input: &Path, output: &Path, mode: Mode<'_>) -> Result<std::proce
                 .arg(if reported { "--reported" } else { "--active" })
                 .arg(attempt);
         }
-        Mode::Open | Mode::Local { .. } => {
+        Mode::Open | Mode::Rebuild | Mode::Local { .. } => {
             let running = super::capture_options::running().unwrap_or(true);
             command
                 .arg(if matches!(mode, Mode::Open) {
@@ -110,7 +120,24 @@ fn run_sidecar(input: &Path, output: &Path, mode: Mode<'_>) -> Result<std::proce
             }
         }
     }
-    command.status().map_err(failed)
+    if !matches!(mode, Mode::Rebuild) {
+        return command.status().map_err(failed);
+    }
+    if super::capture_options::running() != Some(false) {
+        return Err(Failure::new("cancelled"));
+    }
+    let mut child = command.spawn().map_err(failed)?;
+    loop {
+        if let Some(status) = child.try_wait().map_err(failed)? {
+            return Ok(status);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        if super::capture_options::running() != Some(false) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Failure::new("cancelled"));
+        }
+    }
 }
 
 pub(super) fn zip_options(meta: &fs::Metadata) -> Result<zip::write::FullFileOptions<'static>> {
@@ -141,7 +168,8 @@ pub(super) fn zip_options_at(
 
 pub(super) fn pack_folder(root: &Path, output: &Path, logs: bool) -> Result<()> {
     let mut zip = zip::ZipWriter::new(File::create(output).map_err(failed)?);
-    let mut left = 512 * 1024 * 1024u64;
+    let mut left = 511 * 1024 * 1024u64;
+    let mut log_paths = Vec::new();
     let mut pending = vec![root.to_owned()];
     let mut count = 0;
     let mut saves = 0;
@@ -168,16 +196,21 @@ pub(super) fn pack_folder(root: &Path, output: &Path, logs: bool) -> Result<()> 
                 continue;
             }
             let ext = path.extension().unwrap_or_default();
-            if ext.eq_ignore_ascii_case("Civ6Save") {
-                saves += 1;
-            } else if !logs || !ext.eq_ignore_ascii_case("csv") {
-                continue;
-            }
             let name = path
                 .strip_prefix(root)
                 .map_err(failed)?
                 .to_string_lossy()
                 .replace('\\', "/");
+            if !ext.eq_ignore_ascii_case("Civ6Save") {
+                if logs
+                    && report_log(&name).is_some()
+                    && meta.len() <= super::civ_logs::MAX_LOG_BYTES
+                {
+                    log_paths.push(name);
+                }
+                continue;
+            }
+            saves += 1;
             zip.start_file(name, zip_options(&meta)?).map_err(failed)?;
             let n = io::copy(
                 &mut File::open(path).map_err(failed)?.take(left + 1),
@@ -192,6 +225,14 @@ pub(super) fn pack_folder(root: &Path, output: &Path, logs: bool) -> Result<()> 
     if saves == 0 {
         return Err(Failure::new("recording_missing"));
     }
+    append_logs(
+        &mut zip,
+        log_paths,
+        left,
+        saves,
+        |name| fs::read(root.join(name)).ok(),
+        || false,
+    )?;
     zip.finish().map_err(failed)?;
     Ok(())
 }
@@ -318,11 +359,94 @@ fn analyze(input: &Path, root: &Path, id: &str, mode: Mode<'_>) -> Result<(Vec<S
     }
     Ok((ids, bytes))
 }
-/// Writes a game's saves, oldest first, into one ZIP the analyzer takes.
-fn pack(path: &Path, files: Vec<File>) -> Result<()> {
-    pack_until(path, files, || false)
+fn game_logs<'a>(
+    store: &civup_native::CaptureStore,
+    root: &Path,
+    mut hashes: impl Iterator<Item = &'a str>,
+) -> Option<PathBuf> {
+    let game = store.game_of(hashes.next()?).ok()??;
+    hashes
+        .all(|hash| store.game_of(hash).ok() == Some(Some(game)))
+        .then(|| root.join("logs").join(game.to_string()))
 }
-pub(super) fn pack_until(path: &Path, files: Vec<File>, stop: impl Fn() -> bool) -> Result<()> {
+
+const REPORT_LOGS: [&str; 5] = [
+    "Player_Stats.csv",
+    "CombatLog.csv",
+    "AI_MayhemTracker.csv",
+    "DiplomacyDeals.log",
+    "City_BuildQueue.csv",
+];
+
+fn report_log(path: &str) -> Option<&'static str> {
+    let name = path.rsplit('/').next()?;
+    REPORT_LOGS
+        .into_iter()
+        .find(|log| name.eq_ignore_ascii_case(log))
+}
+
+fn log_order(path: &str) -> (u8, u32) {
+    // Capture rotates older files into numbered folders. Imports can have later runs by turn.
+    let folder = path.rsplit('/').nth(1).unwrap_or_default();
+    if let Ok(n) = folder.parse() {
+        return (0, n);
+    }
+    if let Some(turn) = folder
+        .strip_prefix("logs from turn ")
+        .and_then(|s| s.parse().ok())
+    {
+        return (2, turn);
+    }
+    (1, 0)
+}
+
+fn append_logs(
+    zip: &mut zip::ZipWriter<File>,
+    mut paths: Vec<String>,
+    mut left: u64,
+    mut entries: usize,
+    read: impl Fn(&str) -> Option<Vec<u8>>,
+    stop: impl Fn() -> bool,
+) -> Result<bool> {
+    let mut totals = HashMap::new();
+    paths.sort_by_key(|name| log_order(name));
+    for path in paths {
+        let Some(name) = report_log(&path) else {
+            continue;
+        };
+        if stop() {
+            return Err(Failure::new("cancelled"));
+        }
+        if entries >= 4096 || left == 0 {
+            break;
+        }
+        let Some(bytes) = read(&path) else { continue };
+        let size = bytes.len() as u64;
+        let total = totals.get(name).copied().unwrap_or(0) + size;
+        if size == 0 || size > left || total > super::civ_logs::MAX_LOG_BYTES {
+            continue;
+        }
+        let entry = if path.len() > 96 {
+            format!("logs/entry-{entries}/{name}")
+        } else {
+            format!("logs/{path}")
+        };
+        zip.start_file(entry, zip_options_at(None)?)
+            .map_err(failed)?;
+        zip.write_all(&bytes).map_err(failed)?;
+        totals.insert(name, total);
+        left -= size;
+        entries += 1;
+    }
+    Ok(!totals.is_empty())
+}
+
+pub(super) fn pack_until(
+    path: &Path,
+    files: Vec<File>,
+    logs: Option<&Path>,
+    stop: impl Fn() -> bool,
+) -> Result<bool> {
     let sizes = files
         .iter()
         .map(|file| file.metadata().map(|meta| meta.len()))
@@ -330,7 +454,9 @@ pub(super) fn pack_until(path: &Path, files: Vec<File>, stop: impl Fn() -> bool)
         .map_err(failed)?;
     let saves: Vec<_> = files.iter().zip(sizes).collect();
     // The analyzer's limit, less what the ZIP adds around the saves.
-    let picked = super::upload::thin(&saves, 512, 511 * 1024 * 1024)?;
+    let limit = 511 * 1024 * 1024;
+    let picked = super::upload::thin(&saves, 512, limit)?;
+    let left = limit - picked.iter().map(|&i| saves[i].1).sum::<u64>();
     let mut zip = zip::ZipWriter::new(File::create(path).map_err(failed)?);
     for (i, file) in files.into_iter().enumerate() {
         if stop() {
@@ -346,19 +472,30 @@ pub(super) fn pack_until(path: &Path, files: Vec<File>, stop: impl Fn() -> bool)
         .map_err(failed)?;
         io::copy(&mut &file, &mut zip).map_err(failed)?;
     }
+    let mut included = false;
+    if let Some(dir) = logs {
+        included = append_logs(
+            &mut zip,
+            civup_native::log_names(dir).unwrap_or_default(),
+            left,
+            picked.len(),
+            |name| civup_native::read_log(&dir.join(name)).ok(),
+            stop,
+        )?;
+    }
     zip.finish().map_err(failed)?;
-    Ok(())
+    Ok(included)
 }
 pub(super) fn local(
     root: &Path,
     id: &str,
     files: Vec<File>,
-    imported: bool,
+    logs: Option<&Path>,
 ) -> Result<Vec<String>> {
     let temp = tempfile::tempdir().map_err(failed)?;
     let path = temp.path().join("local.zip");
-    pack(&path, files)?;
-    analyze(&path, root, id, Mode::Local { imported }).map(|(ids, _)| ids)
+    pack_until(&path, files, logs, || false)?;
+    analyze(&path, root, id, Mode::Local { imported: false }).map(|(ids, _)| ids)
 }
 #[cfg(test)]
 mod tests {
@@ -446,7 +583,7 @@ mod tests {
             archive.by_name("saves/turn.Civ6Save").unwrap().extra_data(),
             Some(expected.as_slice())
         );
-        assert!(archive.by_name("Player_Stats.csv").is_ok());
+        assert!(archive.by_name("logs/Player_Stats.csv").is_ok());
     }
 
     fn cached(at: u64) -> Value {
@@ -460,6 +597,63 @@ mod tests {
     }
 
     #[test]
+    fn local_zip_uses_only_the_common_games_logs_in_restart_order() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let mut store =
+            civup_native::CaptureStore::open(root.to_owned(), Default::default()).unwrap();
+        let mut add = |name: &str, at| {
+            let hash = store.import_save(name.as_bytes(), at).unwrap();
+            let game = store
+                .import_game(name, at, &[(hash.clone(), Default::default())])
+                .unwrap();
+            let path = root.join(format!("logs/{game}/Player_Stats.csv"));
+            civup_native::write_log(&path, name.as_bytes()).unwrap();
+            hash
+        };
+        let one = add("current", 1);
+        let other = add("unrelated", 2);
+        let dir = game_logs(&store, root, [one.as_str()].into_iter()).unwrap();
+        for (folder, text) in [
+            ("10", "second"),
+            ("2", "first"),
+            ("logs from turn 45", "later"),
+        ] {
+            civup_native::write_log(&dir.join(folder).join("Player_Stats.csv"), text.as_bytes())
+                .unwrap();
+        }
+        civup_native::write_log(&dir.join("DiplomacyDeals.log"), b"deal").unwrap();
+        civup_native::write_log(&dir.join("private.log"), b"private").unwrap();
+        fs::write(dir.join("CombatLog.csv.zst"), b"broken").unwrap();
+        let path = root.join("local.zip");
+        let pack = |hashes: &[&str]| {
+            let files = hashes
+                .iter()
+                .map(|hash| {
+                    store
+                        .open_export(hash)
+                        .unwrap()
+                        .file()
+                        .unwrap()
+                        .try_clone()
+                        .unwrap()
+                })
+                .collect();
+            let logs = game_logs(&store, root, hashes.iter().copied());
+            pack_until(&path, files, logs.as_deref(), || false).unwrap();
+            let mut archive = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+            (0..archive.len())
+                .map(|i| io::read_to_string(archive.by_index(i).unwrap()).unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            pack(&[&one]),
+            ["current", "first", "second", "deal", "current", "later"]
+        );
+        assert_eq!(pack(&[&one, &other]), ["current", "unrelated"]);
+        assert!(game_logs(&store, root, [one.as_str(), "unknown"].into_iter()).is_none());
+    }
+    #[test]
     fn a_game_of_too_many_saves_is_thinned_from_the_first_to_the_last() {
         let temp = tempfile::tempdir().unwrap();
         let files: Vec<_> = (0..600)
@@ -470,7 +664,7 @@ mod tests {
             })
             .collect();
         let zip = temp.path().join("local.zip");
-        pack(&zip, files).unwrap();
+        pack_until(&zip, files, None, || false).unwrap();
         let mut zip = zip::ZipArchive::new(File::open(zip).unwrap()).unwrap();
         assert_eq!(zip.len(), 512);
         assert!(zip.by_name("0.Civ6Save").is_ok() && zip.by_name("599.Civ6Save").is_ok());
@@ -816,6 +1010,7 @@ impl Analysing {
 
 #[derive(Default)]
 pub(super) struct Practice {
+    rebuild: rebuild::Queue,
     busy: Arc<AtomicBool>,
     pub analysing: Analysing,
     last_exit: u64,
@@ -870,6 +1065,7 @@ impl Practice {
             return Ok(());
         };
         let id = id.clone();
+        let logs = game_logs(store, root, group.iter().map(|(hash, _)| hash.as_str()));
         self.retry = now + 60000;
         // The leases keep retention off these saves until the analysis is done.
         let leases = group
@@ -895,7 +1091,7 @@ impl Practice {
                 .iter()
                 .map(|lease| lease.file()?.try_clone().map_err(failed))
                 .collect::<Result<Vec<_>>>();
-            match files.and_then(|files| local(&root, &id, files, false)) {
+            match files.and_then(|files| local(&root, &id, files, logs.as_deref())) {
                 Ok(_) => analysing.succeeded(&id),
                 Err(e) => {
                     eprintln!("[companion:analysis] {e:?}");
@@ -991,7 +1187,14 @@ fn opening_hash(game: &Value) -> Option<&str> {
 }
 
 fn refresh_starts(path: &Path, game: &mut Value, file: File) -> Result<()> {
-    let _guard = ANALYZER.lock().map_err(failed)?;
+    let _guard = ANALYZER
+        .try_lock()
+        .map_err(|_| Failure::new("upload_busy"))?;
+    let current = super::model::load::<Value>(path, 64 << 20)
+        .ok_or_else(|| Failure::new("recording_missing"))?;
+    if current["localLogVersion"] != game["localLogVersion"] {
+        return Err(Failure::new("recording_changed"));
+    }
     let temp = tempfile::tempdir().map_err(failed)?;
     let input = temp.path().join("opening.Civ6Save");
     let output = temp.path().join("game.json");
@@ -1089,6 +1292,20 @@ pub async fn companion_analysis(app: tauri::AppHandle, id: String) -> Result<Str
     game["matchIds"] = json!(matches);
     serde_json::to_string(&game).map_err(failed)
 }
+#[tauri::command]
+pub async fn companion_match_analyses(
+    app: tauri::AppHandle,
+    match_id: String,
+) -> Result<Vec<String>> {
+    if !super::model::valid_id(&match_id) {
+        return Ok(Vec::new());
+    }
+    app.state::<super::Companion>()
+        .actor
+        .call(move |r| Ok(r.store()?.match_analyses(&match_id)?))
+        .await
+}
+
 #[tauri::command]
 pub async fn companion_match_recording(
     app: tauri::AppHandle,

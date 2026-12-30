@@ -153,7 +153,7 @@ impl Actor {
                     .filter(|v| v.validate().is_ok());
                 let mut preferences = loaded.unwrap_or_default();
                 let chosen = server_file(&preferences_file, &server, AUTO_UPLOAD);
-                preferences.auto_upload = load(&chosen, 16).unwrap_or(false);
+                preferences.auto_upload = load(&chosen, 16).unwrap_or(true);
                 let overlay = preferences_file.with_file_name(OVERLAY);
                 preferences.overlay = load(&overlay, 16).unwrap_or(false);
                 // Before the identity is written, which marks an install as used.
@@ -455,8 +455,8 @@ fn server_file(preferences_file: &Path, server: &str, name: &str) -> PathBuf {
 }
 /// The match the recorder remembers over a restart, which only its own server knows.
 const CONTEXT: &str = "capture-context.json";
-/// Automatic upload is chosen for each server, and off until the player turns it on there.
-const AUTO_UPLOAD: &str = "auto-upload.json";
+/// Keep the choice separate from older builds that always wrote the default.
+const AUTO_UPLOAD: &str = "share-game-details.json";
 /// Whether the player turned on the overlay opening by itself.
 const OVERLAY: &str = "overlay-auto.json";
 
@@ -486,6 +486,14 @@ impl Recorder {
         }
     }
 
+    fn queue_uploads(&self) -> bool {
+        self.preferences.auto_upload
+            && self.app.as_ref().is_none_or(|app| {
+                app.try_state::<super::Companion>()
+                    .is_some_and(|state| state.sharing.enabled())
+            })
+    }
+
     pub(super) fn reopen(&mut self) -> Result<()> {
         // A move holds the games until it is done.
         if self.work.moving.is_some() {
@@ -500,7 +508,7 @@ impl Recorder {
         }
         let config = Config {
             save_directories: self.preferences.save_folders.clone(),
-            auto_upload: self.preferences.auto_upload,
+            auto_upload: self.queue_uploads(),
             max_archive_bytes: self.budget,
             max_save_bytes: Config::default().max_save_bytes.min(self.budget),
             server: self.server.clone(),
@@ -867,11 +875,11 @@ impl Recorder {
         if !self.preferences.record {
             return false;
         }
-        match self
-            .store
-            .as_mut()
-            .map(|store| store.scan_step(self.last_now, Budget::default()))
-        {
+        let queue = self.queue_uploads();
+        match self.store.as_mut().map(|store| {
+            store.set_auto_upload(queue);
+            store.scan_step(self.last_now, Budget::default())
+        }) {
             Some(Ok(report)) => {
                 self.saving_notice.scan_failed = false;
                 let mut changed = false;
@@ -953,12 +961,25 @@ impl Recorder {
         // Analysing a game is heavy, so it waits for Civ to close.
         if status.running == Some(false)
             && self.preferences.record
-            && (active.is_none() || !self.preferences.auto_upload)
+            && (active.is_none() || !self.queue_uploads())
         {
             if let (Some(app), Some(store)) = (&self.app, &self.store) {
                 let exited = self.capture.running == Some(true) && status.running == Some(false);
                 if let Err(error) = self.practice.tick(app, store, &self.root, exited, now) {
                     self.error = Some(error)
+                }
+            }
+        }
+        if status.running != Some(false) {
+            self.practice.pause_refresh();
+        } else if active.is_none()
+            && self.list.live.is_none()
+            && self.storage.moving.is_none()
+            && !self.reading_saves()
+        {
+            if let (Some(app), Some(store)) = (&self.app, &self.store) {
+                if copies_finished(Some(store)) {
+                    self.practice.refresh(app, store, &self.root);
                 }
             }
         }
@@ -978,21 +999,7 @@ impl Recorder {
         self.held.is_some() && self.held == context.attempt_id
     }
     pub fn upload_ready(&self, context: &CaptureContext) -> bool {
-        !self.is_held(context)
-            && (context.phase.as_deref() == Some("reported")
-                || (self.preferences.record
-                    && self.preferences.auto_upload
-                    && self.end.ready(context)
-                    && self
-                        .context
-                        .as_ref()
-                        .is_some_and(|(c, _)| c.same_attempt(context))
-                    && self.store.as_ref().is_some_and(|s| {
-                        s.status().is_ok_and(|v| v.pending_copies == 0)
-                            && context.association().ok().is_some_and(|auth| {
-                                s.latest_match_save(&auth).ok().flatten() == self.end.last_save
-                            })
-                    })))
+        !self.is_held(context) && context.phase.as_deref() == Some("reported")
     }
     pub fn snapshot(&mut self) -> Result<Value> {
         self.refresh_intents()?;
@@ -1746,6 +1753,8 @@ impl Recorder {
         context: &CaptureContext,
     ) -> Result<Vec<(Upload, ExportLease)>> {
         let auth = context.association()?;
+        let queue = self.queue_uploads();
+        self.store()?.set_auto_upload(queue);
         self.sort_saves(context)?;
         let tickets = self.store()?.attempt_upload_snapshot(&auth, now_ms())?;
         if tickets.is_empty() {
@@ -2548,17 +2557,17 @@ mod tests {
         }
     }
     #[tokio::test]
-    async fn automatic_upload_is_off_until_turned_on_for_that_server() {
+    async fn game_details_ignore_the_old_default_and_remember_each_servers_choice() {
         let temp = tempfile::tempdir().unwrap();
         let source = temp.path().join("source");
         fs::create_dir(&source).unwrap();
         let root = temp.path().join("archive");
         let prefs = temp.path().join("preferences.json");
-        // The setting as an earlier build left it.
+        persist(&server_file(&prefs, "", "auto-upload.json"), &false).unwrap();
         persist(
             &prefs,
             &Preferences {
-                auto_upload: true,
+                auto_upload: false,
                 save_folders: vec![source.clone()],
                 bridge_enabled: false,
                 ..Default::default()
@@ -2589,8 +2598,9 @@ mod tests {
         });
         actor
             .call(move |r| {
-                assert!(!r.preferences.auto_upload);
-                assert_eq!(r.snapshot()?["preferences"]["autoUpload"], false);
+                assert!(r.preferences.auto_upload);
+                assert_eq!(r.snapshot()?["preferences"]["autoUpload"], true);
+                r.preferences(true, false, 30, None)?;
                 assert_eq!(plays(r, "while-off", &match_context)?, 0);
                 assert!(!r.upload_ready(&match_context));
                 let hash = {
@@ -2601,12 +2611,13 @@ mod tests {
                 assert_eq!(r.store()?.matches_for(&[hash], None)?, ["match-a"]);
                 r.preferences(true, true, 30, None)?;
                 assert!(plays(r, "once-on", &match_context)? > 0);
+                r.preferences(true, false, 30, None)?;
                 Ok(())
             })
             .await
             .unwrap();
         actor.join();
-        for (server, on) in [("other", false), ("", true)] {
+        for (server, on) in [("other", true), ("", false)] {
             let actor = start(server);
             actor
                 .call(move |r| {

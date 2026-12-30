@@ -1,6 +1,7 @@
 import type { RankBand } from '@civup/analyzer/pace/benchmarks'
 import type {
   CivupCompactPace,
+  CivupPostgameReport,
   CivupPaceSection,
   CivupAnalysisEventType,
   CivupAnalysisValues,
@@ -88,7 +89,7 @@ export interface GameAnalysisMilestone {
   turn: number
   previousTurn: number
   evidence: 'snapshot-difference'
-  details: Record<string, number | boolean>
+  details: Record<string, number | boolean | string>
 }
 
 /** One enacted gold item from Civ's deal log. */
@@ -116,6 +117,8 @@ export interface PublicGameAnalysis {
   /** Pace, milestones and Builder work by slot; absent in older analyses. */
   pace?: CivupPaceSection
   starts?: StartFacts[]
+  military?: CivupPostgameReport['military']
+  frontContacts?: CivupPostgameReport['frontContacts']
   performance: { status: 'unavailable'; reason: 'not-calibrated' }
 }
 
@@ -202,6 +205,7 @@ export interface CompactPublicGameAnalysis extends Omit<
   players: (GameCaptureSlot & { rankBand?: RankBand | null } & CompactGameAnalysisSeries)[]
   /** Shapes start with the event type; rows hold the turn and the player's position in `players`. */
   events: CivupPackedRows
+  cityNames?: Record<number, string>
 }
 
 export interface CompactPublicExternalGameAnalysis extends Omit<
@@ -257,7 +261,7 @@ function unpackMilestones(packed: unknown) {
       turn: fixed[0]!,
       previousTurn: fixed[0]! - 1,
       evidence: 'snapshot-difference',
-      details: details as Record<string, number | boolean>,
+      details: details as GameAnalysisMilestone['details'],
       at: fixed[1]!,
     })
   }
@@ -267,12 +271,20 @@ function unpackMilestones(packed: unknown) {
 export function compactPublicGameAnalysis(analysis: PublicGameAnalysis): CompactPublicGameAnalysis {
   const { metrics: _metrics, players, events, pace, ...rest } = analysis
   const index = new Map(players.map((player, at) => [player.playerId, at]))
+  // Older readers accept only numeric and boolean event details.
+  const cityNames: Record<number, string> = {}
+  const packed = events.map(({ playerId, ...event }, i) => {
+    const { name, ...details } = event.details
+    if (event.type === 'cityOwnerChanged' && typeof name === 'string') cityNames[i] = name
+    return { ...event, details, at: index.get(playerId)! }
+  })
   return {
     ...rest,
+    ...(Object.keys(cityNames).length && { cityNames }),
     schemaVersion: 2,
     ...(pace && { pace: packPace(pace) }),
     players: players.map(({ turns, ...player }) => ({ ...player, ...packSeries(turns, analysis.coverage.turns) })),
-    events: packMilestones(events.map(({ playerId, ...event }) => ({ ...event, at: index.get(playerId)! }))),
+    events: packMilestones(packed),
   }
 }
 
@@ -297,7 +309,11 @@ export function expandPublicGameAnalysis(
   }
   const events = unpackMilestones(analysis.events)
   if (!events || events.some(event => !players[event.at])) return null
-  const { pace: packedPace, ...fields } = analysis
+  const { pace: packedPace, cityNames, ...fields } = analysis
+  events.forEach((event, i) => {
+    const name = cityNames?.[i]
+    if (event.type === 'cityOwnerChanged' && typeof name === 'string' && name.length <= 128) event.details.name = name
+  })
   const pace = packedPace === undefined ? undefined : unpackPace(packedPace)
   if (pace === null) return null
   return {

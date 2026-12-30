@@ -40,7 +40,13 @@
   background: var(--bg-elevated);
   color: var(--fg-subtle);
 }
-.lobby-seat > [class*='i-ph'] {
+.lobby-seat > .lobby-seat-player {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+}
+.lobby-seat [class*='i-ph'] {
   width: 14px;
   height: 14px;
 }
@@ -70,7 +76,7 @@
   width: 20px;
   height: 20px;
 }
-.lobby-seats[data-size='sm'] .lobby-seat > [class*='i-ph'] {
+.lobby-seats[data-size='sm'] .lobby-seat [class*='i-ph'] {
   width: 11px;
   height: 11px;
 }

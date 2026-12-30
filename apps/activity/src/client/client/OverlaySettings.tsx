@@ -9,6 +9,12 @@ export function OverlaySettings() {
       {state => (
         <section>
           <Switch
+            label={t('component_auto')}
+            checked={state().preferences.bgeAuto ?? true}
+            disabled={companionBusy()}
+            onChange={enabled => void companion.bgeAuto(enabled)}
+          />
+          <Switch
             label={t('pace_overlay_auto')}
             checked={state().preferences.overlay}
             disabled={companionBusy()}

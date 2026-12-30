@@ -2,9 +2,9 @@ import type { AnalysisView } from './analysis-view'
 import type { ExplorerProps } from './GameReview'
 import type { PublicMatch, PublicRead } from './public-data'
 import type { CivupAnalysisMetric } from '@civup/analyzer/postgame'
-import type { PublicGameAnalysisResponse, PublicGameFiles } from '@civup/session/game-archive'
+import type { PublicGameAnalysis, PublicGameAnalysisResponse, PublicGameFiles } from '@civup/session/game-archive'
 import { useSearchParams } from '@solidjs/router'
-import { createMemo, createSignal, For, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { CIVUP_ANALYSIS_METRICS, CIVUP_DEAL_METRICS, CIVUP_MAYHEM_METRICS } from '@civup/analyzer/postgame'
 import { InfoTip, Panel } from '../components/stats/Figures'
 import { Button } from '../components/ui/Button'
@@ -12,12 +12,13 @@ import { Dropdown } from '../components/ui/Dropdown'
 import { Slider } from '../components/ui/Slider'
 import { Tabs } from '../components/ui/Tabs'
 import { TextInput } from '../components/ui/TextInput'
-import { isEmbedded } from '../platform/desktop-platform'
+import { isDesktop, isEmbedded } from '../platform/desktop-platform'
 import { canonicalAnalysisView, viewSeries } from './analysis-view'
 import { ArchiveFileList, validArchiveFiles } from './ArchiveFiles'
 import { GameReview, PlayerBar } from './GameReview'
 import { t } from './i18n'
 import { CombatSummary, GoldSummary } from './LogSummaries'
+import { preferDetails, savedMatchDetails } from './match-details'
 import { PaceReview, reviewEntries } from './PaceReview'
 import { createPublicRead, searchValue } from './public-data'
 import { metricLabel, metricUnit, supportedMetrics } from './statistics-labels'
@@ -93,7 +94,7 @@ function createTurnRange(view: () => AnalysisView, search: () => Search) {
 /** The analysis read for a match page. The scoreboard, review, overview and explorer share it. */
 export function createMatchAnalysis(match: () => PublicMatch | null, enabled: () => boolean) {
   const [reload, setReload] = createSignal(0)
-  const state = createPublicRead<PublicGameAnalysisResponse>(
+  const remote = createPublicRead<PublicGameAnalysisResponse>(
     () => {
       const value = match()
       return enabled() && value ? `/${encodeURIComponent(value.id)}/analysis` : null
@@ -101,15 +102,45 @@ export function createMatchAnalysis(match: () => PublicMatch | null, enabled: ()
     '/api/public/games',
     reload,
   )
+  const [saved, setSaved] = createSignal<PublicGameAnalysis | null>(null)
+  createEffect(
+    () => {
+      const current = match()
+      return enabled() && isDesktop() && current?.completedAt != null ? current : null
+    },
+    current => {
+      setSaved(null)
+      if (!current) return
+      const controller = new AbortController()
+      void savedMatchDetails(current, controller.signal)
+        .then(result => {
+          if (!controller.signal.aborted) setSaved(result)
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setSaved(null)
+        })
+      return () => controller.abort()
+    },
+  )
+  const remoteReport = createMemo(() => {
+    const value = remote()
+    const current = match()
+    return value.status === 'ready' && value.data.status === 'completed' && current
+      ? boundAnalysis(value.data, current)
+      : null
+  })
+  const report = createMemo(() => {
+    const local = saved()
+    return preferDetails(local?.matchId === match()?.id && enabled() ? local : null, remoteReport())
+  })
+  const state = (): PublicRead<PublicGameAnalysisResponse> => {
+    const selected = report()
+    return selected ? { status: 'ready', data: selected } : remote()
+  }
   const response = () => {
     const value = state()
     return value.status === 'ready' ? value.data : null
   }
-  const report = createMemo(() => {
-    const value = response()
-    const current = match()
-    return value?.status === 'completed' && current ? boundAnalysis(value, current) : null
-  })
   const view = createMemo(() => {
     const value = report()
     return value && canonicalAnalysisView(value, match()!.participants)

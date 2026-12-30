@@ -9,10 +9,11 @@ import {
   setCompanionVisibleSession,
 } from '../platform/companion'
 import { isDesktop } from '../platform/desktop-platform'
+import { localCheck, updateBgeAutomatically } from '../platform/mod-check'
 import { subscribeSelectedNotifications } from '../stores/connection-store'
 import { account } from './account'
 import { useMatches } from './MatchProvider'
-import { setNotificationGameFocus } from './notification-runtime'
+import { notifyBgeUpdate, setNotificationGameFocus } from './notification-runtime'
 import { sharePaceMatchWithOverlay } from './pace/pace-match'
 import { ResultPrompt } from './ResultPrompt'
 
@@ -21,6 +22,34 @@ export function CompanionRuntime() {
   const location = useLocation(),
     matches = useMatches()
   sharePaceMatchWithOverlay(matches)
+  createEffect(
+    createMemo(() => {
+      const current = account()
+      const state = companionState()
+      if (!current || !state?.preferences?.gameFolder || state.preferences.bgeAuto === false || state.game.gameRunning)
+        return null
+      const selected = matches.selected()?.session
+      const check = localCheck()
+      const available = check?.installation?.update === 'available' ? check.release?.id : null
+      return JSON.stringify([
+        current.accountId,
+        state.preferences.gameFolder,
+        selected?.sessionId,
+        selected?.phase,
+        available,
+      ])
+    }),
+    key => {
+      if (!key) return
+      const check = () =>
+        void updateBgeAutomatically().then(version => {
+          if (version) notifyBgeUpdate(version)
+        })
+      check()
+      const timer = setInterval(check, 30 * 60_000)
+      return () => clearInterval(timer)
+    },
+  )
   createEffect(
     createMemo(() => companionState()?.game.gameForeground ?? null),
     value => setNotificationGameFocus(value),

@@ -1,32 +1,44 @@
-import type { AnalysisSubject } from './analysis-view'
+import type { AnalysisSubject, AnalysisView } from './analysis-view'
 import type { ChartSeries } from './statistics-model'
 import { createMemo, createSignal, For, Show } from 'solid-js'
 import { LeaderPortrait } from '../components/stats/Identity'
 import { niceTicks } from '../components/viz/Charts'
+import { playerOrder } from './analysis-view'
 import { formatStatistic } from './format-statistic'
 import { t } from './i18n'
 import { chartSegments } from './statistics-model'
 import { chartDomains, otherColor } from './StatisticsChart'
 
-export function CompareChart(props: { title: string; series: ChartSeries[]; selected?: AnalysisSubject | null }) {
+/** One colour per team, or per player without teams, that stays the same whoever is selected. */
+function playerColors(view: AnalysisView) {
+  const subjects = playerOrder(view)
+  const sides = [...new Set(subjects.map(subject => subject.team ?? subject.key))]
+  return new Map(
+    subjects.map(subject => {
+      const side = sides.indexOf(subject.team ?? subject.key)
+      return [subject.key, sides.length === 2 ? `var(--team-${side + 1})` : otherColor(side)]
+    }),
+  )
+}
+
+export function CompareChart(props: {
+  title: string
+  view: AnalysisView
+  series: ChartSeries[]
+  selected?: AnalysisSubject | null
+}) {
   const [hover, setHover] = createSignal<number | null>(null)
   const domain = createMemo(() => chartDomains(props.series))
   const height = () => Math.max(204, props.series.length * 26)
   const x = (turn: number) => (100 * (turn - domain().minX)) / (domain().maxX - domain().minX)
   const y = (value: number) => (height() * (domain().maxY - value)) / (domain().maxY - domain().minY)
   const ticks = (low: number, high: number) => [...new Set(niceTicks(low, high, 6))]
-  const others = createMemo(() => props.series.filter(series => series.id !== props.selected?.key))
+  const colors = createMemo(() => playerColors(props.view))
   const paths = createMemo(() =>
     props.series
       .map(series => {
         const active = series.id === props.selected?.key
-        const color = active
-          ? 'var(--accent)'
-          : props.series.length === 2 || (props.selected?.team != null && series.team != null)
-            ? series.team != null && series.team === props.selected?.team
-              ? 'var(--team-1)'
-              : 'var(--team-2)'
-            : otherColor(others().indexOf(series))
+        const color = colors().get(series.id)
         const segments = chartSegments(series.points)
         const last = segments.at(-1)?.at(-1)
         return {
@@ -107,8 +119,8 @@ export function CompareChart(props: { title: string; series: ChartSeries[]; sele
               <g
                 data-series={row.series.id}
                 stroke={row.color}
-                stroke-width={row.active ? 3 : 1.6}
-                opacity={row.active ? 1 : 0.72}
+                stroke-width={row.active ? 3.5 : 1.6}
+                opacity={row.active ? 1 : 0.6}
               >
                 <For each={row.paths}>{path => <path d={path} vector-effect="non-scaling-stroke" />}</For>
               </g>

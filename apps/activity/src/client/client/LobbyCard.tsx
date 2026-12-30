@@ -3,6 +3,7 @@ import type { RunningSessionEntry, SessionDiscoveryEntry, SessionStateSnapshot, 
 import { createMemo, For, Show } from 'solid-js'
 import { formatModeLabel } from '@civup/game'
 import { Skeleton } from '../components/stats/Figures'
+import { Tooltip } from '../components/ui/Tooltip'
 import { cn } from '../lib/css'
 import { getStatusMeta, membership, statusClass, modeClass, roleClass } from '../lib/lobby-status'
 import { t } from './i18n'
@@ -105,6 +106,7 @@ export function LobbyCard(props: { lobby: LobbyCardData }) {
       t(meta().key),
       `${props.lobby.participantCount}/${props.lobby.targetSize}`,
       role() ? t(role()!.key) : props.lobby.hostName && `${t('host')} ${props.lobby.hostName}`,
+      ...props.lobby.seats.map(seat => seat.name),
     ]
       .filter(Boolean)
       .join(', ')
@@ -212,15 +214,14 @@ export function LobbySeats(props: { seats: LobbySeat[]; size?: 'sm'; label?: str
             <For each={group}>
               {seat => (
                 <span class="lobby-seat" data-open={!seat.filled || undefined} data-own={seat.own || undefined}>
-                  <Show
-                    when={seat.filled && seat.avatarUrl}
-                    fallback={
-                      <Show when={seat.filled}>
-                        <span class="i-ph-user-fill" />
-                      </Show>
-                    }
-                  >
-                    {url => <img src={url()} alt="" referrerpolicy="no-referrer" />}
+                  <Show when={seat.filled}>
+                    <Tooltip content={seat.name} disabled={!seat.name} class="lobby-seat-player">
+                      {() => (
+                        <Show when={seat.avatarUrl} fallback={<span class="i-ph-user-fill" />}>
+                          {url => <img src={url()} alt="" referrerpolicy="no-referrer" />}
+                        </Show>
+                      )}
+                    </Tooltip>
                   </Show>
                 </span>
               )}

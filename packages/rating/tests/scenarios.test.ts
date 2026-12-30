@@ -239,12 +239,12 @@ describe('calculateFfaRatings realistic distributions', () => {
 
 describe('duel progression simulations', () => {
   test('provisional equal-skill duel wins are much more volatile than established ones', () => {
-    const provisional = calculateTeamRatings([{ players: [createRating('new1')] }, { players: [createRating('new2')] }], RP)
+    const provisional = calculateTeamRatings(
+      [{ players: [createRating('new1')] }, { players: [createRating('new2')] }],
+      RP,
+    )
     const established = calculateTeamRatings(
-      [
-        { players: [playerFromDisplay('est1', 1000)] },
-        { players: [playerFromDisplay('est2', 1000)] },
-      ],
+      [{ players: [playerFromDisplay('est1', 1000)] }, { players: [playerFromDisplay('est2', 1000)] }],
       RP,
     )
 
@@ -273,10 +273,7 @@ describe('duel progression simulations', () => {
 
   test('equal established duel players exchange roughly symmetric visible Elo', () => {
     const updates = calculateTeamRatings(
-      [
-        { players: [playerFromDisplay('p1', 1000)] },
-        { players: [playerFromDisplay('p2', 1000)] },
-      ],
+      [{ players: [playerFromDisplay('p1', 1000)] }, { players: [playerFromDisplay('p2', 1000)] }],
       RP,
     )
 
@@ -286,7 +283,6 @@ describe('duel progression simulations', () => {
     expect(winner.displayDelta).toBeCloseTo(54.69, 2)
     expect(loser.displayDelta).toBeCloseTo(-54.69, 2)
   })
-
 })
 
 describe('teamer rating scenarios', () => {
@@ -391,7 +387,6 @@ describe('teamer rating scenarios', () => {
       expect(playerById(upsetUpdates, playerId).displayDelta).toBeGreaterThan(65)
     }
   })
-
 })
 
 describe('multi-team placements (e.g. Red Death 2v2v2v2)', () => {

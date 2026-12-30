@@ -23,7 +23,9 @@ async function open(page: Page, testInfo: TestInfo) {
  * counts) refresh once a minute while the Activity is in the foreground; they are separate from the lobby connection.
  */
 const lobbyRequests = (requests: { path: string }[]) =>
-  requests.filter(request => request.path !== '/api/public/activity-features' && !request.path.startsWith('/api/social/'))
+  requests.filter(
+    request => request.path !== '/api/public/activity-features' && !request.path.startsWith('/api/social/'),
+  )
 
 /** Lets the launch request age past the return throttle, so the next return fetches the current state. */
 async function outlastReturnThrottle(page: Page) {

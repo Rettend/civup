@@ -7,6 +7,7 @@ import {
   localDelivery,
   NotificationRuntime,
   notifications,
+  notifyBgeUpdate,
   selectedDraftAlert,
 } from '../src/client/client/notification-runtime'
 import { social } from '../src/client/client/social-state'
@@ -73,6 +74,21 @@ afterEach(() => {
   social.dispose()
   notifications.dispose()
   flush()
+})
+
+test('one short in-app notification shows the installed BGE version', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const view = render(() => <NotificationRuntime />)
+    notifyBgeUpdate('1.2.3')
+    flush()
+    expect(view.getByRole('status').textContent).toBe('BGE updated to 1.2.3')
+    vi.advanceTimersByTime(5000)
+    flush()
+    expect(view.queryByRole('status')).toBeNull()
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 test('selected events ignore init/reconnect/history and unrelated events; stable live start key', () => {

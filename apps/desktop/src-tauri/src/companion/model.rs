@@ -52,7 +52,7 @@ pub struct Preferences {
     #[serde(default = "enabled")]
     pub record: bool,
     /// Loaded from the server's own file, so this one is never read back.
-    #[serde(default)]
+    #[serde(default = "enabled")]
     pub auto_upload: bool,
     #[serde(default = "default_retention")]
     pub retention_days: u16,
@@ -63,6 +63,8 @@ pub struct Preferences {
     #[serde(default)]
     pub forgotten_folders: Vec<PathBuf>,
     pub game_folder: Option<std::path::PathBuf>,
+    #[serde(default = "enabled")]
+    pub bge_auto: bool,
     #[serde(default = "enabled")]
     pub bridge_enabled: bool,
     #[serde(default)]
@@ -82,12 +84,13 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             record: enabled(),
-            auto_upload: false,
+            auto_upload: enabled(),
             retention_days: 30,
             save_folders: vec![],
             save_folders_cleared: false,
             forgotten_folders: vec![],
             game_folder: None,
+            bge_auto: enabled(),
             bridge_enabled: enabled(),
             bridge_dx12: false,
             overlay: false,
@@ -289,10 +292,10 @@ mod tests {
     #[test]
     fn unset_recording_preferences_are_enabled_and_explicit_off_is_preserved() {
         let defaults: Preferences = serde_json::from_str("{}").unwrap();
-        assert!(defaults.record && !defaults.auto_upload);
+        assert!(defaults.record && defaults.auto_upload && defaults.bge_auto);
         let saved: Preferences =
-            serde_json::from_str(r#"{"record":false,"autoUpload":false}"#).unwrap();
-        assert!(!saved.record && !saved.auto_upload);
+            serde_json::from_str(r#"{"record":false,"autoUpload":false,"bgeAuto":false}"#).unwrap();
+        assert!(!saved.record && !saved.auto_upload && !saved.bge_auto);
     }
 
     #[test]

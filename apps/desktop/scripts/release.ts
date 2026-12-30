@@ -123,7 +123,7 @@ export function cargoJobs(bytes = freemem()) {
   return String(Math.min(8, Math.max(2, Math.floor(bytes / 1024 ** 3))))
 }
 
-export function preflight() {
+export function preflight(games = 'CivilizationVI*,RimWorld*') {
   if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('Build on Windows x64.')
   capture([
     'pwsh',
@@ -132,7 +132,7 @@ export function preflight() {
     '-Command',
     `
     $ErrorActionPreference='Stop'
-    if (Get-Process CivilizationVI*,RimWorld*,cargo,rustc -ErrorAction SilentlyContinue) {throw 'Close Civ VI and RimWorld and finish other Rust builds first.'}
+    if (Get-Process ${games},cargo,rustc -ErrorAction SilentlyContinue) {throw 'Close these first: ${games}, other Rust builds.'}
     if ((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory -lt 2097152 -or (Get-PSDrive (Get-Location).Drive.Name).Free -lt 8GB) {throw 'Need 2 GB of free RAM and 8 GB of free disk space.'}
   `,
   ])
@@ -182,7 +182,7 @@ function cleanTree() {
 async function build(version: string, dir: string, target: string, secrets: string) {
   const tree = cleanTree()
   assertReleaseGameData()
-  preflight()
+  preflight('RimWorld*')
   if (process.env.CIVUP_LOCAL_TARGETS_FILE || process.env.CARGO_BUILD_TARGET || process.env.TAURI_CONFIG)
     throw new Error('Remove target and Tauri overrides for a release.')
   const n = names(version)

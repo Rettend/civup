@@ -73,6 +73,12 @@ pub enum Action {
     Detect,
     Inspect,
     Check,
+    CachedCheck,
+    Automatic,
+    Replace {
+        release_id: String,
+        game_dir: std::path::PathBuf,
+    },
     Download {
         release_id: String,
     },
@@ -101,7 +107,11 @@ fn error(error: ComponentError) -> Failure {
             .unwrap_or_else(|| "internal".into())
     ))
 }
-pub fn perform(manager: &ComponentManager, action: Action) -> Result<Value> {
+pub fn perform(
+    manager: &ComponentManager,
+    action: Action,
+    allowed: impl FnMut() -> bool,
+) -> Result<Value> {
     let value = match action {
         Action::Detect => {
             let detection = manager.detect().map_err(error)?;
@@ -116,8 +126,25 @@ pub fn perform(manager: &ComponentManager, action: Action) -> Result<Value> {
             }
         }
         Action::Inspect => json!({"installation":inspect(manager).map_err(error)?}),
-        Action::Check => {
-            json!({"release":manager.check_release(true).map_err(error)?,"installation":inspect(manager).ok()})
+        Action::Check | Action::CachedCheck => {
+            json!({"release":manager.check_release(matches!(action, Action::Check)).map_err(error)?,"installation":inspect(manager).ok()})
+        }
+        Action::Automatic => manager
+            .automatic_update(allowed)
+            .map_err(error)?
+            .map_or(Value::Null, outcome),
+        Action::Replace {
+            release_id,
+            game_dir,
+        } => {
+            if manager.inspect().map_err(error)?.game_dir != game_dir {
+                return Err(Failure::new("component_release_selection_changed"));
+            }
+            outcome(
+                manager
+                    .replace_custom(&release_id, allowed)
+                    .map_err(error)?,
+            )
         }
         Action::Download { release_id } => {
             json!({"release":manager.download_release(&release_id).map_err(error)?})
@@ -133,7 +160,9 @@ pub fn perform(manager: &ComponentManager, action: Action) -> Result<Value> {
                 })
                 .map_err(error)?,
         ),
-        Action::Update { release_id } => outcome(manager.update(&release_id).map_err(error)?),
+        Action::Update { release_id } => {
+            outcome(manager.update_if(&release_id, allowed).map_err(error)?)
+        }
         Action::Remove => outcome(manager.remove().map_err(error)?),
         Action::Recover => outcome(manager.recover().map_err(error)?),
     };

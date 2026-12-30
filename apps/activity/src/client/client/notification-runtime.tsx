@@ -1,11 +1,19 @@
 import type { SessionServerMessage } from '@civup/session'
-import { createEffect, latest, onSettled, untrack } from 'solid-js'
+import { createEffect, createSignal, latest, onSettled, Show, untrack } from 'solid-js'
 import { createLocalDelivery } from '../platform/notification-adapter'
 import { subscribeSelectedNotifications } from '../stores/connection-store'
 import { t } from './i18n'
 import { createNotificationDispatcher } from './notification-dispatcher'
 import { social } from './social-state'
 import { notificationLabels } from './SocialPanel'
+
+const [updatedBge, setUpdatedBge] = createSignal<string | null>(null)
+let dismissBge: ReturnType<typeof setTimeout> | undefined
+export function notifyBgeUpdate(version: string) {
+  setUpdatedBge(version)
+  clearTimeout(dismissBge)
+  dismissBge = setTimeout(() => setUpdatedBge(null), 5000)
+}
 
 export const localDelivery = createLocalDelivery(alert => t(alert.label ?? notificationLabels[alert.event]))
 export const notifications = createNotificationDispatcher({
@@ -101,5 +109,13 @@ export function NotificationRuntime() {
       notifications.dispose()
     }
   })
-  return null
+  return (
+    <Show when={updatedBge()}>
+      {version => (
+        <div class="client-notice bottom-5 right-5 fixed z-[90]" role="status">
+          {t('component_updated', { version: version() })}
+        </div>
+      )}
+    </Show>
+  )
 }

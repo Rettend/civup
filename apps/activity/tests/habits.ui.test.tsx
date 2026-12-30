@@ -93,8 +93,10 @@ test('uses the local seat, sets a goal and shows the next game against it', asyn
   const Review = () => <PaceReview view={view} cursor={60} search={{}} update={() => {}} />
   const Router = createRouter({ routes: [{ path: '/game', component: Review }] })
   const page = render(() => <Router />)
-  const goal = await screen.findByRole('img', { name: 'Goal: Second city T24, target T25' })
-  expect(goal.closest('dd')?.previousElementSibling?.textContent).toBe('Went well')
+  await waitFor(() => {
+    const goal = screen.getByRole('img', { name: 'Goal: Second city T24, target T25' })
+    expect(goal.closest('dd')?.previousElementSibling?.textContent).toBe('Went well')
+  })
   page.unmount()
 
   render(() => <Habits />)

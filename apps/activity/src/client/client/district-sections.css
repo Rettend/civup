@@ -1,0 +1,299 @@
+/* Both cards share their row heights, so each player lines up across them. */
+.ds-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 6fr) minmax(0, 7fr);
+  grid-template-rows: repeat(var(--ds-rows), auto);
+  column-gap: 16px;
+}
+.ds-pair > .ds-card,
+.ds-pair .ds-table {
+  display: grid;
+  grid-template-rows: subgrid;
+}
+.ds-pair > .ds-card {
+  grid-row: 1 / -1;
+}
+.ds-pair .ds-table {
+  grid-row: 2 / -1;
+}
+.pg-card.ds-card {
+  gap: 0;
+  padding: 0 0 8px;
+}
+.ds-card > h4 {
+  margin: 0;
+  padding: 12px 16px 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.ds-row {
+  display: grid;
+  grid-template-columns: minmax(0, 150px) minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  min-height: 48px;
+  padding: 4px 16px;
+}
+.ds-row[data-you] {
+  background: linear-gradient(90deg, var(--accent-subtle), transparent 60%);
+}
+.ds-row[data-team-start] {
+  border-top: 1px solid var(--border-subtle);
+}
+.ds-totals .ds-row {
+  grid-template-columns: minmax(0, 150px) 58px minmax(0, 1fr);
+}
+.ds-first {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 48px));
+}
+.ds-turned {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  color: var(--fg-muted);
+  font-size: 11px;
+  line-height: 1.2;
+}
+.ds-total,
+.ds-kind {
+  display: inline-flex;
+  align-items: center;
+}
+.ds-total {
+  gap: 8px;
+}
+.ds-total > strong {
+  min-width: 20px;
+  font-size: 16px;
+}
+.ds-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.ds-kind {
+  gap: 3px;
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+.ds-cities .ds-row {
+  grid-template-columns: minmax(0, 150px) minmax(0, 11fr) repeat(3, minmax(0, 8fr)) minmax(0, 16fr);
+}
+.ds-cities .ds-head {
+  min-height: 24px;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.ds-order {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ds-tip,
+.ds-tip > span {
+  display: flex;
+}
+.ds-tip {
+  flex-direction: column;
+}
+.ds-tip > span {
+  justify-content: space-between;
+  gap: 12px;
+}
+.ds-icon {
+  position: relative;
+  display: inline-flex;
+}
+.ds-tag {
+  position: absolute;
+  right: -3px;
+  bottom: -4px;
+  width: 12px;
+  height: 12px;
+  color: var(--win);
+  filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000);
+}
+[data-unfinished] img {
+  opacity: 0.35;
+}
+.ds-tip > .ds-waiting {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 4px 10px;
+}
+.ds-waiting > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.pg-players.ds-shares {
+  position: static;
+  margin-top: 8px;
+  padding: 10px 16px 0;
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 0;
+  background: none;
+}
+.ds-share {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.ds-share > span {
+  color: var(--win);
+}
+.ds-story {
+  padding: 4px 24px 4px 16px;
+}
+.ds-story-grid {
+  position: relative;
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 6px 14px;
+  margin-top: 8px;
+}
+.ds-story-label {
+  align-self: center;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.ds-story-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ds-story-lines > span::before {
+  content: '';
+  display: inline-block;
+  width: 12px;
+  margin-right: 6px;
+  border-top: 2px solid var(--fg-subtle);
+  vertical-align: middle;
+}
+.ds-story-lines > [data-line='finished']::before {
+  border-color: var(--win);
+}
+.ds-lane {
+  position: relative;
+  z-index: 1;
+  grid-column: 2;
+}
+.ds-lane > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.ds-lane path {
+  fill: none;
+  stroke: var(--fg-subtle);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.ds-lane path[data-line='finished'] {
+  stroke: var(--win);
+}
+.ds-mark {
+  position: absolute;
+  display: flex;
+  transform: translateX(-50%);
+}
+.ds-mark > *,
+.ds-mark > * > * {
+  display: flex;
+}
+.ds-mark:is(:hover, :focus-within) {
+  z-index: 1;
+}
+.ds-mark[data-unused] img {
+  opacity: 0.35;
+}
+.ds-axis {
+  height: 16px;
+  color: var(--fg-subtle);
+  font-size: 11px;
+}
+.ds-axis > span {
+  position: absolute;
+  transform: translateX(-50%);
+}
+.ds-possible {
+  position: absolute;
+  inset: 0;
+  grid-row: 1 / 4;
+  grid-column: 2;
+}
+.ds-possible > span {
+  position: absolute;
+  inset-block: 0;
+  background: color-mix(in srgb, var(--win) 12%, transparent);
+}
+@media (min-width: 1101px) {
+  .ds-totals[data-crowded] .ds-row {
+    grid-template-columns: 32px 58px minmax(0, 1fr);
+  }
+  .ds-totals[data-crowded] .pg-board-name {
+    display: none;
+  }
+}
+@media (max-width: 1100px) {
+  .ds-pair {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .ds-pair > .ds-card,
+  .ds-pair .ds-table {
+    display: block;
+  }
+}
+@media (max-width: 900px) {
+  .ds-row {
+    gap: 10px;
+    padding: 4px 12px;
+  }
+  .ds-card > h4 {
+    padding-inline: 12px;
+  }
+  .ds-row,
+  .ds-totals .ds-row {
+    grid-template-columns: 110px minmax(0, 1fr);
+  }
+  .ds-totals .ds-row {
+    grid-template-columns: 110px 58px minmax(0, 1fr);
+  }
+  .ds-cities .ds-row {
+    grid-template-columns: 32px repeat(4, minmax(0, 4fr)) minmax(0, 7fr);
+  }
+  .ds-cities .ds-row .pg-board-name {
+    display: none;
+  }
+  .pg-players.ds-shares {
+    gap: 0;
+    padding-inline: 8px;
+  }
+  .ds-shares button {
+    gap: 3px;
+    padding: 4px 3px;
+  }
+  .ds-shares button[data-team-start] {
+    margin-left: 6px;
+  }
+  .ds-shares .cu-portrait {
+    width: 24px;
+    height: 24px;
+  }
+  .ds-share {
+    gap: 3px;
+    font-size: 12px;
+  }
+  .ds-story {
+    padding-inline: 12px 20px;
+  }
+  .ds-story-grid {
+    grid-template-columns: 128px minmax(0, 1fr);
+    column-gap: 10px;
+  }
+}

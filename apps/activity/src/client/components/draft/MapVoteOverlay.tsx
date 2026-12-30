@@ -24,14 +24,15 @@ import { Button, Tabs } from '../ui'
 import { MapVoteBadges } from './MapVoteBadges'
 import './map-vote.css'
 
-export function MapVoteOverlay() {
+export function MapVoteOverlay(props: { toggleInFooter?: boolean }) {
   return (
     <Show when={mapVotePhase() === 'voting'}>
       <Show when={gridOpen()}>
         <div class="bg-black/40 inset-0 absolute z-10" onClick={() => setGridOpen(false)} />
         <div
           class={cn(
-            'flex pointer-events-none inset-x-0 bottom-14 justify-center absolute z-20',
+            'flex pointer-events-none inset-x-0 justify-center absolute z-20',
+            props.toggleInFooter ? 'bottom-2' : 'bottom-14',
             gridExpanded() ? 'items-stretch top-3' : 'items-end top-6',
           )}
         >

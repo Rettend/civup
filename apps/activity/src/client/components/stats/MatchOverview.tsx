@@ -548,20 +548,23 @@ function BuildOrder(props: {
                 <div class="cu-build-order-track" style={{ height: `${row.lanes * LANE_GAP + 4}px` }}>
                   <For each={row.placed}>
                     {entry => (
-                      <Tooltip content={`${t('stats_turn')} ${entry.step.turn}, ${stepFace(entry.step).label}`}>
-                        {trigger => (
-                          <span
-                            {...trigger}
-                            class="cu-build-order-item"
-                            data-kind={entry.step.kind}
-                            style={{ left: `${entry.position * 100}%`, top: `${entry.lane * LANE_GAP + 2}px` }}
-                            role="img"
-                            aria-label={`${t('stats_turn')} ${entry.step.turn}, ${stepFace(entry.step).label}`}
-                          >
-                            <StepIcon step={entry.step} />
-                          </span>
-                        )}
-                      </Tooltip>
+                      <span
+                        class="cu-build-order-item"
+                        data-kind={entry.step.kind}
+                        style={{ left: `${entry.position * 100}%`, top: `${entry.lane * LANE_GAP + 2}px` }}
+                      >
+                        <Tooltip content={`${t('stats_turn')} ${entry.step.turn}, ${stepFace(entry.step).label}`}>
+                          {trigger => (
+                            <span
+                              {...trigger}
+                              role="img"
+                              aria-label={`${t('stats_turn')} ${entry.step.turn}, ${stepFace(entry.step).label}`}
+                            >
+                              <StepIcon step={entry.step} />
+                            </span>
+                          )}
+                        </Tooltip>
+                      </span>
                     )}
                   </For>
                 </div>

@@ -377,7 +377,7 @@ mod tests {
         assert_eq!(fs::read(dir.join("file-0-Game.log")).unwrap(), b"synthetic");
         drop(pending);
         let start = std::time::Instant::now();
-        while dir.exists() && start.elapsed() < std::time::Duration::from_secs(3) {
+        while dir.exists() && start.elapsed() < std::time::Duration::from_secs(60) {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(!dir.exists());

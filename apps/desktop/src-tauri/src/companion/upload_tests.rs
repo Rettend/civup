@@ -40,11 +40,15 @@ struct FixtureTransport {
 impl Transport for FixtureTransport {
     fn analyzer(&self) -> Option<Analyzer> {
         self.local.then_some(|path, _, _, capture| {
-            assert_eq!(capture.phase.as_deref(), Some("active"));
+            assert_eq!(capture.phase.as_deref(), Some("reported"));
             assert_eq!(capture.attempt_id.as_deref(), Some("attempt-a"));
             let input = zip::ZipArchive::new(File::open(path).unwrap()).unwrap();
-            assert!(input.file_names().any(|n| n.ends_with("CombatLog.csv")));
-            Ok(vec![31, 139, 1])
+            if capture.save_window.is_none() {
+                assert!(input.file_names().any(|n| n.ends_with("CombatLog.csv")));
+            } else {
+                assert_eq!(input.len(), 2);
+            }
+            Ok(super::tests::details_package(json!({})))
         })
     }
     fn current(&self) -> Result<()> {
@@ -92,11 +96,15 @@ impl Transport for FixtureTransport {
             .send()
             .await
             .map_err(|e| Failure::diagnostic("upload_interrupted", e))?;
+        let status = response.status().as_u16();
         let result = response
             .json()
             .await
             .map_err(|e| Failure::diagnostic("upload_interrupted", e))?;
         self.current()?;
+        if path.ends_with("/analysis") && super::super::details::disabled(status, &result) {
+            return Err(Failure::new("details_disabled"));
+        }
         Ok(result)
     }
 }
@@ -125,13 +133,25 @@ async fn fixture_losing(
     tokio::task::JoinHandle<()>,
 ) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let context: CaptureContext = serde_json::from_value(json!({
+    let mut context: CaptureContext = serde_json::from_value(json!({
         "schemaVersion":1,"status":"associated","accountId":"account-a","playerId":"player-a",
         "sessionId":"session-a","matchId":"match-a","attemptId":"attempt-a","revision":1,
         "sessionVersion":3,"settingsRevision":2,"expiresAt":now_ms()+120000,"phase":if fault=="unreported" {"active"} else {"reported"},"publication":"public-after-match"
     })).unwrap();
+    if fault == "earlier" {
+        context.match_id = Some(context.session_id.clone());
+        context.save_window = Some(super::super::model::SaveWindow {
+            after: 1,
+            before: Some(now_ms() + 60_000),
+        });
+        context.slots = serde_json::from_value(json!([
+            {"slot":0,"playerId":"player-a","team":0,"leader":"LEADER_A"},
+            {"slot":1,"playerId":"player-b","team":1,"leader":"LEADER_B"}
+        ]))
+        .unwrap();
+    }
     let transport = FixtureTransport {
-        local: fault == "unreported",
+        local: matches!(fault, "unreported" | "details" | "earlier"),
         origin: format!("http://{}", listener.local_addr().unwrap()),
         client: reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -195,8 +215,12 @@ async fn fixture_losing(
             let response = if path.ends_with("capture-context") {
                 serde_json::to_value(&context).unwrap()
             } else if path == "/api/games/session-a/attempts/attempt-a/analysis" {
-                assert_eq!(json_body, [31, 139, 1]);
-                json!({"artifactId":"attempt-a","status":"stored"})
+                check_details(&json_body).unwrap();
+                if fault == "earlier" && !lost.swap(true, Ordering::AcqRel) {
+                    json!({"code":"uploads_disabled"})
+                } else {
+                    json!({"artifactId":"attempt-a","status":if fault == "earlier" {"retained"} else {"stored"}})
+                }
             } else if path == "/api/account/session" {
                 json!({"user":{"accountId":"account-a","playerId":"player-a"}})
             } else if path == "/api/external-games" {
@@ -315,7 +339,12 @@ async fn fixture_losing(
                 panic!("unexpected fixture route {path}");
             };
             let bytes = serde_json::to_vec(&response).unwrap();
-            socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n", bytes.len()).as_bytes()).await.unwrap();
+            let status = if response["code"] == "uploads_disabled" {
+                "413 Payload Too Large"
+            } else {
+                "200 OK"
+            };
+            socket.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n", bytes.len()).as_bytes()).await.unwrap();
             socket.write_all(&bytes).await.unwrap();
         }
     });
@@ -1110,7 +1139,152 @@ async fn cumulative_adapter_bundles_more_than_32_retained_tickets_including_done
 }
 
 #[tokio::test]
-async fn idle_linked_match_uploads_before_reporting_and_collects_final_log_rows() {
+async fn game_details_pick_up_an_earlier_link_without_tickets_or_a_current_selection() {
+    use super::super::save_header::tests::seeded;
+    let temp = tempfile::tempdir().unwrap();
+    let (transport, observed, server) = fixture_losing("earlier").await;
+    let source = temp.path().join("saves");
+    fs::create_dir(&source).unwrap();
+    let actor = Actor::start(
+        temp.path().join("archive"),
+        temp.path().join("prefs.json"),
+        None,
+    )
+    .unwrap();
+    let folder = source.clone();
+    actor
+        .call(move |r| {
+            r.preferences(true, false, 30, Some(folder))?;
+            for i in 0..4 {
+                r.scan_at(now_ms() + i * 2000);
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let save = seeded(
+        1,
+        4,
+        &[
+            (0, "LEADER_A", "CIVILIZATION_A", 3),
+            (1, "LEADER_B", "CIVILIZATION_B", 3),
+        ],
+    );
+    let path = source.join("old.Civ6Save");
+    fs::write(&path, save).unwrap();
+    let context = transport.context.clone();
+    let epoch = actor
+        .call(move |r| {
+            for i in 0..12 {
+                r.scan_at(now_ms() + 10000 + i * 2000);
+            }
+            r.sort_saves(&context)?;
+            assert_eq!(r.store()?.status()?.pending_uploads, 0);
+            assert_eq!(r.store()?.pending_game_details("account-a")?, ["session-a"]);
+            r.preferences(true, true, 30, None)?;
+            assert!(r.context.is_none());
+            Ok(r.epoch.load(Ordering::Acquire))
+        })
+        .await
+        .unwrap();
+    let result = automatic_run(
+        actor.clone(),
+        transport.clone(),
+        "session-a".into(),
+        temp.path().join("upload"),
+        epoch,
+        Arc::default(),
+        None,
+    )
+    .await;
+    assert_eq!(result.unwrap_err().code, "details_disabled");
+    actor
+        .call(|r| {
+            assert_eq!(r.store()?.pending_game_details("account-a")?, ["session-a"]);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    automatic_run(
+        actor.clone(),
+        transport,
+        "session-a".into(),
+        temp.path().join("upload"),
+        epoch,
+        Arc::default(),
+        None,
+    )
+    .await
+    .unwrap();
+    actor
+        .call(|r| {
+            assert!(r.store()?.pending_game_details("account-a")?.is_empty());
+            assert_eq!(r.store()?.status()?.artifacts, 1);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(path.exists());
+    assert_eq!(
+        observed
+            .lock()
+            .unwrap()
+            .requests
+            .iter()
+            .filter(|p| p.ends_with("/analysis"))
+            .count(),
+        2
+    );
+    assert!(observed.lock().unwrap().parts.is_empty());
+    actor.join();
+    server.abort();
+}
+
+#[tokio::test]
+async fn game_details_never_resume_a_multipart_match_zip() {
+    let temp = tempfile::tempdir().unwrap();
+    let (mut transport, observed, server) = fixture_losing("init").await;
+    let actor = capture(temp.path(), &transport.context, 1024).await;
+    let root = temp.path().join("upload");
+    let epoch = actor.epoch.load(Ordering::Acquire);
+    assert!(run(
+        actor.clone(),
+        transport.clone(),
+        "session-a".into(),
+        root.clone(),
+        epoch,
+        Arc::default(),
+        None
+    )
+    .await
+    .is_err());
+    assert!(saved_bundle(&root).1.init_uncertain);
+    transport.local = true;
+    observed.lock().unwrap().requests.clear();
+    let error = automatic_run(
+        actor.clone(),
+        transport,
+        "session-a".into(),
+        root,
+        epoch,
+        Arc::default(),
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, "upload_recovery_required");
+    assert!(observed
+        .lock()
+        .unwrap()
+        .requests
+        .iter()
+        .all(|p| p.ends_with("/capture-context")));
+    actor.join();
+    server.abort();
+}
+
+#[tokio::test]
+async fn game_details_wait_for_reporting_and_collect_final_log_rows() {
     let temp = tempfile::tempdir().unwrap();
     let (transport, observed, server) = fixture_losing("unreported").await;
     let actor = capture(temp.path(), &transport.context, 1024).await;
@@ -1133,13 +1307,33 @@ async fn idle_linked_match_uploads_before_reporting_and_collects_final_log_rows(
             r.capture_tick(status, now_ms() + 1_000);
             r.capture_tick(status, now_ms() + 20_000);
             assert_eq!(r.snapshot()?["resultPrompt"]["sessionId"], "session-a");
-            assert!(r.upload_ready(&context));
+            assert!(!r.upload_ready(&context));
             Ok(epoch)
         })
         .await
         .unwrap();
     fs::write(source.join("CombatLog.csv"), "Game Turn, Attacker\n42, 0\n").unwrap();
     let root = temp.path().join("recording-upload");
+    let refused = automatic_run(
+        actor.clone(),
+        transport,
+        "session-a".into(),
+        root.clone(),
+        epoch,
+        Arc::new(Mutex::new(Progress::default())),
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refused.code, "game_not_completed");
+    assert!(!observed
+        .lock()
+        .unwrap()
+        .requests
+        .iter()
+        .any(|p| p.ends_with("/analysis")));
+    server.abort();
+    let (transport, observed, server) = fixture_losing("details").await;
     automatic_run(
         actor.clone(),
         transport,
@@ -1475,7 +1669,11 @@ async fn legacy_uncertain_upload_requires_preserve_and_other_owner_cannot_dispos
     assert!(!kept.init_terminal);
     assert!(!kept.server_completed);
     assert!(path.join("bundle.zip").exists());
-    let listed = recovery_items(&transport, &roots).await.unwrap();
+    assert_eq!(
+        recovery_items(&transport, &roots, false).await.unwrap(),
+        json!([])
+    );
+    let listed = recovery_items(&transport, &roots, true).await.unwrap();
     assert_eq!(listed[0]["state"], "unknown");
     assert_eq!(listed[0]["canRemove"], true);
     actor.join();
@@ -1834,7 +2032,7 @@ async fn completed_but_unregistered_upload_cannot_release_original_tickets_on_re
         1
     );
     assert_eq!(
-        recovery_items(&transport, &roots).await.unwrap()[0]["canResume"],
+        recovery_items(&transport, &roots, true).await.unwrap()[0]["canResume"],
         false
     );
     assert!(observed.lock().unwrap().aborted.is_empty());

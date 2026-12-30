@@ -5,6 +5,8 @@ import type {
   CivupAnalysisEvent,
   CivupAnalysisMetric,
   CivupPostgameReport,
+  FrontContact,
+  MilitaryPlayer,
   StartFacts,
   winProbability,
 } from '@civup/analyzer/postgame'
@@ -30,7 +32,7 @@ import {
 import { expandPublicExternalGameAnalysis } from '@civup/session/game-archive'
 import { governmentType, wonderType } from '../components/stats/game-types'
 import { leaderIdForType, leaderNameForType } from './leader-types'
-import { leaderTypeName } from './pace-review'
+import { leaderTypeName, PACE_CHARTS } from './pace-review'
 
 export { netGoldTurns, checkpointTurns, OVERVIEW_METRICS }
 
@@ -70,16 +72,24 @@ export interface AnalysisView {
   starts?: StartFacts[]
   /** How a game recorded on this computer ended, when the game reported it. */
   outcome?: PublicMatchOutcome
+  military?: { players: MilitaryPlayer[] }
+  frontContacts?: FrontContact[]
   /** Only from a CivGG replay. */
   winChance?: ReturnType<typeof winProbability>
 }
+
+/** The order of the player buttons. Every list on the game page keeps it, whoever is selected. */
+export const playerOrder = (view: AnalysisView) => view.subjects.toSorted((a, b) => (a.team ?? -1) - (b.team ?? -1))
 
 export function netGoldReport<T extends Pick<PublicGameAnalysis, 'players'>>(report: T): T {
   return { ...report, players: report.players.map(player => ({ ...player, turns: netGoldTurns(player.turns) })) }
 }
 
 export function canonicalAnalysisView(
-  report: Pick<PublicGameAnalysis, 'coverage' | 'players' | 'events' | 'goldTransfers' | 'pace' | 'starts'>,
+  report: Pick<
+    PublicGameAnalysis,
+    'coverage' | 'players' | 'events' | 'goldTransfers' | 'pace' | 'starts' | 'military' | 'frontContacts'
+  >,
   roster: readonly AnalysisRosterEntry[],
 ): AnalysisView {
   const turns = new Map(report.players.map(player => [player.playerId, netGoldTurns(player.turns)]))
@@ -115,6 +125,8 @@ export function canonicalAnalysisView(
       })) ?? null,
     ...(report.pace && { pace: report.pace }),
     ...(report.starts && { starts: report.starts }),
+    ...(report.military && { military: report.military }),
+    ...(report.frontContacts && { frontContacts: report.frontContacts }),
   }
 }
 
@@ -407,6 +419,30 @@ export function keyMoments(report: MomentReport): KeyMoment[] {
     .sort((a, b) => a.turn - b.turn)
 }
 
+/** Civ's stats log and the saves read yields at different points of a turn. This keeps the log's, as the charts do. */
+export function withLoggedYields(
+  report: CivupPostgameReport,
+  players: CivupPostgameReport['players'],
+  slot: number,
+  turns: GameAnalysisTurn[],
+) {
+  const logs = new Map(
+    report.pace?.players.map(player => [player.slot, new Map(player.log.map(row => [row.turn, row.metrics]))]),
+  )
+  const complete = (turn: number) =>
+    players.every(
+      player =>
+        logs.get(player.slot)?.has(turn) || player.turns.find(point => point.turn === turn)?.values.science == null,
+    )
+  return turns.map(point => {
+    const logged = logs.get(slot)?.get(point.turn)
+    if (!logged || !counted(point) || !complete(point.turn)) return point
+    const values = { ...point.values }
+    for (const { metric, save } of PACE_CHARTS) if (metric !== 'gold') values[save] = logged[metric] ?? values[save]
+    return { ...point, values }
+  })
+}
+
 /** A game analysed on this computer. Slots are labelled by leader; nothing here is a verified player. */
 export function localAnalysisView(report: CivupPostgameReport, slotLabel: (slot: number) => string): AnalysisView {
   const players = reviewPlayers(report)
@@ -438,7 +474,12 @@ export function localAnalysisView(report: CivupPostgameReport, slotLabel: (slot:
         },
         team: reviewTeam(player),
         turns: netGoldTurns(
-          player.turns.map(point => ({ turn: point.turn, coverage: point.coverage, values: point.values })),
+          withLoggedYields(
+            report,
+            players,
+            player.slot,
+            player.turns.map(point => ({ turn: point.turn, coverage: point.coverage, values: point.values })),
+          ),
         ),
         slot: player.slot,
       }
@@ -465,5 +506,7 @@ export function localAnalysisView(report: CivupPostgameReport, slotLabel: (slot:
         })) ?? null,
     ...(report.pace && { pace: report.pace }),
     ...(report.starts && { starts: report.starts }),
+    ...(report.military && { military: report.military }),
+    ...(report.frontContacts && { frontContacts: report.frontContacts }),
   }
 }

@@ -7,7 +7,7 @@ import type { ProfileFixture } from './fixtures'
 import type { LadderState } from './fixtures-ladder'
 import type { ParentProps } from 'solid-js'
 import { createRouter, useParams, useSearchParams } from '@solidjs/router'
-import { createSignal, For, onSettled, Show } from 'solid-js'
+import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import LobbyWaitingRoute from '../activity/routes/LobbyWaitingRoute'
 import ClientShell from '../client/ClientShell'
 import { HomeView } from '../client/HomePage'
@@ -56,6 +56,7 @@ import { setGalleryAccount } from './account-stub'
 import { ActivityGallery } from './ActivityGallery'
 import CivLobbyGallery from './CivLobbyGallery'
 import { DesignGallery } from './DesignGallery'
+import { fixtureVote } from './fixture-vote'
 import {
   ANA,
   ANA_HISTORY,
@@ -377,6 +378,7 @@ function MatchGallery() {
   const [search] = useSearchParams()
   const match = () => findMatch(params.sessionId!)
   const viewer = () => (search.viewer === 'none' ? null : ANA.playerId)
+  const vote = createMemo(() => match() && fixtureVote(match()!, ANA.playerId, search.vote))
   const [historyOpen, setHistoryOpen] = createSignal(false)
   const actions: MatchResultActions = (matchId, context) =>
     context.header({
@@ -431,6 +433,7 @@ function MatchGallery() {
       viewerId={viewer()}
       resultActions={actions}
       report={match() ? analysisFor(match()!.id) : null}
+      vote={vote()}
     />
   )
 }

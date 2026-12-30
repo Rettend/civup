@@ -323,10 +323,10 @@ export function DraftView(props: DraftViewProps) {
                         canReviewCompleteDraft()
                       }
                     >
-                      <LeaderGridOverlay />
+                      <LeaderGridOverlay toggleInFooter={workspace()} />
                     </Show>
                     <Show when={isMapVoteVoting()}>
-                      <MapVoteOverlay />
+                      <MapVoteOverlay toggleInFooter={workspace()} />
                     </Show>
 
                     {/* Grid toggle button */}

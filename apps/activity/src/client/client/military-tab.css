@@ -1,0 +1,256 @@
+.mt-tab {
+  --mt-who: minmax(130px, 170px);
+  --mt-count: 50px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 16px;
+}
+.stats-analysis .mt-tab section {
+  margin-top: 0;
+}
+.mt-card {
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.mt-card > .pg-card-head {
+  padding: 8px 16px;
+}
+.mt-table {
+  overflow-x: auto;
+}
+.mt-row {
+  display: grid;
+  align-items: center;
+  gap: 14px;
+  min-height: 44px;
+  padding: 4px 16px;
+  font-size: 13px;
+}
+.mt-row + .mt-row,
+.pg-card-head + .mt-table {
+  border-top: 1px solid var(--border-subtle);
+}
+.mt-head {
+  min-height: 34px;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.mt-worth {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.mt-worth > img {
+  flex: none;
+}
+.mt-side {
+  min-height: 34px;
+  background: var(--bg-elevated);
+  font-weight: 700;
+}
+.mt-side[data-result='win'] > :first-child {
+  color: var(--win);
+}
+.mt-side[data-result='loss'] > :first-child {
+  color: var(--loss);
+}
+.mt-row[data-you] {
+  background: linear-gradient(90deg, var(--accent-subtle), transparent 60%);
+}
+.mt-detail {
+  --mt-who: 140px;
+}
+.mt-detail .mt-row {
+  grid-template-columns: var(--mt-who) minmax(80px, 1fr) minmax(80px, 1fr) 56px 44px;
+}
+.mt-detail[data-costs] .mt-row {
+  grid-template-columns: var(--mt-who) 48px 72px minmax(80px, 1fr) minmax(80px, 1fr) 56px 44px;
+}
+.mt-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 700;
+}
+.mt-main > .mt-track > span {
+  border-radius: 3px;
+  background: var(--fg-muted);
+}
+[data-best] {
+  color: var(--win);
+  font-weight: 700;
+}
+.mt-main[data-best] > .mt-track > span {
+  background: var(--win);
+}
+.mt-dealt,
+.mt-taken {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.mt-dealt {
+  justify-content: flex-end;
+}
+.mt-taken {
+  margin-left: -12px;
+  padding-right: 12px;
+}
+.mt-dealt > .mt-number,
+.mt-taken > .mt-number {
+  flex: none;
+  width: 40px;
+}
+.mt-taken > .mt-number {
+  text-align: right;
+}
+.mt-main > .mt-number {
+  flex: none;
+  min-width: 34px;
+}
+.mt-head > .mt-dealt,
+.mt-side > .mt-dealt {
+  padding-right: 8px;
+}
+.mt-head > .mt-taken,
+.mt-side > .mt-taken {
+  padding-left: 8px;
+}
+.mt-track {
+  display: flex;
+  flex: 1;
+  height: 10px;
+}
+.mt-track > span {
+  min-width: 0;
+}
+.mt-dealt > .mt-track {
+  justify-content: flex-end;
+}
+.mt-dealt > .mt-track > span {
+  border-radius: 3px 0 0 3px;
+  background: var(--win);
+}
+.mt-taken > .mt-track > span {
+  border-radius: 0 3px 3px 0;
+  background: var(--loss);
+}
+.mt-bar-dealt {
+  fill: var(--win);
+}
+.mt-bar-taken {
+  fill: var(--loss);
+}
+.mt-good,
+.mt-legend[data-tone='good'] {
+  color: var(--win);
+}
+.mt-bad,
+.mt-legend[data-tone='bad'] {
+  color: var(--loss);
+}
+.mt-legend {
+  position: absolute;
+  top: 25%;
+  left: calc(100% + 23px);
+  transform: translateY(-50%);
+  white-space: nowrap;
+}
+.mt-legend[data-tone='bad'] {
+  top: 75%;
+}
+.mt-selected {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 3fr);
+  align-items: start;
+  gap: 16px;
+}
+.mt-column {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.mt-unit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-weight: 600;
+}
+.mt-unit > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mt-best {
+  flex-direction: row;
+  align-items: center;
+  gap: 16px;
+}
+.mt-best-name,
+.mt-figure {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+.mt-best-name {
+  margin-right: auto;
+}
+.mt-best-name strong,
+.mt-figure strong {
+  font-size: 18px;
+}
+.mt-extras {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 32px;
+  padding: 0 16px;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.mt-extras p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+}
+.mt-extras strong {
+  color: var(--fg);
+  font-weight: 600;
+}
+.mt-extras b {
+  color: var(--fg);
+}
+@media (max-width: 1100px) {
+  .mt-selected {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 900px) {
+  .mt-tab {
+    --mt-who: 116px;
+    --mt-count: 44px;
+  }
+  .mt-head {
+    font-size: 11px;
+  }
+  .mt-row {
+    gap: 8px;
+    padding: 4px 12px;
+  }
+  .mt-taken {
+    margin-left: -6px;
+    padding-right: 6px;
+  }
+  .mt-dealt,
+  .mt-taken {
+    gap: 5px;
+  }
+  .mt-detail {
+    --mt-who: 130px;
+  }
+}

@@ -24,14 +24,46 @@
 }
 .pg-game {
   display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 56px;
-  padding: 0 16px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  min-height: 88px;
+  padding: 8px 16px;
   border-radius: 8px;
   background: var(--bg-subtle);
   font-size: 13px;
   white-space: nowrap;
+}
+.pg-game[data-compact] {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
+  padding: 0;
+  background: none;
+}
+.pg-game-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+}
+.pg-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-height: 22px;
+}
+.pg-game .pg-facts {
+  justify-content: flex-end;
+}
+.pg-strip > .pg-facts {
+  flex-basis: 100%;
+}
+.pg-facts .cu-portrait {
+  width: 16px;
+  height: 16px;
 }
 .pg-game[data-result='win'] {
   background: linear-gradient(270deg, var(--win-subtle), transparent 60%), var(--bg-subtle);
@@ -392,6 +424,47 @@
   color: var(--win);
   font-size: 11px;
 }
+.cu-kw > .i-ph\:tag-fill {
+  color: var(--win);
+}
+.pg-table {
+  overflow-x: auto;
+  margin: 0 -16px -14px;
+}
+.pg-table-row {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 4px 16px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 13px;
+}
+.pg-table-head {
+  min-height: 32px;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.pg-table-row[data-you] {
+  background: linear-gradient(90deg, var(--accent-subtle), transparent 60%);
+}
+.pg-table-row [data-tone='gold'] .pg-numbar-track > span {
+  background: var(--accent);
+}
+.pg-gold .pg-table-row {
+  grid-template-columns: minmax(120px, 170px) minmax(84px, 1fr) minmax(84px, 1fr) minmax(200px, 1.6fr);
+}
+.pg-recipients,
+.pg-recipient {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+}
+.pg-recipient {
+  gap: 6px;
+  font-weight: 600;
+}
 .pg-tag {
   margin-left: 4px;
   padding: 2px 6px;
@@ -580,6 +653,19 @@
   color: var(--loss);
 }
 @media (max-width: 900px) {
+  .pg-game {
+    min-height: 114px;
+  }
+  .pg-game[data-compact] {
+    min-height: 48px;
+  }
+  .pg-game[data-compact] .pg-facts {
+    align-content: center;
+  }
+  .pg-facts {
+    align-content: start;
+    min-height: 48px;
+  }
   .pg-district-row {
     gap: 8px;
   }
@@ -613,9 +699,8 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;
   }
-  .pg-game {
+  .pg-game-row {
     flex-wrap: wrap;
     gap: 6px 12px;
-    padding: 10px 16px;
   }
 }

@@ -58,6 +58,7 @@ const shots: Shot[] = [
   { name: 'profile-matches-expanded', path: '/p/p-ana/matches', click: '.cu-match-row-toggle' },
   { name: 'profile-matches-hover', path: '/p/p-ana/matches', hover: '.cu-match-row .cu-player-link' },
   { name: 'tooltip-build-item', path: '/p/p-ana/matches', hover: '.cu-match-row img.cu-build-slot' },
+  { name: 'tooltip-lobby-player', path: '/shell/lobbies', hover: '.lobby-seat-player' },
   { name: 'tooltip-nav-rail', path: '/home/current', hover: '.client-nav-link' },
   { name: 'tooltip-timeline', path: '/postgame', hover: '.cu-tl-ref ~ .cu-tl-item .cu-tl-icon' },
   { name: 'profile-leaders', path: '/p/p-ana/leaders' },

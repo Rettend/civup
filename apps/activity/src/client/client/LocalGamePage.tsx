@@ -1,5 +1,6 @@
 import type { AnalysisView } from './analysis-view'
 import type { MatchRecording } from './game-outcome'
+import type { MatchVote } from './match-votes'
 import type { PublicMatch } from './public-data'
 import { useSearchParams } from '@solidjs/router'
 import { invoke } from '@tauri-apps/api/core'
@@ -7,9 +8,11 @@ import { createEffect, createSignal, For, Show } from 'solid-js'
 import { parsePostgameReport } from '@civup/analyzer/postgame'
 import { Skeleton } from '../components/stats/Figures'
 import { isDesktop } from '../platform/desktop-platform'
+import { account } from './account'
 import { localAnalysisView } from './analysis-view'
-import { confirmedWinners, withEnding, withMatchResult } from './game-outcome'
+import { confirmedWinners, outcomeWinners, withEnding, withMatchResult } from './game-outcome'
 import { t } from './i18n'
+import { openMatchVote } from './match-votes'
 import { AnalysisExplorer } from './MatchAnalysis'
 import { PACE_CHARTS } from './pace-review'
 import { readPublic } from './public-data'
@@ -17,12 +20,19 @@ import './statistics.css'
 
 const MATCH_WAIT = 5000
 
-export async function localView(data: string, signal: AbortSignal): Promise<AnalysisView> {
+export async function localView(
+  data: string,
+  signal: AbortSignal,
+  onMatch?: (match: PublicMatch) => void,
+  /** Told early whether a winner is likely to be known, before the match is read. */
+  onResult?: (likely: boolean) => void,
+): Promise<AnalysisView> {
   const game = JSON.parse(data)
   const report = parsePostgameReport(game.report)
   const view = localAnalysisView(report, slot => `${t('stats_external_player')} ${slot + 1}`)
   const ended = withEnding(view, report, Array.isArray(game.endings) ? game.endings : [], game.newestSaveAt)
   const ids: string[] = Array.isArray(game.matchIds) ? game.matchIds : []
+  onResult?.(ids.length > 0 || outcomeWinners(ended).length > 0)
   if (!ids.length) return ended
   // Without the match, such as offline, the game still opens with what was recorded here.
   const wait = AbortSignal.any([signal, AbortSignal.timeout(MATCH_WAIT)])
@@ -35,7 +45,9 @@ export async function localView(data: string, signal: AbortSignal): Promise<Anal
         sessions: [id, read.data.id],
       })
       const result = withMatchResult(ended, report, read.data, recording, draftLeaderType)
-      if (result) return result
+      if (!result) continue
+      onMatch?.(read.data)
+      return result
     }
   } catch (error) {
     console.error('The match of a recorded game could not be read', error)
@@ -43,13 +55,17 @@ export async function localView(data: string, signal: AbortSignal): Promise<Anal
   return ended
 }
 
-/** The header, charts and timings at their final sizes. */
-export function GameSkeleton() {
+/** The header, charts and timings at their final sizes. Unseen until the size of the header is known. */
+export function GameSkeleton(props: { result?: boolean }) {
   return (
-    <div role="status" aria-label={t('loading')}>
-      <div class="pg-game">
-        <Skeleton width="32px" height={32} />
-        <Skeleton width="180px" height={18} />
+    <div role="status" aria-label={t('loading')} style={{ opacity: props.result == null ? 0 : 1 }}>
+      <div class="pg-game" data-compact={!props.result || undefined}>
+        <div class="pg-game-row">
+          <Show when={props.result}>
+            <Skeleton width="32px" height={32} />
+          </Show>
+          <Skeleton width="180px" height={18} />
+        </div>
       </div>
       <div class="pg-players">
         <For each={[0, 1, 2, 3]}>{() => <Skeleton width="120px" height={42} />}</For>
@@ -81,20 +97,31 @@ export function GameSkeleton() {
 
 export default function LocalGamePage(props: { id: string }) {
   const [view, setView] = createSignal<AnalysisView | null>()
+  const [result, setResult] = createSignal<boolean>()
+  const [vote, setVote] = createSignal<MatchVote | null>(null)
   const [search, update] = useSearchParams()
   createEffect(
     () => props.id,
     id => {
       const controller = new AbortController()
       setView(undefined)
+      setResult(undefined)
       if (!isDesktop() || !/^[a-f0-9]{64}$/.test(id)) {
         setView(null)
         return
       }
       void invoke<string>('companion_analysis', { id })
-        .then(data => localView(data, controller.signal))
-        .then(value => {
-          if (!controller.signal.aborted) setView(value)
+        .then(async data => {
+          let match: PublicMatch | undefined
+          const value = await localView(
+            data,
+            controller.signal,
+            found => (match = found),
+            likely => !controller.signal.aborted && setResult(likely),
+          )
+          if (controller.signal.aborted) return
+          setVote(match ? openMatchVote(match, account()?.playerId) : null)
+          setView(value)
         })
         .catch(() => {
           if (!controller.signal.aborted) setView(null)
@@ -110,13 +137,14 @@ export default function LocalGamePage(props: { id: string }) {
           when={view()}
           fallback={
             <Show when={view() === undefined} fallback={<p role="status">{t('recording_missing')}</p>}>
-              <GameSkeleton />
+              <GameSkeleton result={result()} />
             </Show>
           }
         >
           {value => (
             <AnalysisExplorer
               view={value()}
+              vote={vote()}
               teamMode={value().subjects.some(p => p.team != null)}
               search={search}
               update={update}

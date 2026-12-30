@@ -1,11 +1,12 @@
 import type { MatchExtras } from '../components/stats/context'
 import type { MatchRecording } from './game-outcome'
+import type { MatchVote } from './match-votes'
 import type { PublicMatch, PublicRead } from './public-data'
 import type { PublicGameAnalysis } from '@civup/session/game-archive'
 import type { JSX } from '@solidjs/web'
 import { useParams } from '@solidjs/router'
 import { invoke } from '@tauri-apps/api/core'
-import { createEffect, createSignal, For, onSettled, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import { Banner } from '../components/stats/Banner'
 import { useStatsData } from '../components/stats/context'
 import { Panel, Skeleton } from '../components/stats/Figures'
@@ -16,15 +17,16 @@ import { duration } from '../components/stats/MatchRow'
 import { Scoreboard, ScoreboardSkeleton } from '../components/stats/Scoreboard'
 import { ScoutingPlayersPanel } from '../components/stats/Scouting'
 import { Button } from '../components/ui/Button'
-import { copyTextToClipboard } from '../lib/clipboard'
 import { isDesktop } from '../platform/desktop-platform'
 import { account } from './account'
 import { confirmedWinners, outcomeLabel, recordedOutcome } from './game-outcome'
 import { displaySetting } from './GameSettingsPanel'
 import { t } from './i18n'
 import { leaderTypeForId } from './leader-types'
+import { openMatchVote } from './match-votes'
 import { createMatchAnalysis, MatchFiles, MatchPlayers, MatchReview, MatchStatistics } from './MatchAnalysis'
-import { createPublicRead, publicServiceOrigin } from './public-data'
+import { MatchVoteRow } from './MatchVoteRow'
+import { createPublicRead } from './public-data'
 import { scoutingLadder, useScouting } from './scouting'
 import { ScoutingProvider } from './ScoutingProvider'
 import './match-page.css'
@@ -111,15 +113,21 @@ export function MatchView(props: {
   viewerId?: string | null
   resultActions?: MatchResultActions
   refresh?: () => void
-  /** Loads analysis and files. The gallery leaves them out and passes `report` instead. */
+  /** Loads analysis, votes and files. The gallery leaves them out and passes `report` and `vote` instead. */
   analysis?: boolean
   report?: PublicGameAnalysis | null
+  vote?: MatchVote | null
 }) {
-  const data = () => (props.state.status === 'ready' ? props.state.data : null)
-  const read = createMatchAnalysis(data, () => !!props.analysis)
+  const loaded = () => (props.state.status === 'ready' ? props.state.data : null)
+  const votedMatch = createMemo(() => (props.analysis ? loaded()?.id : undefined))
+  const vote = createMemo(() => {
+    const viewerId = props.viewerId
+    return votedMatch() ? untrack(() => openMatchVote(loaded()!, viewerId)) : null
+  })
+  const read = createMatchAnalysis(loaded, () => !!props.analysis)
   const report = () => (props.analysis ? read.report() : (props.report ?? null))
   const recording = createMatchRecording(
-    () => (props.analysis ? data() : null),
+    () => (props.analysis ? loaded() : null),
     () => props.sessionId,
   )
   const outcome = (match: PublicMatch) =>
@@ -129,10 +137,10 @@ export function MatchView(props: {
   return (
     <div class="cu-page cu-match-page stats-page" data-wide>
       <Show
-        when={data()}
+        when={loaded()}
         fallback={
           <Show
-            when={props.state.status === 'loading' || props.state.status === 'idle'}
+            when={['loading', 'idle', 'ready'].includes(props.state.status)}
             fallback={
               <div class="cu-list-message" role={props.state.status === 'error' ? 'alert' : 'status'}>
                 <p>
@@ -177,6 +185,7 @@ export function MatchView(props: {
                     header,
                   })
                 : header({})}
+              <MatchVoteRow vote={props.analysis ? vote() : props.vote} />
               <Show when={props.analysis}>
                 <MatchPlayers read={read} viewerId={props.viewerId} />
               </Show>
@@ -232,14 +241,6 @@ function MatchHeader(props: {
   const data = useStatsData()
   const extras = (): MatchExtras | null => data.matchExtras?.(props.match.id) ?? null
   const result = () => matchResult(props.match, props.viewerId)
-  const [copied, setCopied] = createSignal(false)
-  let timer: ReturnType<typeof setTimeout> | undefined
-  onSettled(() => () => clearTimeout(timer))
-  const shareUrl = () => {
-    const origin = publicServiceOrigin()
-    if (origin === null) return null
-    return `${origin || window.location.origin}/match/${encodeURIComponent(props.match.id)}`
-  }
   const facts = () =>
     [
       props.match.modeLabel,
@@ -268,27 +269,7 @@ function MatchHeader(props: {
               <time datetime={new Date(matchTime(props.match)).toISOString()}>{exactDate(matchTime(props.match))}</time>
             </p>
           </div>
-          <div class="cu-match-actions">
-            <Show when={shareUrl()}>
-              {url => (
-                <Button
-                  variant="secondary"
-                  onClick={() =>
-                    void copyTextToClipboard(url()).then(ok => {
-                      if (!ok) return
-                      setCopied(true)
-                      clearTimeout(timer)
-                      timer = setTimeout(() => setCopied(false), 2000)
-                    })
-                  }
-                >
-                  <span class={copied() ? 'i-ph:check' : 'i-ph:link'} aria-hidden="true" />
-                  {t(copied() ? 'match_link_copied' : 'match_copy_link')}
-                </Button>
-              )}
-            </Show>
-            {props.parts.menu}
-          </div>
+          <div class="cu-match-actions">{props.parts.menu}</div>
         </div>
       </Banner>
       {props.parts.note}

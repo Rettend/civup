@@ -2,9 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "pace",
   "description": "The pace window shows the local player's own numbers only.",
-  "windows": [
-    "pace"
-  ],
+  "windows": ["pace"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",

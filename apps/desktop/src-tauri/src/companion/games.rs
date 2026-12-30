@@ -1045,7 +1045,8 @@ pub async fn companion_analyze_game(app: tauri::AppHandle, id: String) -> Result
                     .map_err(|e| Failure::diagnostic("bundle_failed", e))
             })
             .collect::<Result<Vec<_>>>()?;
-        analysis::local(&root, &id, files, false)?
+        let logs = root.join("logs").join(game.to_string());
+        analysis::local(&root, &id, files, Some(&logs))?
             .into_iter()
             .map(|id| stored_facts(&root, &id).map(|facts| (id, facts)))
             .collect::<Result<Vec<_>>>()

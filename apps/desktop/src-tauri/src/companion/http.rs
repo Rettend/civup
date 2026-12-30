@@ -7,6 +7,7 @@ use tauri::Manager;
 #[derive(Clone)]
 pub struct Lease {
     pub revision: u64,
+    pub(super) background: bool,
     changed: tokio::sync::watch::Receiver<u64>,
     app: tauri::AppHandle,
 }
@@ -22,6 +23,7 @@ impl Lease {
             .map_err(|e| Failure::diagnostic("sign_in_required", e))?;
         Ok(Self {
             revision: credentials.revision,
+            background: false,
             changed: credentials.changed,
             app: app.clone(),
         })
@@ -45,7 +47,15 @@ impl Lease {
         body: Option<Value>,
         stream: Option<(reqwest::Body, u64)>,
     ) -> Result<Value> {
+        let details = path
+            .split('?')
+            .next()
+            .is_some_and(|p| p.ends_with("/analysis"));
         let response = self.send_raw(method, path, body, stream).await?;
+        if details && super::details::disabled(response.status, &response.body) {
+            self.app.state::<super::Companion>().sharing.unavailable();
+            return Err(Failure::new("details_disabled"));
+        }
         if !(200..300).contains(&response.status) {
             return Err(Failure::diagnostic(
                 if response.status == 413 {
@@ -227,6 +237,25 @@ fn decode_context(
 }
 
 impl super::upload::Transport for Lease {
+    async fn before_details(&self, tickets: &[civup_native::Upload]) -> Result<()> {
+        let hashes: Vec<_> = tickets
+            .iter()
+            .filter(|t| t.kind == "save")
+            .map(|t| t.sha256.clone())
+            .collect();
+        let state = self.app.state::<super::Companion>();
+        if !state
+            .actor
+            .call(move |r| Ok(r.store()?.multiplayer_saves(&hashes)?))
+            .await?
+        {
+            return Err(Failure::new("bundle_incomplete"));
+        }
+        if self.background && !super::details::idle(&self.app).await {
+            return Err(Failure::new("details_deferred"));
+        }
+        self.current()
+    }
     fn queued_credentials(&self) -> impl FnOnce() -> Result<()> + Send + 'static {
         let reserved = self.clone();
         move || reserved.current()

@@ -174,7 +174,9 @@ impl Source {
                         .map_err(|_| FAILED)?,
                 );
             }
-            if analysis::pack_until(&zip, files, || stop.check().is_err()).is_err() {
+            if analysis::pack_until(&zip, files, self.logs.as_deref(), || stop.check().is_err())
+                .is_err()
+            {
                 stop.check()?;
                 return Err(FAILED);
             }
@@ -242,7 +244,7 @@ pub(super) async fn call(
             .filter(|(_, facts)| game.saves == 0 || facts.at >= game.at)
             .map(|(key, _)| key.clone());
         let turns = input["turns"].as_array().cloned();
-        let logs = exporting && input["logs"] == true;
+        let logs = !exporting || input["logs"] == true;
         if name == "review" {
             request["ownerSlot"] = json!(super::owner(game));
             request["result"] = result;

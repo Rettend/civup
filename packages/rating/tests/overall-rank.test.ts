@@ -1,3 +1,4 @@
+import type { RankProofGame } from '../src/overall-rank.ts'
 import { expect, test } from 'bun:test'
 import {
   isOverallRankPolicyVersion,
@@ -5,7 +6,6 @@ import {
   resolveModeRank,
   resolveOverallRank,
   summarizeRankProof,
-  type RankProofGame,
 } from '../src/overall-rank.ts'
 
 test('the overall rank is the natural rank of the best mode, with no uplift', () => {
