@@ -161,7 +161,7 @@ test('a game longer than the similar ones is still compared up to their last tur
   const cohort = {
     leader: 'LEADER_TRAJAN',
     mode: 'squad' as const,
-    pooled: true,
+    pooled: true as const,
     rankBand: null,
     speed: 'GAMESPEED_ONLINE',
     source: 'archive' as const,
