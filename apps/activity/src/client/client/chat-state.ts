@@ -1,4 +1,4 @@
-import type { ChatClientMessage, ChatMessage, ChatServerMessage, QuickMessageKey } from '@civup/session'
+import type { ChatClientMessage, ChatMessage, ChatServerMessage } from '@civup/session'
 import { createSignal } from 'solid-js'
 
 type Write = Exclude<ChatClientMessage, { type: 'chat-read' }>
@@ -48,7 +48,7 @@ export function createChatState(sessionId: string, services: ChatServices, playe
               .filter(item => item.id > prunedThrough || item.deleted)
               .map(item =>
                 item.deleted || knownDeleted.has(item.id) || deletedIds.has(item.id)
-                  ? Object.assign({}, item, { deleted: true, text: null, quickKey: null })
+                  ? Object.assign({}, item, { deleted: true, text: null })
                   : item,
               ),
           ].map(item => [item.id, item]),
@@ -94,14 +94,12 @@ export function createChatState(sessionId: string, services: ChatServices, playe
       if (message.action === 'delete_message') {
         if (message.messageId !== null) rememberDeletion(message.messageId)
         setMessages(previous =>
-          previous.map(item =>
-            item.id === message.messageId ? { ...item, deleted: true, text: null, quickKey: null } : item,
-          ),
+          previous.map(item => (item.id === message.messageId ? { ...item, deleted: true, text: null } : item)),
         )
       }
     } else if (message.type === 'chat-ack') {
       if (write?.sequence !== message.sequence) return
-      if (write.type === 'chat-send' && 'text' in write) setAcknowledgedText(write.text ?? null)
+      if (write.type === 'chat-send') setAcknowledgedText(write.text)
       clearTimeout(timeout)
       write = null
       nextSequence = message.nextSequence
@@ -157,13 +155,12 @@ export function createChatState(sessionId: string, services: ChatServices, playe
     }
     return sent
   }
-  function send(input: { text: string } | { quickKey: QuickMessageKey }) {
+  function send(input: { text: string }) {
     if (write || nextSequence === null || disposed) return false
     if (
-      'text' in input &&
-      (!input.text.trim() ||
-        new TextEncoder().encode(input.text.trim()).length > 512 ||
-        [...input.text].some(character => character.charCodeAt(0) < 32 && character !== '\t' && character !== '\n'))
+      !input.text.trim() ||
+      new TextEncoder().encode(input.text.trim()).length > 512 ||
+      [...input.text].some(character => character.charCodeAt(0) < 32 && character !== '\t' && character !== '\n')
     )
       return false
     write = Object.freeze({ type: 'chat-send', sequence: nextSequence, ...input })

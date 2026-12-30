@@ -13,7 +13,7 @@ import { Tabs } from '../components/ui/Tabs'
 import { account } from './account'
 import { t } from './i18n'
 import { useOpenLobbies } from './lobby-refresh'
-import { LobbyCard, lobbyCardData, lobbyModeIcon, lobbyPlayTypeIcon } from './LobbyCard'
+import { LobbyCard, lobbyCardData, LobbyCardSkeleton, lobbyModeIcon, lobbyPlayTypeIcon } from './LobbyCard'
 import { useMatches } from './MatchProvider'
 import { MatchSignIn } from './MatchSignIn'
 import { lobbyPreset } from './preferences'
@@ -74,6 +74,7 @@ export default function LobbyBrowser() {
         lobbies={lobbies()}
         filter={filter()}
         loading={matches.discovering()}
+        waiting={!matches.discovered()}
         failed={matches.discoveryFailed()}
         more={!!matches.page().nextCursor}
         createDisabled={matches.busy() || !!matches.pendingCreate()}
@@ -111,6 +112,8 @@ export interface LobbiesViewProps {
   lobbies: LobbyCardData[]
   filter: GameMode | undefined
   loading: boolean
+  /** No list has loaded yet. */
+  waiting?: boolean
   failed: boolean
   more: boolean
   createDisabled: boolean
@@ -225,7 +228,13 @@ export function LobbiesView(props: LobbiesViewProps) {
       >
         <Show
           when={props.lobbies.length}
-          fallback={<p class="lobbies-empty">{t(props.loading ? 'loading' : 'home_no_lobbies')}</p>}
+          fallback={
+            <Show when={props.waiting} fallback={<p class="lobbies-empty">{t('home_no_lobbies')}</p>}>
+              <div class="lobbies-grid" role="status" aria-label={t('loading')}>
+                <For each={[0, 1, 2]}>{() => <LobbyCardSkeleton />}</For>
+              </div>
+            </Show>
+          }
         >
           <ul class="lobbies-grid" aria-busy={props.loading ? 'true' : undefined}>
             <For each={props.lobbies} keyed={lobby => lobby.sessionId}>

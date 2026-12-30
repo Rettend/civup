@@ -129,7 +129,11 @@ test('a missing rank cohort falls back to the leader in the mode, then to the le
   })
   expect(pickCohort(byLeader, query, metrics, 30)?.cohort).toMatchObject({ mode: null, rankBand: null })
   const allLeaders = metrics.map(metric => benchmark(metric, 3, 80, 30, { leader: '*', rankBand: null }))
-  expect(pickCohort(allLeaders, query, metrics, 30)).toMatchObject({ cohort: { leader: '*' }, n: 80 })
+  expect(pickCohort(allLeaders, query, metrics, 30)).toBeNull()
+  expect(pickCohort(allLeaders, { ...query, leader: '*' }, metrics, 30)).toMatchObject({
+    cohort: { leader: '*' },
+    n: 80,
+  })
   const archive = metrics.map(metric => benchmark(metric, 3, 40, 30, { source: 'archive', rankBand: 'elite' }))
   const thin = metrics.map(metric => benchmark(metric, 3, 4, 30, { rankBand: 'elite' }))
   expect(pickCohort([...thin, ...archive], query, metrics, 30)?.cohort.source).toBe('archive')
@@ -148,23 +152,23 @@ test('leader comparisons beat all-leader averages across sources, including stan
   expect(pickCohort([archive, pooled], query, ['culture'], 30)?.cohort).toEqual(pooled.cohort)
 })
 
-test('army comparisons prefer this leader, then everyone in the same group and mode on this turn', () => {
+test('army comparisons fall back to all games with this leader, never to other leaders', () => {
   const query = { leader: LEADER, speed: 'GAMESPEED_ONLINE', mode: 'duel', rankBand: 'elite', army: 'war' } as const
   const own = benchmark('science', 80, 10, 60, { army: 'war', rankBand: null, source: 'civgg' })
-  const fallback = benchmark('science', 70, 100, 60, { ...own.cohort, leader: '*' })
+  const all = benchmark('science', 70, 100, 60, { rankBand: null, source: 'civgg' })
   const wrong = [
-    benchmark('science', 40, 100, 60),
+    benchmark('science', 40, 100, 60, { ...own.cohort, leader: '*' }),
     benchmark('science', 50, 100, 60, { ...own.cohort, army: 'freesim' }),
     benchmark('science', 60, 100, 60, { ...own.cohort, mode: 'duo' }),
   ]
   const pick = (rows: Benchmark[]) => pickCohort(rows, query, ['science'], 60)?.cohort
-  expect(pick([...wrong, fallback, own])).toEqual(own.cohort)
+  expect(pick([...wrong, all, own])).toEqual(own.cohort)
   own.points[0]!.n = 9
-  expect(pick([...wrong, fallback, own])).toEqual(fallback.cohort)
+  expect(pick([...wrong, all, own])).toEqual(all.cohort)
   own.points[0]!.n = 12
   own.points[0]!.turn = 59
   expect(pick([...wrong, own])).toBeUndefined()
-  expect(pick([...wrong, fallback, own])).toEqual(fallback.cohort)
+  expect(pick([...wrong, all, own])).toEqual(all.cohort)
 })
 test('without benchmarks the card still shows the numbers', () => {
   card({ pace: pace(12, { cities: 2 }), benchmarks: [] })

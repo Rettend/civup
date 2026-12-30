@@ -133,6 +133,7 @@ function LobbiesGallery() {
       lobbies={lobbies()}
       filter={filter()}
       loading={search.state === 'loading'}
+      waiting={search.state === 'loading'}
       failed={search.state === 'error'}
       more={search.state === 'more'}
       createDisabled={false}

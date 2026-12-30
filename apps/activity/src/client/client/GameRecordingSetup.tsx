@@ -1,6 +1,7 @@
 import type { RecordingSetupScope, RecordingSlotHint, RecordingApprovalFollowUp } from './game-recording-setup'
 import type { AssociatedGameCaptureContext } from '@civup/session/game-archive'
 import { createEffect, createSignal, For, onSettled, Show } from 'solid-js'
+import { SkeletonRows } from '~/client/components/stats/Figures'
 import { Button } from '~/client/components/ui/Button'
 import { Dropdown } from '~/client/components/ui/Dropdown'
 import { activityApiGet, activityApiPost } from '../lib/activity-request'
@@ -49,7 +50,7 @@ export function GameRecordingSetup(props: GameRecordingSetupProps) {
       value?.human === true ? t('recording_human') : value?.human === false ? t('recording_computer') : null,
     ]
       .filter(Boolean)
-      .join(' · ')
+      .join(', ')
   }
   createEffect(
     () => ({
@@ -87,7 +88,7 @@ export function GameRecordingSetup(props: GameRecordingSetupProps) {
         </Show>
         <p class="client-muted">{t('recording_optional')}</p>
         <Show when={setup.loading()}>
-          <p role="status">{t('loading')}</p>
+          <SkeletonRows count={2} height={36} />
         </Show>
         <Show when={setup.loadFailed()}>
           <p role="alert">{t('recording_load_failed')}</p>

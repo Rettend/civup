@@ -2,6 +2,7 @@ import type { OverviewStatus } from '../lib/lobby-status'
 import type { RunningSessionEntry, SessionDiscoveryEntry, SessionStateSnapshot, SessionSummary } from '@civup/session'
 import { createMemo, For, Show } from 'solid-js'
 import { formatModeLabel } from '@civup/game'
+import { Skeleton } from '../components/stats/Figures'
 import { cn } from '../lib/css'
 import { getStatusMeta, membership, statusClass, modeClass, roleClass } from '../lib/lobby-status'
 import { t } from './i18n'
@@ -158,6 +159,27 @@ export function LobbyCard(props: { lobby: LobbyCardData }) {
         </Show>
       </div>
     </A>
+  )
+}
+
+/** The card's own layout with grey shapes, so a loaded card takes the same space. */
+export function LobbyCardSkeleton() {
+  return (
+    <div class="lobby-card p-3 border border-border-subtle rounded-xl flex flex-col gap-2 min-w-0" aria-hidden="true">
+      <div class="flex gap-3 items-center justify-between">
+        <span class={cn(statusClass, 'cu-skeleton w-24')}>&nbsp;</span>
+        <span class={cn(modeClass, 'cu-skeleton w-10')}>&nbsp;</span>
+      </div>
+      <div class="lobby-seats">
+        <span class="lobby-seat-group">
+          <For each={[0, 1, 2, 3]}>{() => <Skeleton width="28px" height={28} round />}</For>
+        </span>
+      </div>
+      <div class="mt-auto flex gap-3 items-center justify-between">
+        <span class="cu-skeleton text-xs w-20">&nbsp;</span>
+        <span class="lobby-card-type cu-skeleton w-16">&nbsp;</span>
+      </div>
+    </div>
   )
 }
 

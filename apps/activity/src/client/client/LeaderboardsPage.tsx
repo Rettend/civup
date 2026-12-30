@@ -444,7 +444,7 @@ function LeaderboardRow(props: { row: PublicLeaderboardRow; legacy: boolean; sel
     >
       <td class="cu-num cu-ladder-position">{formatStatistic(props.row.position)}</td>
       <th scope="row" class="cu-ladder-player">
-        <PlayerName player={props.row.player} strong={props.self} />
+        <PlayerName player={props.row.player} strong={props.self} cardBeside />
       </th>
       <td>
         <RankEmblem

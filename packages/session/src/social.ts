@@ -1,5 +1,3 @@
-export const quickMessageKeys = ['updating_mods', 'two_minutes', 'hosting_now', 'cannot_hear'] as const
-export type QuickMessageKey = (typeof quickMessageKeys)[number]
 export type PresenceVisibility = 'everyone' | 'friends' | 'nobody'
 export type PresenceState = 'online' | 'in_lobby' | 'drafting' | 'in_game'
 export interface SocialPlayer {
@@ -66,13 +64,12 @@ export interface MatchInvite {
   expiresAt: number
   readAt: number | null
 }
-/** Render text as plain text, never HTML. Localize quickKey for the reader. */
+/** Render text as plain text, never HTML. */
 export interface ChatMessage {
   id: number
   player: SocialPlayer
   createdAt: number
   text: string | null
-  quickKey: QuickMessageKey | null
   deleted: boolean
 }
 export interface ChatModeration {
@@ -87,7 +84,7 @@ export interface ChatModeration {
 /** Sequence is actor/session scoped. Read history for nextSequence on reconnect or another device. */
 export type ChatClientMessage =
   | { type: 'chat-read'; before?: number; limit?: number }
-  | { type: 'chat-send'; sequence: number; text?: string; quickKey?: QuickMessageKey }
+  | { type: 'chat-send'; sequence: number; text: string }
   | {
       type: 'chat-moderate'
       sequence: number

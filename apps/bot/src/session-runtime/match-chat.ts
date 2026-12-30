@@ -1,5 +1,4 @@
 import type { ChatClientMessage, ChatMessage, ChatModeration, ChatServerMessage, SocialPlayer } from '@civup/session'
-import { quickMessageKeys } from '@civup/session'
 import { SocialError } from '../services/social/common.ts'
 import { canModerateMatchCommunication } from './communication-access.ts'
 
@@ -163,7 +162,6 @@ export class MatchChat {
             type: command.type,
             sequence: command.sequence,
             text: typeof command.text === 'string' ? command.text.trim() : null,
-            quickKey: command.quickKey ?? null,
           }
         : {
             type: command.type,
@@ -211,16 +209,12 @@ export class MatchChat {
       if ((state.roomCount ?? 0) >= 30)
         throw new SocialError('Chat is busy. Wait a moment before sending another message.', 429)
       const text = typeof command.text === 'string' ? command.text.trim() : null
-      const quick = command.quickKey ?? null
       if (
-        (command.text !== undefined && typeof command.text !== 'string') ||
-        (command.quickKey !== undefined && !quickMessageKeys.includes(command.quickKey)) ||
-        Boolean(text) === Boolean(quick) ||
-        (text &&
-          (new TextEncoder().encode(text).length > 512 ||
-            Array.from(text).some(character => character < ' ' && character !== '\t' && character !== '\n')))
+        !text ||
+        new TextEncoder().encode(text).length > 512 ||
+        Array.from(text).some(character => character < ' ' && character !== '\t' && character !== '\n')
       )
-        throw new SocialError('Write a shorter message or choose one quick message.')
+        throw new SocialError('Write a message that is not empty or too long.')
       const message: ChatMessage = {
         id: state.nextId++,
         player: {
@@ -230,7 +224,6 @@ export class MatchChat {
         },
         createdAt: now,
         text,
-        quickKey: quick,
         deleted: false,
       }
       state.messages.push(message)
@@ -256,7 +249,6 @@ export class MatchChat {
         if (!message) throw new SocialError('Chat message not found.', 404)
         messageId = message.id
         message.text = null
-        message.quickKey = null
         message.deleted = true
       } else if (command.action === 'restore') {
         delete state.restrictions[command.targetId]

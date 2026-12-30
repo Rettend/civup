@@ -1,6 +1,6 @@
 import type { Benchmark, BenchmarkCohort, BenchmarkMode, BenchmarkPoint, PaceMetric, RankBand } from './types'
 import type { GameMode } from '@civup/game'
-import { benchmarkChoices, paceComparison } from '@civup/analyzer/pace/benchmarks'
+import { ALL_LEADERS, benchmarkChoices, paceComparison } from '@civup/analyzer/pace/benchmarks'
 
 export { ALL_LEADERS } from '@civup/analyzer/pace/benchmarks'
 
@@ -75,8 +75,8 @@ function sameCohort(a: BenchmarkCohort, b: BenchmarkCohort) {
 
 /**
  * The narrowest cohort with enough games for most of the shown metrics at this turn: leader, mode and rank, then
- * leader and mode, then leader, then every leader in the mode. The header follows this choice. Without one, the narrowest
- * cohort with any games is used and stays uncoloured.
+ * leader and mode, then leader. Other leaders never stand in for the player's own. The header follows this choice. Without
+ * one, the narrowest cohort with any games is used and stays uncoloured.
  */
 export function pickCohort(
   benchmarks: readonly Benchmark[],
@@ -86,22 +86,28 @@ export function pickCohort(
 ): PaceCohortChoice | null {
   if (!query.speed) return null
   let fallback: PaceCohortChoice | null = null
-  for (const step of benchmarkChoices({ ...query, speed: query.speed, source: 'civup' })) {
+  const target: BenchmarkCohort = { ...query, speed: query.speed, source: 'civup' }
+  const steps = [
+    ...(query.army ? [query.mode, null].map(mode => ({ ...target, mode, rankBand: null })) : []),
+    ...benchmarkChoices({ ...target, army: undefined }),
+  ]
+  for (const step of steps) {
+    if (step.leader === ALL_LEADERS && query.leader !== ALL_LEADERS) continue
     for (const source of SOURCES) {
       const cohort = { ...step, source }
       const matching = benchmarks.filter(
         benchmark => sameCohort(benchmark.cohort, cohort) && metrics.includes(benchmark.metric),
       )
       const counts = matching
-        .map(benchmark => pointAt(benchmark.points, turn, query.army ? 0 : 2)?.n ?? 0)
+        .map(benchmark => pointAt(benchmark.points, turn, step.army ? 0 : 2)?.n ?? 0)
         .filter(n => n > 0)
       if (!counts.length) continue
       const choice = { cohort: matching[0]!.cohort, n: Math.max(...counts) }
       if (counts.filter(n => n >= MIN_COHORT).length * 2 >= metrics.length) return choice
-      fallback ??= choice
+      if (!step.army) fallback ??= choice
     }
   }
-  return query.army ? null : fallback
+  return fallback
 }
 
 function metricSeries(benchmarks: readonly Benchmark[], cohort: BenchmarkCohort, metric: PaceMetric) {

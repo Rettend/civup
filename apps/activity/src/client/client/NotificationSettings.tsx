@@ -1,5 +1,6 @@
 import type { NotificationEvent, NotificationPreferences } from '@civup/session'
 import { createEffect, createSignal, For, onSettled, Show } from 'solid-js'
+import { SkeletonRows } from '../components/stats/Figures'
 import { Button } from '../components/ui/Button'
 import { Switch } from '../components/ui/Switch'
 import { TextInput } from '../components/ui/TextInput'
@@ -62,7 +63,7 @@ export function NotificationSettings() {
       <h2>{t('social_notifications')}</h2>
       <Show when={social.identity()} fallback={<p>{t('social_sign_in')}</p>}>
         <SocialActionError keys={['preferences']} onRetry={() => void social.loadPreferences(true)} />
-        <Show when={draft()} fallback={<p>{t('loading')}</p>}>
+        <Show when={draft()} fallback={<SkeletonRows count={8} height={40} />}>
           {value => (
             <form onSubmit={event => void save(event)}>
               <Show when={localDelivery.sound() === 'locked' || localDelivery.sound() === 'failed'}>

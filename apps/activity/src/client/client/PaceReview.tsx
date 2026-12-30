@@ -6,6 +6,7 @@ import type { CivupAnalysisMetric } from '@civup/analyzer/postgame'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { ALL_LEADERS } from '@civup/analyzer/pace/benchmarks'
 import { CIV_ICON_FILES } from '../components/icons/civ-icon-manifest'
+import { Skeleton } from '../components/stats/Figures'
 import { districtType } from '../components/stats/game-types'
 import { LeaderPortrait } from '../components/stats/Identity'
 import { RankEmblem } from '../components/stats/Rank'
@@ -376,7 +377,11 @@ function PlayerPace(props: {
         </Show>
         <Show
           when={cohort()}
-          fallback={<span class="pg-muted">{props.data === undefined ? t('loading') : t('stats_pace_no_games')}</span>}
+          fallback={
+            <Show when={props.data === undefined} fallback={<span class="pg-muted">{t('stats_pace_no_games')}</span>}>
+              <Skeleton width="140px" height={16} />
+            </Show>
+          }
         >
           {value => <Cohort cohort={value().cohort} n={value().point.n} single={sources().length < 2} />}
         </Show>
@@ -657,11 +662,12 @@ function sidesOf(view: AnalysisView, you: AnalysisSubject | null): Sides | null 
   const lead = you ?? view.subjects.find(subject => subject.placement === 1) ?? view.subjects[0]
   if (!lead) return null
   const teams = new Set(view.subjects.map(subject => subject.team))
-  if (teams.size === 2 && !teams.has(null))
+  if (teams.size === 2 && !teams.has(null)) {
     return {
       own: view.subjects.filter(subject => subject.team === lead.team),
       other: view.subjects.filter(subject => subject.team !== lead.team),
     }
+  }
   if (view.subjects.length !== 2) return null
   return { own: [lead], other: view.subjects.filter(subject => subject !== lead) }
 }

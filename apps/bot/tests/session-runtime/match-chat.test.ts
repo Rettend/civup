@@ -90,7 +90,7 @@ test('moderation checks current roster roles, logs actions, and distinguishes pe
     reason: 'Please stop flooding chat.',
   })
   await expect(
-    chat.apply(context, player(spectator), false, { type: 'chat-send', sequence: 1, quickKey: 'two_minutes' }),
+    chat.apply(context, player(spectator), false, { type: 'chat-send', sequence: 1, text: 'Two minutes' }),
   ).rejects.toMatchObject({ status: 403 })
   expect((await chat.read(context, spectator, false)).type).toBe('chat-history')
   await expect(
@@ -124,14 +124,14 @@ test('moderation checks current roster roles, logs actions, and distinguishes pe
 
 test('exact latest retries do not duplicate broadcasts, stale/conflicting sequences and floods are rejected', async () => {
   const { chat } = setup()
-  const message = { type: 'chat-send', sequence: 1, quickKey: 'hosting_now' }
+  const message = { type: 'chat-send', sequence: 1, text: 'Hosting now' }
   expect((await chat.apply(context, player(host), false, message, 100000)).event?.type).toBe('chat-message')
   expect(await chat.apply(context, player(host), false, message, 100001)).toMatchObject({
     ack: { alreadyApplied: true },
     event: null,
   })
   expect(
-    await chat.apply(context, player(host), false, { quickKey: 'hosting_now', sequence: 1, type: 'chat-send' }, 100002),
+    await chat.apply(context, player(host), false, { text: 'Hosting now', sequence: 1, type: 'chat-send' }, 100002),
   ).toMatchObject({ ack: { alreadyApplied: true }, event: null })
   await expect(
     chat.apply(context, player(host), false, { ...message, text: 'Different' }, 100002),
@@ -178,7 +178,7 @@ test('chat storage and paging stay bounded, deleted text is erased, postgame his
   )
   const deleted = await chat.read({ ...context, cancelled: true }, host, false)
   if (deleted.type !== 'chat-history') throw new Error('Expected history')
-  expect(deleted.messages[0]).toMatchObject({ deleted: true, text: null, quickKey: null })
+  expect(deleted.messages[0]).toMatchObject({ deleted: true, text: null })
   await expect(
     chat.apply(
       { ...context, cancelled: true },
@@ -200,7 +200,7 @@ test('writer limits keep room state bounded without preventing the current host 
       context,
       player(String(200000000000000000n + BigInt(index))),
       false,
-      { type: 'chat-send', sequence: 1, quickKey: 'two_minutes' },
+      { type: 'chat-send', sequence: 1, text: 'Two minutes' },
       index * 1000,
     )
   }
@@ -258,11 +258,7 @@ test('the room send cap bounds many actors without blocking moderation, and malf
       )
     ).event?.type,
   ).toBe('chat-moderated')
-  for (const command of [
-    { text: 'Hello', quickKey: '' },
-    { text: 5, quickKey: 'two_minutes' },
-    { text: 'Hello', quickKey: false },
-  ]) {
+  for (const command of [{ text: '' }, { text: 5 }, { text: '  ' }, {}]) {
     await expect(
       chat.apply(context, player(participant), false, { type: 'chat-send', sequence: 1, ...command }, 111000),
     ).rejects.toMatchObject({ status: 400 })
@@ -273,7 +269,7 @@ test('the room send cap bounds many actors without blocking moderation, and malf
         context,
         player(participant),
         false,
-        { type: 'chat-send', sequence: 1, quickKey: 'two_minutes' },
+        { type: 'chat-send', sequence: 1, text: 'Two minutes' },
         111000,
       )
     ).ack,

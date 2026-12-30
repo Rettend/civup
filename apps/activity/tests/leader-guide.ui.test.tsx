@@ -65,8 +65,7 @@ describe('leader guide panel', () => {
     expect(screen.getByRole('button', { name: 'Montezuma, Opponent' }).getAttribute('aria-pressed')).toBe('true')
     expect(screen.queryByRole('heading', { name: 'Openers' })).toBeNull()
     expect(screen.queryByText('Win rate')).toBeNull()
-    expect(screen.getByRole('img', { name: 'All leaders · Squad · 640 games' })).toBeTruthy()
-    expect(screen.getByRole('img', { name: 'All leaders, Squad, 640 games' })).toBeTruthy()
+    expect(screen.getAllByRole('img', { name: 'All leaders, Squad, 640 games' })).toHaveLength(2)
   })
 
   test("prefers the leader's own games over every leader from another source", async () => {
@@ -86,8 +85,7 @@ describe('leader guide panel', () => {
         benchmarks={() => [...source(false, 'archive'), ...source(true, 'civgg')]}
       />
     ))
-    expect(await screen.findByRole('img', { name: 'Gitarja · Squad · 48 games' })).toBeTruthy()
-    expect(await screen.findByRole('img', { name: 'Gitarja, Squad, 48 games' })).toBeTruthy()
+    expect(await screen.findAllByRole('img', { name: 'Gitarja, Squad, 48 games' })).toHaveLength(2)
   })
 
   test('says when there are no games at all', async () => {

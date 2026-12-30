@@ -539,6 +539,44 @@ button.cu-kw[aria-pressed='true'] {
 .cu-tl-key i[data-kind='bad'] {
   background: var(--bad);
 }
+.cu-tl-tip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cu-tl-tip strong {
+  font-weight: 600;
+}
+.cu-tl-tip-turns {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: var(--fg-muted);
+}
+.cu-tl-tip-turns > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.cu-tl-tip-turns > :first-child {
+  color: var(--fg);
+  font-weight: 600;
+}
+.cu-tl-tip-turns > [data-tone='good'] {
+  color: var(--good);
+}
+.cu-tl-tip-turns > [data-tone='bad'] {
+  color: var(--bad);
+}
+.cu-tl-tip img {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+}
+.cu-tl-tip img[data-round] {
+  border-radius: 50%;
+}
+.cu-tl-tip .cu-tl-ring,
 .cu-tl-key i[data-kind='typical'] {
   width: 10px;
   height: 10px;

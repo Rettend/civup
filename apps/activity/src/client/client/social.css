@@ -241,13 +241,8 @@
   margin: 4px 0 8px;
   user-select: text;
 }
-.social-chat-quick {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 12px 0;
-}
 .social-chat-composer {
+  margin-top: 12px;
   display: flex;
   align-items: flex-end;
   gap: 8px;

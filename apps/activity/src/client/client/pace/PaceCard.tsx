@@ -101,6 +101,11 @@ export function PaceCard(props: PaceCardProps) {
       row.turn,
     )
   })
+  /** Too few games in a group show the leader's other games, and the switch says so. */
+  const shownGroup = () => {
+    const cohort = choice()?.cohort
+    return cohort && (cohort.army ?? 'all')
+  }
   const rows = createMemo(() => {
     const row = latest()
     if (!row) return []
@@ -221,7 +226,9 @@ export function PaceCard(props: PaceCardProps) {
                     )}
                   </For>
                 </ul>
-                <Show when={props.group}>{group => <PaceGroups {...group()} />}</Show>
+                <Show when={props.group}>
+                  {group => <PaceGroups {...group()} value={shownGroup() ?? group().value} />}
+                </Show>
               </>
             }
           >
@@ -261,7 +268,7 @@ export function PaceCard(props: PaceCardProps) {
               <Show when={props.group}>
                 {group => (
                   <li class="pace-grid-groups">
-                    <PaceGroups {...group()} />
+                    <PaceGroups {...group()} value={shownGroup() ?? group().value} />
                   </li>
                 )}
               </Show>

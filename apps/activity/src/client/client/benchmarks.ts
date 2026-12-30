@@ -24,7 +24,7 @@ async function bundledBenchmarks(
   army?: BenchmarkCohort['army'],
 ): Promise<Benchmark[]> {
   const pool = isTeamMode(mode) ? 'team' : mode
-  const keys = army ? [`${pool}-${army}`] : [...new Set(['any', mode, pool])].filter(key => key !== null)
+  const keys = army ? [`${pool}-${army}`, `any-${army}`] : [...new Set(['any', mode, pool])].filter(key => key !== null)
   const index = await shipped().catch(() => undefined)
   const names = [...new Set([leader, ALL_LEADERS])]
   const files = await Promise.all(
@@ -46,11 +46,14 @@ async function bundledBenchmarks(
 export async function loadBenchmarks(target: BenchmarkTarget, bootstrap?: readonly Benchmark[]): Promise<Benchmark[]> {
   const { leader, mode, rankBand, speed, army } = target
   if (army) {
-    const rows = bootstrap ?? (await bundledBenchmarks(leader, mode, army))
-    return rows.filter(
-      ({ cohort: c }) =>
-        c.army === army && c.speed === speed && c.mode === mode && (c.leader === leader || c.leader === ALL_LEADERS),
+    const [rows, all] = await Promise.all([
+      bootstrap ?? bundledBenchmarks(leader, mode, army),
+      loadBenchmarks({ ...target, army: undefined }, bootstrap),
+    ])
+    const own = rows.filter(
+      ({ cohort: c }) => c.army === army && c.speed === speed && (!c.mode || c.mode === mode) && c.leader === leader,
     )
+    return [...own, ...all]
   }
   const query = new URLSearchParams({ speed })
   if (mode) query.set('mode', mode)

@@ -298,7 +298,7 @@ test('a first read of the recording status that fails can be retried', async () 
   await refreshCompanion(undefined, true)
   saves()
   expect((await screen.findByRole('alert')).textContent).toContain('Couldn’t check whether games are being saved.')
-  expect(screen.queryByText('Loading…')).toBeNull()
+  expect(screen.queryByRole('status', { name: 'Loading…' })).toBeNull()
   fails = false
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
   await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Saving game'))
@@ -323,7 +323,7 @@ test('a new player sees where games will appear', async () => {
 test('older saves still being read are not reported as no games', async () => {
   saves()
   list.reading = true
-  expect(await screen.findByText('Checking saved games…')).toBeTruthy()
+  expect(await screen.findByRole('status', { name: 'Loading…' })).toBeTruthy()
   expect(screen.queryByText('Games you play will appear here.')).toBeNull()
 })
 
@@ -373,14 +373,14 @@ test('a game read after leaving the page does not pull the player back to it', a
   expect(window.location.pathname).toBe('/saves')
 })
 
-test('the reading message waits until something is picked', async () => {
+test('a placeholder for an added game waits until something is picked', async () => {
   let finish: (value: null) => void = () => {}
   replies.companion_add_game = () => new Promise<null>(resolve => (finish = resolve))
   saves()
   await addFolder()
-  expect(screen.queryByText('Reading the game…')).toBeNull()
+  await waitFor(() => expect(screen.queryByRole('status', { name: 'Loading…' })).toBeNull())
   await change(value => (value.adding = true))
-  expect(screen.getByText('Reading the game…')).toBeTruthy()
+  expect(screen.getByRole('status', { name: 'Loading…' })).toBeTruthy()
   finish(null)
 })
 
@@ -684,9 +684,9 @@ test('practice comes from the companion even with several seats, and imports kee
     game({ id: 'import', name: 'Sunday game', outside: true, practice: true }),
     game({ id: 'other', outside: true, practice: false, analysis: 'done' }),
   ])
-  for (const name of ['1 player', '2 players', 'Sunday game']) {
+  for (const name of ['1 player', '2 players', 'Sunday game'])
     expect((await row(name)).getByText('Practice')).toBeTruthy()
-  }
+
   expect((await row('1v1')).getByText('Unknown')).toBeTruthy()
 })
 

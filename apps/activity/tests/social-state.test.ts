@@ -422,8 +422,8 @@ test('disconnect retry sends the exact actor/session sequence even when reconnec
   accept({ type: 'chat-ack', sessionId: 'room-1', sequence: 7, nextSequence: 8, alreadyApplied: true })
   flush()
   expect(chat.pending()).toBe(false)
-  expect(chat.send({ quickKey: 'two_minutes' })).toBe(true)
-  expect(send.mock.calls.at(-1)?.[0]).toMatchObject({ sequence: 8, quickKey: 'two_minutes' })
+  expect(chat.send({ text: 'Two minutes' })).toBe(true)
+  expect(send.mock.calls.at(-1)?.[0]).toMatchObject({ sequence: 8, text: 'Two minutes' })
   chat.dispose()
   chat.disposeRoot()
 })
@@ -489,7 +489,6 @@ test('a deletion arriving before deferred initial history redacts every later me
     player: { playerId: '200', username: 'example', displayName: 'Example', avatarUrl: null },
     createdAt: 1,
     text: 'removed text',
-    quickKey: null,
     deleted: false,
   }
   const chat = createRoot(dispose => ({
@@ -508,10 +507,10 @@ test('a deletion arriving before deferred initial history redacts every later me
   history.resolve({ type: 'chat-history', sessionId: 'room-1', messages: [message], nextSequence: 1, nextBefore: null })
   await reading
   flush()
-  expect(chat.messages()[0]).toMatchObject({ id: 9, deleted: true, text: null, quickKey: null })
-  accept({ type: 'chat-message', sessionId: 'room-1', message: { ...message, text: null, quickKey: 'two_minutes' } })
+  expect(chat.messages()[0]).toMatchObject({ id: 9, deleted: true, text: null })
+  accept({ type: 'chat-message', sessionId: 'room-1', message: { ...message, text: 'removed text' } })
   flush()
-  expect(chat.messages()[0]).toMatchObject({ deleted: true, text: null, quickKey: null })
+  expect(chat.messages()[0]).toMatchObject({ deleted: true, text: null })
   chat.dispose()
   chat.disposeRoot()
 })
@@ -526,7 +525,6 @@ test.each([false, true])(
       player: { playerId: '200', username: 'example', displayName: 'Example', avatarUrl: null },
       createdAt: 1,
       text: 'removed text from delayed snapshot',
-      quickKey: null,
       deleted: false,
     }
     const chat = createRoot(dispose => ({
@@ -558,7 +556,7 @@ test.each([false, true])(
     await reading
     flush()
     const old = chat.messages().find(value => value.id === 9)
-    if (loaded) expect(old).toMatchObject({ deleted: true, text: null, quickKey: null })
+    if (loaded) expect(old).toMatchObject({ deleted: true, text: null })
     else expect(old).toBeUndefined()
     expect(chat.messages().find(value => value.id === 300)?.text).toBe('still visible')
     accept({ type: 'chat-message', sessionId: 'room-1', message })
@@ -592,7 +590,7 @@ test.each([new Error('native outgoing queue full'), new TypeError('transport int
     accept({ type: 'chat-ack', sessionId: 'room-1', sequence: 7, nextSequence: 8, alreadyApplied: true })
     flush()
     expect(chat.pending()).toBe(false)
-    expect(chat.send({ quickKey: 'two_minutes' })).toBe(true)
+    expect(chat.send({ text: 'Two minutes' })).toBe(true)
     chat.dispose()
     chat.disposeRoot()
   },

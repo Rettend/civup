@@ -164,8 +164,8 @@ function LegacySessionRedirect() {
   return (
     <div class="client-page">
       <Show when={account()} fallback={<MatchSignIn />}>
-        <p>{t(failed() ? 'match_load_failed' : 'loading')}</p>
         <Show when={failed()}>
+          <p>{t('match_load_failed')}</p>
           <button type="button" class={buttonClass()} onClick={() => void resolve(readContext())}>
             {t('retry')}
           </button>
@@ -269,14 +269,11 @@ function AppRouteLayout(props: ParentProps) {
   const features = useActivityFeatures()
   const activityScreens = () => isEmbedded() || (features() !== true && location.pathname.startsWith('/web/'))
   // The Activity opens on its launch URL and then moves to the lobby or draft, and its pages show their own loading
-  // states. A website-style navigation notice would flash on every launch there, so only the website shows it.
+  // states, so only the website and app announce a navigation.
   return (
     <>
       <Show when={!activityScreens() && isPending(() => [location.pathname, location.search])}>
-        <div
-          role="status"
-          class="text-sm text-fg px-3 py-2 border border-border rounded bg-bg pointer-events-none right-4 top-12 fixed z-50"
-        >
+        <div role="status" class="sr-only">
           {t('loading')}
         </div>
       </Show>

@@ -6,6 +6,7 @@ import type { Accessor } from 'solid-js'
 import { createEffect, createMemo, createSignal, createUniqueId, For, onSettled, Show, untrack } from 'solid-js'
 import { factions, getLeaders } from '@civup/game'
 import { LeaderListItem } from '../components/draft/LeaderCard'
+import { SkeletonRows } from '../components/stats/Figures'
 import { exactDate, shortDate } from '../components/stats/format'
 import { Button } from '../components/ui/Button'
 import { Dialog } from '../components/ui/Dialog'
@@ -248,7 +249,7 @@ export function MatchActions(props: MatchActionsProps) {
         {attempt => (
           <div class="match-change-attempt">
             <p>
-              {t(actionLabel(attempt().action))} · {attempt().reason}
+              <strong>{t(actionLabel(attempt().action))}</strong> <span class="ml-1">{attempt().reason}</span>
             </p>
             <Show when={changes.status() === 'retry'}>
               <p role="status">{t(changes.savedPending() ? 'change_saved_pending' : 'change_unconfirmed')}</p>
@@ -355,7 +356,7 @@ export function MatchActions(props: MatchActionsProps) {
                       onClick={() => selectResult(choice.token)}
                     >
                       {order().includes(choice.token) ? `#${order().indexOf(choice.token) + 1} ` : ''}
-                      {choice.playerIds.map(name).join(' · ')}
+                      {choice.playerIds.map(name).join(', ')}
                     </Button>
                   )}
                 </For>
@@ -513,7 +514,7 @@ export function MatchActions(props: MatchActionsProps) {
               </Button>
             </Show>
             <Show when={changes.loading() && !changes.controls()}>
-              <p role="status">{t('loading')}</p>
+              <SkeletonRows count={1} height={36} />
             </Show>
             {status()}
             {editor()}
@@ -612,12 +613,14 @@ export function MatchChanges(props: {
                 <Show when={change.actorId}>
                   {actorId => (
                     <>
-                      <A href={`/p/${encodeURIComponent(actorId())}`}>{name(actorId())}</A> ·{' '}
+                      <A class="mr-2" href={`/p/${encodeURIComponent(actorId())}`}>
+                        {name(actorId())}
+                      </A>{' '}
                     </>
                   )}
                 </Show>
-                <time datetime={new Date(change.acceptedAt).toISOString()}>{exactDate(change.acceptedAt)}</time> ·{' '}
-                {t(change.appliedAt ? 'change_applied' : 'change_pending')}
+                <time datetime={new Date(change.acceptedAt).toISOString()}>{exactDate(change.acceptedAt)}</time>{' '}
+                <span class="ml-2">{t(change.appliedAt ? 'change_applied' : 'change_pending')}</span>
               </p>
               <p>{change.reason}</p>
               <Show when={change.action !== 'report' ? change : null}>

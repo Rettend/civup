@@ -133,7 +133,7 @@ export function preflight() {
     `
     $ErrorActionPreference='Stop'
     if (Get-Process CivilizationVI*,RimWorld*,cargo,rustc -ErrorAction SilentlyContinue) {throw 'Close Civ VI and RimWorld and finish other Rust builds first.'}
-    if ((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory -lt 5242880 -or (Get-PSDrive (Get-Location).Drive.Name).Free -lt 12GB) {throw 'Need 5 GB of free RAM and 12 GB of free disk space.'}
+    if ((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory -lt 2097152 -or (Get-PSDrive (Get-Location).Drive.Name).Free -lt 8GB) {throw 'Need 2 GB of free RAM and 8 GB of free disk space.'}
   `,
   ])
 }

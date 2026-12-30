@@ -51,9 +51,16 @@ export function github(dir: string, capture: (args: string[]) => string): Store 
       })
     },
     read() {
-      const releases = pages<Release>('releases')
-      const tags = new Map(pages<{ name: string; commit: { sha: string } }>('tags').map(t => [t.name, t.commit.sha]))
-      return { releases, tags }
+      for (let attempt = 1; ; attempt++) {
+        const tags = new Map(pages<{ name: string; commit: { sha: string } }>('tags').map(t => [t.name, t.commit.sha]))
+        const releases = pages<Release>('releases')
+        // GitHub lists a new release up to a minute after its tag.
+        const missing = [...tags.keys()].some(
+          tag => (tag === channel || tag.startsWith('desktop-v')) && !releases.some(r => r.tag_name === tag),
+        )
+        if (!missing || attempt === 7) return { releases, tags }
+        Bun.sleepSync(10_000)
+      }
     },
     async download(asset, manifest) {
       const child = Bun.spawn(

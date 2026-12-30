@@ -1,4 +1,4 @@
-import type { ChatMessage, ChatModeration, ChatServerMessage, QuickMessageKey } from '@civup/session'
+import type { ChatMessage, ChatModeration, ChatServerMessage } from '@civup/session'
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import { Button } from '../components/ui/Button'
 import { IconButton } from '../components/ui/IconButton'
@@ -20,12 +20,6 @@ export interface MatchChatProps {
   /** Current canonical roster; unknown means no participant moderation controls. */
   participantIds?: readonly string[]
   readOnly?: boolean
-}
-const quickLabels: Record<QuickMessageKey, Parameters<typeof t>[0]> = {
-  updating_mods: 'chat_updating_mods',
-  two_minutes: 'chat_two_minutes',
-  hosting_now: 'chat_hosting_now',
-  cannot_hear: 'chat_cannot_hear',
 }
 
 export function measureChatText(text: string, limit: number) {
@@ -125,10 +119,7 @@ function SessionChat(props: MatchChatProps) {
           {t('chat_older')}
         </Button>
       </Show>
-      <Show when={chat.loading()}>
-        <p role="status">{t('loading')}</p>
-      </Show>
-      <ul class="social-chat-log" aria-label={t('chat_messages')}>
+      <ul class="social-chat-log" aria-busy={chat.loading() ? 'true' : undefined} aria-label={t('chat_messages')}>
         <For each={chat.messages().filter(message => !hidden(message.player.playerId))}>
           {message => (
             <li class="social-chat-message">
@@ -140,13 +131,7 @@ function SessionChat(props: MatchChatProps) {
                   <strong>{message.player.displayName}</strong>
                   <time datetime={new Date(message.createdAt).toISOString()}>{stamp(message.createdAt)}</time>
                 </div>
-                <p class="social-chat-text">
-                  {message.deleted
-                    ? t('chat_deleted')
-                    : message.quickKey
-                      ? t(quickLabels[message.quickKey])
-                      : message.text}
-                </p>
+                <p class="social-chat-text">{message.deleted ? t('chat_deleted') : message.text}</p>
                 <Show when={message.player.playerId !== props.playerId}>
                   <div class="social-actions">
                     <Button
@@ -255,19 +240,6 @@ function SessionChat(props: MatchChatProps) {
         </div>
       </Show>
       <Show when={!props.readOnly && !chat.blocked()} fallback={<p>{t('chat_read_only')}</p>}>
-        <div class="social-chat-quick">
-          <For each={Object.keys(quickLabels) as QuickMessageKey[]}>
-            {key => (
-              <Button
-                variant="quiet"
-                disabled={!chat.ready() || chat.pending() || !connected()}
-                onClick={() => chat.send({ quickKey: key })}
-              >
-                {t(quickLabels[key])}
-              </Button>
-            )}
-          </For>
-        </div>
         <form class="social-chat-composer" onSubmit={send}>
           <label>
             {t('chat_message')}
@@ -298,9 +270,6 @@ function SessionChat(props: MatchChatProps) {
             {t('chat_send')}
           </Button>
         </form>
-        <Show when={chat.pending()}>
-          <p role="status">{t('chat_waiting')}</p>
-        </Show>
       </Show>
     </section>
   )

@@ -3,6 +3,7 @@ import type { LocalAnalysisFailure } from './local-analysis'
 import { useSearchParams } from '@solidjs/router'
 import { createSignal, Show } from 'solid-js'
 import { parsePostgameReport } from '@civup/analyzer/postgame'
+import { SkeletonRows } from '../components/stats/Figures'
 import { Button } from '../components/ui/Button'
 import { localAnalysisView } from './analysis-view'
 import { t } from './i18n'
@@ -83,7 +84,7 @@ export function LocalGame() {
   return (
     <>
       <Show when={status() === 'reading'}>
-        <p role="status">{t('local_game_reading')}</p>
+        <SkeletonRows count={1} height={320} />
       </Show>
       <Show when={status() !== 'idle' && status() !== 'reading'}>
         <p role="alert">

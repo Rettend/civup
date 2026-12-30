@@ -401,6 +401,35 @@ describe('DraftSetupPage UI', () => {
     expect(card.textContent).toContain('4-2')
   })
 
+  test('only the name on a workspace seat opens the profile, while a tap shows the card', async () => {
+    const lobby = createLobbySnapshot({
+      mode: '2v2',
+      entries: [{ playerId: 'host-1', displayName: 'Host Player', avatarUrl: null }, null, null, null],
+    })
+    render(() => <DraftSetupPage presentation="workspace" lobby={lobby} />)
+    const link = screen.getByText('Host Player')
+    expect(link.getAttribute('href')).toBe('/p/host-1')
+    const click = (pointerType: string) => {
+      const event = new MouseEvent('click', { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'pointerType', { value: pointerType })
+      let followed = false
+      const router = (seen: Event) => {
+        followed = !seen.defaultPrevented
+        seen.preventDefault()
+      }
+      window.addEventListener('click', router, { once: true })
+      link.dispatchEvent(event)
+      flush()
+      return followed
+    }
+    expect(click('touch')).toBe(false)
+    const card = await screen.findByRole('dialog', { name: 'Host Player stats' })
+    expect(within(card).getByRole('link', { name: 'Host Player' }).getAttribute('href')).toBe('/p/host-1')
+    expect(click('mouse')).toBe(true)
+    expect(link.tagName).toBe('A')
+    expect(link.closest('[data-slot]')!.querySelectorAll('a')).toHaveLength(1)
+  })
+
   test('an open player card closes when its player leaves or changes seats', async () => {
     const host = { playerId: 'host-1', displayName: 'Host Player', avatarUrl: null }
     const second = { playerId: 'player-2', displayName: 'Player 2', avatarUrl: null }

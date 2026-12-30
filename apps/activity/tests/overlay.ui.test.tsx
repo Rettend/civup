@@ -11,6 +11,7 @@ vi.mock('@tauri-apps/api/event', () => ({
 }))
 vi.mock('../src/client/platform/desktop-platform', () => ({
   isDesktop: () => true,
+  isEmbedded: () => false,
   desktopPlatform: { close: async () => {}, setLocale: async () => {} },
 }))
 

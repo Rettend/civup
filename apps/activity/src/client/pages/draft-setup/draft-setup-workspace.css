@@ -330,6 +330,22 @@
   font-weight: 600;
 }
 
+.draft-setup-seat-profile,
+.draft-setup-player-profile {
+  color: inherit;
+  text-decoration: none;
+}
+
+.draft-setup-seat-profile:hover,
+.draft-setup-player-profile:hover {
+  text-decoration: underline;
+}
+
+.draft-setup-player-profile:focus-visible {
+  border-radius: 4px;
+  outline: 2px solid var(--accent);
+}
+
 .draft-setup-seat-line {
   display: flex;
   align-items: center;

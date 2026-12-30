@@ -1,6 +1,7 @@
 import type { FriendFilter, InboxFilter } from './social-state'
 import type { Friendship, InboxItem, NotificationEvent, PresenceVisibility, SocialPlayer } from '@civup/session'
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
+import { SkeletonRows } from '../components/stats/Figures'
 import { Button } from '../components/ui/Button'
 import { Dropdown } from '../components/ui/Dropdown'
 import { IconButton } from '../components/ui/IconButton'
@@ -349,8 +350,8 @@ export function FriendsPanel() {
           <SocialActionError keys={['search']} onRetry={() => void social.search(query().trim())} />
         </Show>
       </Show>
-      <Show when={social.pending().includes(`friends:${filter()}`)}>
-        <p role="status">{t('loading')}</p>
+      <Show when={!social.friends()[filter()].items.length && social.pending().includes(`friends:${filter()}`)}>
+        <SkeletonRows count={4} height={56} />
       </Show>
       <SocialActionError keys={[`friends:${filter()}`, 'controls', 'presence']} onRetry={reload} />
       <ul class="social-list">
@@ -480,8 +481,8 @@ export function InboxPanel(props: { onOpenMatch: (sessionId: string) => void }) 
         </IconButton>
       </div>
       <SocialActionError keys={[`inbox:${filter()}`, 'counts']} onRetry={refresh} />
-      <Show when={social.pending().includes(`inbox:${filter()}`)}>
-        <p role="status">{t('loading')}</p>
+      <Show when={!social.inbox()[filter()].items.length && social.pending().includes(`inbox:${filter()}`)}>
+        <SkeletonRows count={4} height={72} />
       </Show>
       <ul class="social-list">
         <For each={social.inbox()[filter()].items}>

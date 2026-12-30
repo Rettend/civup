@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { automaticArmyGroup } from './army.ts'
 
 const limits = Array.from({ length: 80 }, (_, i) => [i + 1, 120, 120, 300] as const)
-const row = (turn: number, militaryStrength?: number) => ({ turn, metrics: { militaryStrength } })
+const row = (turn: number, militaryStrength?: number, cities = 6) => ({ turn, metrics: { militaryStrength, cities } })
 test('teams choose at 45, duels at 60 and FFA stays manual', () => {
   const turns = [row(44, 300), row(45, 300)]
   expect(automaticArmyGroup('duo', turns.slice(0, 1), limits)).toBe('all')
@@ -17,26 +17,21 @@ test('only consecutive distinct turns confirm a change, including after a rewind
   expect(automaticArmyGroup('squad', rows, limits)).toBe('war')
   const confirmed = [...rows, row(51, 110)]
   expect(automaticArmyGroup('squad', confirmed, limits)).toBe('freesim')
-  expect(automaticArmyGroup('squad', [...confirmed, row(50, 220)], limits)).toBe('war')
-  expect(automaticArmyGroup('squad', [...confirmed, row(51, 220), row(52, 220)], limits)).toBe('all')
+  expect(automaticArmyGroup('squad', [...confirmed, row(50, 320)], limits)).toBe('war')
 })
-test('a 40% loss needs all fifteen preceding turns and a positive peak', () => {
-  const prior = Array.from({ length: 15 }, (_, i) => row(45 + i, i === 0 ? 200 : 110))
-  const choose = (rows: ReturnType<typeof row>[]) => automaticArmyGroup('duel', rows, limits)
-  expect(choose([...prior, row(60, 120)])).toBe('all')
-  expect(choose([...prior.slice(1), row(60, 120)])).toBe('freesim')
-  expect(choose([...prior, row(59), row(60, 120)])).toBe('freesim')
-  expect(choose([...prior.map(r => row(r.turn, 0)), row(60, 0)])).toBe('freesim')
+test('a lost city ends Freesim until the turn is replayed, but a big army still means War', () => {
+  const lost = [row(40, 90, 6), row(41, 90, 5), row(45, 90, 5), row(46, 90, 7)]
+  expect(automaticArmyGroup('squad', lost, limits)).toBe('all')
+  expect(automaticArmyGroup('squad', [...lost, row(47, 400, 7), row(48, 400, 7)], limits)).toBe('war')
+  expect(automaticArmyGroup('squad', [...lost, row(41, 90, 6), row(45, 90, 6)], limits)).toBe('freesim')
 })
-test('each turn uses its own limits and returns to All without separate cutoffs', () => {
+test('each turn uses its own cutoff and turns without one stay on All', () => {
   const rows = [row(45, 301), row(46, 301), row(47, 301)]
-  expect(
-    automaticArmyGroup('duo', rows, [
-      [45, 100, 100, 300],
-      [46, 100, 110, 310],
-      [47, 100, 120, 320],
-    ]),
-  ).toBe('all')
+  const own = [
+    [45, 100, 100, 300],
+    [46, 100, 110, 310],
+    [47, 100, 120, 320],
+  ] as const
+  expect(automaticArmyGroup('duo', rows, own)).toBe('freesim')
   expect(automaticArmyGroup('duo', rows, limits.slice(0, 46))).toBe('all')
-  expect(automaticArmyGroup('duo', rows, [...limits, [47, 100, 301, 301]])).toBe('all')
 })

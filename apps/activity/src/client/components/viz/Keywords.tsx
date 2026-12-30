@@ -37,7 +37,7 @@ export function KeywordPill(props: {
       <span>{props.label}</span>
     </span>
   )
-  if (props.onSelect)
+  if (props.onSelect) {
     return (
       <button
         type="button"
@@ -52,6 +52,7 @@ export function KeywordPill(props: {
         <span>{props.label}</span>
       </button>
     )
+  }
   return (
     <Show
       when={props.curve}
@@ -195,10 +196,23 @@ export function TurnTimeline(props: {
     const band = Math.abs(item.reference) * 0.075
     return item.turn < item.reference - band ? 'good' : item.turn > item.reference + band ? 'bad' : 'even'
   }
-  const tip = (item: TimelineItem) =>
-    item.reference != null
-      ? `${item.label} · T${item.turn} · ${props.legend?.typical ?? ''} T${item.reference}`
-      : `${item.label} · T${item.turn}`
+  const tip = (item: TimelineItem) => (
+    <span class="cu-tl-tip">
+      <strong>{item.label}</strong>
+      <span class="cu-tl-tip-turns">
+        <span class="cu-num" data-tone={tone(item)}>
+          <img src={civIconUrl(item.icon)} alt="" data-round={item.round || undefined} />T{item.turn}
+        </span>
+        <Show when={item.reference != null}>
+          <span>
+            <i class="cu-tl-ring" aria-hidden="true" />
+            <Show when={props.legend}>{legend => <>{legend().typical} </>}</Show>
+            <span class="cu-num">T{item.reference}</span>
+          </span>
+        </Show>
+      </span>
+    </span>
+  )
   return (
     <div
       ref={timeline}

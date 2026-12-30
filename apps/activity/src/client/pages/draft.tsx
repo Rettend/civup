@@ -161,7 +161,7 @@ export function DraftPage(props: DraftPageProps) {
             <Show when={props.presentation !== 'workspace'}>
               <div class="text-2xl text-accent font-bold mb-2">CivUp</div>
             </Show>
-            <div class="text-sm text-fg-muted">
+            <div class={props.presentation === 'workspace' ? 'sr-only' : 'text-sm text-fg-muted'}>
               {props.presentation === 'workspace' ? t('match_workspace_joining') : 'Joining draft room...'}
             </div>
           </div>
@@ -305,7 +305,7 @@ function JoiningDraftRoomScreen(props: { presentation?: 'activity' | 'workspace'
         <Show when={props.presentation !== 'workspace'}>
           <div class="text-2xl text-accent font-bold mb-2">CivUp</div>
         </Show>
-        <div class="text-sm text-fg-muted">
+        <div class={props.presentation === 'workspace' ? 'sr-only' : 'text-sm text-fg-muted'}>
           {props.presentation === 'workspace' ? t('match_workspace_joining') : 'Joining draft room...'}
         </div>
       </div>

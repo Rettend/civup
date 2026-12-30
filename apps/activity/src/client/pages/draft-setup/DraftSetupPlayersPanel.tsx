@@ -24,7 +24,7 @@ import { tagBadge } from '~/client/components/stats/badges'
 import { FormSquares, RecordText, Skeleton } from '~/client/components/stats/Figures'
 import { leaderInfo, winRate } from '~/client/components/stats/format'
 import { HoverPopover } from '~/client/components/stats/HoverPopover'
-import { LeaderPortrait } from '~/client/components/stats/Identity'
+import { LeaderPortrait, profileHref } from '~/client/components/stats/Identity'
 import { RankEmblem } from '~/client/components/stats/Rank'
 import { ScoutingRank } from '~/client/components/stats/Scouting'
 import { bodyZoom } from '~/client/components/ui/floating-position'
@@ -258,13 +258,11 @@ export function DraftSetupPlayersPanel(props: {
   const playerSlotMap = createMemo(() => {
     const map = new Map<string, number>()
     if (state().isTeamMode()) {
-      for (const team of state().teamIndices()) {
+      for (const team of state().teamIndices())
         for (const row of state().teamRows(team)) if (row.playerId) map.set(row.playerId, row.slot)
-      }
     } else {
-      for (const column of state().ffaColumns()) {
+      for (const column of state().ffaColumns())
         for (const row of column) if (row.playerId) map.set(row.playerId, row.slot)
-      }
     }
     return map
   })
@@ -885,7 +883,22 @@ function PlayerChip(props: {
         </span>
 
         <span class="text-sm flex-1 min-w-0">
-          <span class="draft-setup-seat-name block truncate">{props.row.name}</span>
+          <span class="draft-setup-seat-name block truncate">
+            <Show when={props.workspace && filled() && props.row.playerId} fallback={props.row.name}>
+              {playerId => (
+                <a
+                  class="draft-setup-seat-profile"
+                  href={profileHref(playerId())}
+                  tabindex={-1}
+                  draggable="false"
+                  // A tap shows the card, which has its own link.
+                  onClick={event => 'pointerType' in event && event.pointerType === 'touch' && event.preventDefault()}
+                >
+                  {props.row.name}
+                </a>
+              )}
+            </Show>
+          </span>
           <Show when={props.workspace && !props.row.empty}>
             <SeatLine
               view={scout()}
@@ -1041,7 +1054,13 @@ function PlayerCardHead(props: { row: PlayerRow; rankedRoles: RankedRoleOptionSn
       </div>
       <div class="flex-1 min-w-0">
         <div class={cn(props.fullName ? '[overflow-wrap:anywhere]' : 'truncate', 'text-sm font-semibold text-fg')}>
-          {props.row.name}
+          <Show when={props.fullName && props.row.playerId} fallback={props.row.name}>
+            {playerId => (
+              <a class="draft-setup-player-profile" href={profileHref(playerId())}>
+                {props.row.name}
+              </a>
+            )}
+          </Show>
         </div>
         <div class="mt-1 flex flex-wrap gap-1 max-h-[52px] content-start overflow-hidden">
           <Show when={props.row.balanceRating?.seasonNumber || role().label !== 'Unassigned'}>

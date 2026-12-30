@@ -3,6 +3,7 @@ import type { BenchmarkCohort, PaceMetrics } from './types.ts'
 export type ArmyGroup = 'all' | 'freesim' | 'war'
 export type ArmyThreshold = readonly [turn: number, seats: number, low: number, high: number]
 
+/** War with a big army, Freesim while every city is still held, otherwise All. */
 export function automaticArmyGroup(
   mode: BenchmarkCohort['mode'],
   rows: readonly { turn: number; metrics: PaceMetrics }[],
@@ -10,7 +11,7 @@ export function automaticArmyGroup(
 ): ArmyGroup {
   if (!mode || mode === 'ffa') return 'all'
   const start = mode === 'duel' ? 60 : 45
-  const cutoffs = new Map(thresholds.map(row => [row[0], row]))
+  const cutoffs = new Map(thresholds.map(row => [row[0], row[3]]))
   // A repeated turn replaces that turn and a reload discards its abandoned future.
   const history: (typeof rows)[number][] = []
   for (const row of rows) {
@@ -20,10 +21,16 @@ export function automaticArmyGroup(
 
   let selected: ArmyGroup = 'all'
   let pending: ArmyGroup | undefined
+  let cities = 0
+  let lostCity = false
   for (const [index, { turn, metrics }] of history.entries()) {
+    if (metrics.cities != null) {
+      lostCity ||= metrics.cities < cities
+      cities = metrics.cities
+    }
     if (turn < start) continue
-    const limits = cutoffs.get(turn)
-    if (!limits || limits[2] >= limits[3]) {
+    const high = cutoffs.get(turn)
+    if (high === undefined) {
       selected = 'all'
       pending = undefined
       continue
@@ -33,17 +40,7 @@ export function automaticArmyGroup(
       pending = undefined
       continue
     }
-    let next: ArmyGroup = 'all'
-    if (value >= limits[3]) {
-      next = 'war'
-    } else if (value <= limits[2]) {
-      const prior = history.slice(Math.max(0, index - 15), index)
-      const peak =
-        prior.length === 15 && prior[0]!.turn === turn - 15
-          ? Math.max(...prior.map(row => row.metrics.militaryStrength ?? NaN))
-          : NaN
-      next = peak > 0 && value <= peak * 0.6 ? 'all' : 'freesim'
-    }
+    const next: ArmyGroup = value >= high ? 'war' : lostCity ? 'all' : 'freesim'
     if (turn === start || (pending === next && history[index - 1]?.turn === turn - 1)) selected = next
     pending = next
   }

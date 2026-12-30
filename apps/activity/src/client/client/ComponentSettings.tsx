@@ -210,9 +210,6 @@ export function ComponentSettings() {
           {t(value().inspectionError ? 'component_completed_inspection_failed' : 'component_completed')}
         </p>
       </Show>
-      <Show when={busy()}>
-        <p role="status">{t('loading')}</p>
-      </Show>
       <GameFeedback />
       <GameConnectionSettings />
     </Show>

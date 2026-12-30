@@ -30,15 +30,13 @@ const request = vi.hoisted(() =>
         player: { playerId: '200', username: 'example', displayName: 'Example', avatarUrl: null },
         createdAt: 1,
         text: '<img src=x onerror="alert(1)">',
-        quickKey: null,
         deleted: false,
       },
       {
         id: 10,
         player: { playerId: '300', username: 'spectator', displayName: 'Spectator', avatarUrl: null },
         createdAt: 2,
-        text: null,
-        quickKey: 'two_minutes',
+        text: 'Two minutes',
         deleted: false,
       },
     ],
@@ -56,7 +54,7 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-test('chat displays persistent text as text, localizes quick messages, paginates history, and unsubscribes', async () => {
+test('chat displays persistent text as text, paginates history, and unsubscribes', async () => {
   chooseLanguage('en')
   flush()
   const view = render(() => (
@@ -69,9 +67,6 @@ test('chat displays persistent text as text, localizes quick messages, paginates
   fireEvent.click(screen.getByRole('button', { name: 'Older messages' }))
   flush()
   await waitFor(() => expect(request.mock.calls.some(([path]) => path.includes('before=8'))).toBe(true))
-  await chooseLanguage('de')
-  flush()
-  expect(screen.getByText('Zwei Minuten', { selector: 'p' })).toBeTruthy()
   const signals = request.mock.calls.map(([, init]) => (init as { signal?: AbortSignal })?.signal).filter(Boolean)
   view.unmount()
   expect(bridge.cleanup).toHaveBeenCalledOnce()
@@ -82,7 +77,7 @@ test('chat sends only public messages through the existing selected-session brid
   chooseLanguage('en')
   flush()
   render(() => <MatchChat sessionId="room-1" playerId="100" hostId="100" participantIds={['100', '200']} />)
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Two minutes' }).hasAttribute('disabled')).toBe(false))
+  await waitFor(() => expect(screen.getByText('Example')).toBeTruthy())
   const field = screen.getByLabelText('Message') as HTMLTextAreaElement
   fireEvent.input(field, { target: { value: 'Public hello' } })
   flush()
@@ -116,7 +111,7 @@ test('participant moderation excludes fellow players and the host, while unknown
 test('changing verified identity disposes the old subscription and never carries an unconfirmed write into the new account', async () => {
   const [playerId, setPlayerId] = createSignal('100')
   render(() => <MatchChat sessionId="room-1" playerId={playerId()} hostId="900" participantIds={['100', '200']} />)
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Two minutes' }).hasAttribute('disabled')).toBe(false))
+  await waitFor(() => expect(screen.getByText('Example')).toBeTruthy())
   const field = screen.getByLabelText('Message') as HTMLTextAreaElement
   fireEvent.input(field, { target: { value: 'Old account draft' } })
   flush()
@@ -135,7 +130,7 @@ test('changing verified identity disposes the old subscription and never carries
 
 test('chat shows characters only near its byte limit and refuses oversized multibyte messages', async () => {
   render(() => <MatchChat sessionId="room-1" playerId="100" hostId="100" participantIds={['100', '200']} />)
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Two minutes' }).hasAttribute('disabled')).toBe(false))
+  await waitFor(() => expect(screen.getByText('Example')).toBeTruthy())
   const field = screen.getByLabelText('Message') as HTMLTextAreaElement
   expect(screen.queryByText(/characters$/)).toBeNull()
   fireEvent.input(field, { target: { value: '界'.repeat(140) } })

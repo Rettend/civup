@@ -10,7 +10,7 @@ export interface CohortLineProps {
   rankLabel?: string
   games: number
   mode?: string
-  /** Read out in place of the pictures, such as "Gitarja · Squad · 16 games". */
+  /** Read out in place of the pictures, such as "Gitarja, Squad, 16 games". */
   label?: string
 }
 

@@ -145,7 +145,9 @@ export function LeaderGuidePanel(
       CARD_METRICS,
       DEFAULT_TURN,
     )
-    return own && own.n >= MIN_COHORT ? own : pickCohort(all, query, CARD_METRICS, DEFAULT_TURN)
+    return own && own.n >= MIN_COHORT
+      ? own
+      : pickCohort(all, { ...query, leader: ALL_LEADERS }, CARD_METRICS, DEFAULT_TURN)
   })
   const targets = createMemo(() =>
     CARD_METRICS.flatMap(metric => {
@@ -290,7 +292,7 @@ function Figures(props: { figures: LeaderFigures; mode: BenchmarkMode | null }) 
 function GuideCohort(props: { entry: LeaderGuideEntry }) {
   const all = () => props.entry.leader === ALL_LEADERS
   const mode = () => (props.entry.mode ? formatLeaderboardModeLabel(props.entry.mode) : t('all_modes'))
-  const text = () => (all() ? `${t('pace_all_leaders')} · ${mode()}` : mode())
+  const text = () => (all() ? `${t('pace_all_leaders')}, ${mode()}` : mode())
   return (
     <CohortChip
       leaderId={all() ? null : leaderIdForType(props.entry.leader)}
@@ -300,7 +302,7 @@ function GuideCohort(props: { entry: LeaderGuideEntry }) {
         all() ? t('pace_all_leaders') : leaderNameForType(props.entry.leader),
         mode(),
         t('pace_games', { count: String(props.entry.games) }),
-      ].join(' · ')}
+      ].join(', ')}
     />
   )
 }

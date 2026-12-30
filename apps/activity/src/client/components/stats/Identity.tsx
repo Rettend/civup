@@ -101,10 +101,12 @@ export function PlayerName(props: {
   strong?: boolean
   query?: string
   class?: string
+  /** Opens the hover card to the right, so the names below stay free. */
+  cardBeside?: boolean
 }) {
   return (
     <span class={['cu-player', props.class]} data-strong={props.strong || undefined}>
-      <PlayerHoverCard player={props.player}>
+      <PlayerHoverCard player={props.player} beside={props.cardBeside}>
         <A class="cu-player-link" href={profileHref(props.player.playerId, undefined, props.query)}>
           <Show when={props.avatar !== false}>
             <PlayerAvatar player={props.player} size={props.avatar || 20} />
@@ -124,7 +126,7 @@ export function PlayerName(props: {
  * demand (`requestSummary`) always gets the wrapper, so the pointer or focus can start the load; the card
  * opens once the facts are there.
  */
-export function PlayerHoverCard(props: { player: PlayerIdentity; children: JSX.Element }) {
+export function PlayerHoverCard(props: { player: PlayerIdentity; beside?: boolean; children: JSX.Element }) {
   const data = useStatsData()
   const summary = () => data.summary?.(props.player.playerId) ?? null
   const available = () => !!data.requestSummary || !!summary()
@@ -133,6 +135,7 @@ export function PlayerHoverCard(props: { player: PlayerIdentity; children: JSX.E
       <HoverCard
         summary={summary()}
         player={props.player}
+        beside={props.beside}
         onIntent={() => data.requestSummary?.(props.player.playerId)}
       >
         {props.children}
@@ -144,6 +147,7 @@ export function PlayerHoverCard(props: { player: PlayerIdentity; children: JSX.E
 function HoverCard(props: {
   player: PlayerIdentity
   summary: PlayerSummary | null
+  beside?: boolean
   onIntent: () => void
   children: JSX.Element
 }) {
@@ -151,6 +155,8 @@ function HoverCard(props: {
     <HoverPopover
       enabled={!!props.summary}
       onIntent={props.onIntent}
+      side={props.beside ? 'right' : undefined}
+      beside={props.beside}
       content={() => (
         <Show when={props.summary}>{summary => <HoverCardBody player={props.player} summary={summary()} />}</Show>
       )}

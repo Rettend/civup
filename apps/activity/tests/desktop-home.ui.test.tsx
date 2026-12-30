@@ -196,6 +196,24 @@ test('a selected spectator match is not presented as the player’s current lobb
   expect(screen.queryByRole('link', { name: /Return to match/ })).toBeNull()
 })
 
+test('Lobbies holds the space of its cards until the first list arrives', async () => {
+  state.matches.isMember.mockReturnValue(false)
+  state.matches.selected.mockReturnValue(null)
+  state.matches.page.mockReturnValue({ sessions: [], nextCursor: null })
+  const [discovered, setDiscovered] = createSignal(false)
+  state.matches.discovered.mockImplementation(discovered)
+  window.history.replaceState(null, '', '/overview')
+  const Router = createRouter({ routes: [{ path: '/overview', component: OverviewPage }] })
+  const view = render(() => <Router />)
+  expect(screen.getByRole('status', { name: 'Loading…' })).toBeTruthy()
+  expect(screen.queryByText(/Loading/)).toBeNull()
+  expect(view.container.querySelectorAll('.lobbies-grid .lobby-card')).toHaveLength(3)
+  setDiscovered(true)
+  flush()
+  expect(screen.getByText('Open lobbies will show up here.')).toBeTruthy()
+  expect(screen.queryByRole('status')).toBeNull()
+})
+
 test('overview keeps one heading and the existing selection while its compact controls create the chosen real lobby type', async () => {
   state.matches.create.mockResolvedValue({ sessionId: 'created-lobby', isCurrent: () => true })
   window.history.replaceState(null, '', '/overview')
@@ -308,7 +326,7 @@ test.each([
 })
 
 test.each([
-  { name: 'before the first read', discovered: false, failed: false, says: 'Loading…', gold: false },
+  { name: 'before the first read', discovered: false, failed: false, says: null, gold: false },
   { name: 'after a failed read', discovered: false, failed: true, says: 'Could not load open lobbies.', gold: false },
   {
     name: 'with no open lobbies',
@@ -326,7 +344,9 @@ test.each([
   window.history.replaceState(null, '', '/')
   const Router = createRouter({ routes: [{ path: '/', component: HomePage }] })
   render(() => <Router />)
-  const panel = within((await screen.findByText(says)).closest('section')!)
+  const shown = says ? await screen.findByText(says) : await screen.findByRole('heading', { name: 'Open lobbies' })
+  const panel = within(shown.closest('section')!)
+  expect(panel.queryByRole('status', { name: 'Loading…' }) !== null).toBe(says === null)
   expect(panel.getByRole('link', { name: 'Create lobby' }).className === buttonClass('primary', 'sm')).toBe(gold)
   expect(screen.queryByText('Open lobbies will show up here.') !== null).toBe(gold)
   if (!failed) return expect(panel.queryByRole('button', { name: 'Try again' })).toBeNull()

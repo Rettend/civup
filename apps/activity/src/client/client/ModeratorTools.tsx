@@ -1,7 +1,7 @@
 import type { MatchChangeHistory } from './match-changes'
 import { createEffect, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import { ApiError } from '@civup/utils'
-import { Panel } from '../components/stats/Figures'
+import { Panel, SkeletonRows } from '../components/stats/Figures'
 import { Button } from '../components/ui/Button'
 import { Switch } from '../components/ui/Switch'
 import { activityApiGet, activityApiPost } from '../lib/activity-request'
@@ -262,8 +262,8 @@ export default function ModeratorTools() {
     <Show when={account()} fallback={<MatchSignIn />}>
       <div class="cu-page moderator-tools">
         <h1>{t('moderator_tools')}</h1>
-        <Show when={loading()}>
-          <p role="status">{t('loading')}</p>
+        <Show when={loading() && !allowed()}>
+          <SkeletonRows count={3} height={160} />
         </Show>
         <Show when={failed()}>
           <p role="alert">{t('moderation_failed')}</p>

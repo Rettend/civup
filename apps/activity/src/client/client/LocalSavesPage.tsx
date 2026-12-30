@@ -3,6 +3,7 @@ import type { PublicMatch } from './public-data'
 import { useNavigate } from '@solidjs/router'
 import { invoke } from '@tauri-apps/api/core'
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
+import { SkeletonRows } from '../components/stats/Figures'
 import { matchTime } from '../components/stats/format'
 import { Button, buttonClass } from '../components/ui/Button'
 import { Dialog } from '../components/ui/Dialog'
@@ -225,13 +226,10 @@ function DesktopSaves(props: { externalGameHref?: (gameId: string) => string }) 
           <span class="i-ph-gear" aria-hidden="true" />
         </IconButton>
       </header>
-      <Show when={companionState()?.adding}>
-        <p role="status">{t('local_game_reading')}</p>
-      </Show>
       <Show
         when={companionState()}
         fallback={
-          <Show when={companionError()} fallback={<p class="client-muted">{t('loading')}</p>}>
+          <Show when={companionError()}>
             <StatusFailed />
           </Show>
         }
@@ -246,9 +244,6 @@ function DesktopSaves(props: { externalGameHref?: (gameId: string) => string }) 
             </Show>
             <Show when={!(full() && state().error?.code === 'storage_full') && state().error}>
               {error => <p role="alert">{companionText(error().code)}</p>}
-            </Show>
-            <Show when={saved.list()?.reading}>
-              <p role="status">{t('recording_checking_saves')}</p>
             </Show>
             <Show when={state().issues.some(issue => issue !== 'StorageFull')}>
               <p role="status">{t('recording_gaps')}</p>
@@ -298,15 +293,25 @@ function DesktopSaves(props: { externalGameHref?: (gameId: string) => string }) 
           </Button>
         </div>
       </Show>
-      <Show when={saved.list()}>
+      <Show
+        when={saved.list()}
+        fallback={
+          <Show when={!saved.failed() && (companionState() || !companionError())}>
+            <SkeletonRows count={5} height={88} />
+          </Show>
+        }
+      >
         {list => (
           <>
+            <Show when={companionState()?.adding}>
+              <SkeletonRows count={1} height={88} />
+            </Show>
             <div class="cu-match-list client-saves-list">
               <For
                 each={list().games}
                 keyed={game => game.id}
                 fallback={
-                  <Show when={!list().reading}>
+                  <Show when={!list().reading} fallback={<SkeletonRows count={5} height={88} />}>
                     <p class="client-saves-empty">{t('saves_empty')}</p>
                   </Show>
                 }
@@ -357,7 +362,7 @@ function DesktopSaves(props: { externalGameHref?: (gameId: string) => string }) 
           <p role="alert">{t('saves_turns_failed')}</p>
         </Show>
         <Show when={turns() && !turns()!.rows && !turns()!.failed}>
-          <p role="status">{t('loading')}</p>
+          <SkeletonRows count={6} height={28} />
         </Show>
         <Show when={turns()?.tried && companionError()}>{code => <p role="alert">{companionText(code())}</p>}</Show>
         <ul class="client-saves-turns">

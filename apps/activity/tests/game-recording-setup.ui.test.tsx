@@ -26,7 +26,7 @@ const props = (): GameRecordingSetupProps => ({
 async function selectSlot(user: ReturnType<typeof userEvent.setup>, control: HTMLElement, slot: string) {
   vi.spyOn(control, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 20, 220, 34))
   await user.click(control)
-  await user.click(await screen.findByRole('option', { name: new RegExp(`^Game slot ${slot}(?: ·|$)`) }))
+  await user.click(await screen.findByRole('option', { name: new RegExp(`^Game slot ${slot}(?:,|$)`) }))
 }
 let value: GameRecordingSetupProps
 let confirmed: boolean
@@ -92,7 +92,7 @@ test('host explicitly chooses actual game slots, not lobby order; hints do not s
   expect(screen.getByRole('button', { name: 'Confirm players' }).matches(':disabled')).toBe(true)
   vi.spyOn(alex, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 20, 220, 34))
   await user.click(alex)
-  await user.click(await screen.findByRole('option', { name: 'Game slot 4 · Leader Four · Game team 6 · Human' }))
+  await user.click(await screen.findByRole('option', { name: 'Game slot 4, Leader Four, Game team 6, Human' }))
   await selectSlot(user, blair, '4')
   expect(screen.getByRole('button', { name: 'Confirm players' }).matches(':disabled')).toBe(true)
   await selectSlot(user, blair, '61')

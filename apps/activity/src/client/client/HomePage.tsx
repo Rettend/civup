@@ -118,9 +118,7 @@ export default function HomePage() {
       current={current()}
       lobbies={matches.page().sessions.map(session => homeSession(session, playerId()))}
       moreLobbies={!!matches.page().nextCursor}
-      lobbiesStatus={
-        matches.discoveryFailed() ? 'failed' : matches.discovering() || !matches.discovered() ? 'loading' : 'ready'
-      }
+      lobbiesStatus={matches.discoveryFailed() ? 'failed' : !matches.discovered() ? 'loading' : 'ready'}
       onRetryLobbies={() => void matches.discover()}
       recent={recent}
       profile={playerId() ? profile() : null}
@@ -210,9 +208,9 @@ function HomeNow(props: HomeViewProps) {
             fallback={
               <Switch fallback={<p class="cu-home-empty">{t('home_no_lobbies')}</p>}>
                 <Match when={status() === 'loading'}>
-                  <p class="cu-home-empty" role="status">
-                    {t('loading')}
-                  </p>
+                  <div class="cu-home-lobbies-loading">
+                    <SkeletonRows count={1} height={36} />
+                  </div>
                 </Match>
                 <Match when={status() === 'failed'}>
                   <div class="cu-home-empty cu-home-failed" role="alert">
