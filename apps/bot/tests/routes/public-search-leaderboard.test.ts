@@ -8,6 +8,7 @@ import { expect, test } from 'bun:test'
 import { eq } from 'drizzle-orm'
 import { Hono } from 'hono'
 import {
+  createDb,
   matches,
   matchParticipants,
   playerRatings,
@@ -17,7 +18,6 @@ import {
   seasonStandingSnapshots,
   socialProfiles,
 } from '@civup/db'
-import { createDb } from '@civup/db'
 import { getLeaderboardMinGames, OVERALL_RANK_POLICY_VERSION, PUBLIC_RATING_BANDS } from '@civup/rating'
 import { registerPublicStatisticsRoutes } from '../../src/routes/public-statistics.ts'
 import {

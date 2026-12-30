@@ -259,7 +259,10 @@ export function buildPlayerCardDescription(
   if (rankProfile?.overallRoleId) parts.push(`<@&${rankProfile.overallRoleId}>`)
   else if (rankProfile?.overallLabel) parts.push(rankProfile.overallLabel)
   if (rankProfile?.overallRating != null && Number.isFinite(rankProfile.overallRating) && parts.length > 1)
-    parts[1] = formatRankRating(parts[1], `${formatPublicRankRating(rankProfile.overallRating, rankProfile.overallTier)} RP`)
+    parts[1] = formatRankRating(
+      parts[1],
+      `${formatPublicRankRating(rankProfile.overallRating, rankProfile.overallTier)} RP`,
+    )
 
   if (requestedModeLabel) parts.push(requestedModeLabel)
   return parts.join(' - ')

@@ -32,6 +32,7 @@ export interface Env {
     ACCOUNT_APP_ONLY?: string
     /** Only 'false' enables app uploads. */
     APP_UPLOADS_DISABLED?: string
+    APP_GAME_DETAILS_ENABLED?: string
     DISCORD_CLIENT_SECRET?: string
     DISCORD_CLIENT_ID?: string
   }

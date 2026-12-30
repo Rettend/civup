@@ -10,6 +10,7 @@ import { registerGameArchivePublicCors, registerGameArchiveRoutes } from './game
 import { registerLobbyRoutes } from './lobby/index.ts'
 import { registerMatchChangeRoutes } from './match-changes.ts'
 import { registerMatchVoiceAdminRoutes } from './match-voice-admin.ts'
+import { registerMatchVoteRoutes } from './match-votes.ts'
 import { registerMatchRoutes } from './match.ts'
 import { registerPublicStatisticsRoutes } from './public-statistics.ts'
 import { registerSessionRoutes } from './sessions.ts'
@@ -31,6 +32,7 @@ export function registerApiRoutes(app: Hono<Env>) {
   registerLobbyRoutes(app)
   registerSessionRoutes(app)
   registerMatchRoutes(app)
+  registerMatchVoteRoutes(app)
   registerMatchChangeRoutes(app)
   registerTrophyRoutes(app)
   registerAutomaticResultRoutes(app)

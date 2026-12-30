@@ -44,6 +44,7 @@ export interface CivReplayMapTileSnapshot {
   found: number
   cityId: number | null
   cityToken: number | null
+  owner?: number | null
   ownershipToken: number | null
   districtId: number | null
   districtToken: number | null
@@ -125,6 +126,7 @@ function parseTile(
 
   let cityId: number | null = null
   let cityToken: number | null = null
+  let owner: number | null = null
   let ownershipToken: number | null = null
   let districtId: number | null = null
   let districtToken: number | null = null
@@ -137,7 +139,8 @@ function parseTile(
     const ownershipTokenRaw = reader.readU32()
     const district = reader.readU16()
     const districtTokenRaw = reader.readU16()
-    reader.readU8()
+    const slot = reader.readU8()
+    owner = slot === 255 ? null : slot
     const wonderRaw = reader.readU32()
 
     cityId = city !== 0xffff ? city : null
@@ -169,6 +172,7 @@ function parseTile(
     found,
     cityId,
     cityToken,
+    owner,
     ownershipToken,
     districtId,
     districtToken,

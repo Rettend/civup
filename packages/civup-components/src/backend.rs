@@ -9,10 +9,16 @@ pub(crate) trait Backend: Send + Sync {
         game: &Path,
         package: &Path,
         policy: managed::OriginalPolicy,
+        allowed: &mut dyn FnMut() -> bool,
     ) -> std::result::Result<(), managed::Error>;
     fn remove(&self, game: &Path) -> std::result::Result<(), managed::Error>;
     fn recover(&self, game: &Path) -> std::result::Result<(), managed::Error>;
     fn fetch_manifest(&self, work: &Path) -> std::result::Result<release::Manifest, String>;
+    fn fetch_version(
+        &self,
+        version: &str,
+        work: &Path,
+    ) -> std::result::Result<release::Manifest, String>;
     fn verify_manifest(&self, work: &Path) -> std::result::Result<release::Manifest, String>;
     fn fetch_files(
         &self,
@@ -30,8 +36,9 @@ impl Backend for Native {
         game: &Path,
         package: &Path,
         policy: managed::OriginalPolicy,
+        allowed: &mut dyn FnMut() -> bool,
     ) -> std::result::Result<(), managed::Error> {
-        managed::install(game, package, policy).map(drop)
+        managed::install_if(game, package, policy, allowed).map(drop)
     }
     fn remove(&self, game: &Path) -> std::result::Result<(), managed::Error> {
         managed::remove(game)
@@ -42,6 +49,14 @@ impl Backend for Native {
     fn fetch_manifest(&self, work: &Path) -> std::result::Result<release::Manifest, String> {
         check_transport()?;
         release::fetch_manifest(work)
+    }
+    fn fetch_version(
+        &self,
+        version: &str,
+        work: &Path,
+    ) -> std::result::Result<release::Manifest, String> {
+        check_transport()?;
+        release::fetch_version(version, work)
     }
     fn verify_manifest(&self, work: &Path) -> std::result::Result<release::Manifest, String> {
         release::verify_manifest(work)

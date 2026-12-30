@@ -15,6 +15,7 @@ import {
 } from '@civup/db'
 import { PUBLIC_RATING_BANDS, rankDivisionSuffix } from '@civup/rating'
 import { playerDecayEmbed } from '../../src/embeds/decay.ts'
+import { divisionRankContinuation } from '../../src/services/ranked/division-projection.ts'
 import {
   activateDivisionRanks,
   calculateDueDivisionRanks,
@@ -25,7 +26,6 @@ import {
   scopeDivisionMemberships,
   stageDivisionRanks,
 } from '../../src/services/ranked/division-rank-runtime.ts'
-import { divisionRankContinuation } from '../../src/services/ranked/division-projection.ts'
 import { currentRankAssignmentsKey } from '../../src/services/ranked/role-sync.ts'
 import { RANKED_ROLE_CONFIG_KEY_PREFIX } from '../../src/services/ranked/roles.ts'
 import { endRankedSeason, finalizeRankedSeason } from '../../src/services/season/lifecycle.ts'
@@ -275,9 +275,19 @@ test('division ranks stay quiet between seasons and are measured again once the 
 
     // Between seasons nothing is calculated, delivered or reported as blocked.
     const ended = (await getDivisionRankPolicy(f.db, 'guild'))!
-    expect(await divisionRankContinuation(f.db, 'guild', 6000)).toEqual({ ready: false, nextAlarmAt: null, blocked: null })
-    expect(await maintainDivisionRanks(f.db, f.kv, 'token', ended, 6000)).toMatchObject({ calculated: 0, attempted: 0, blocked: null })
-    expect(f.sqlite.query('SELECT count(*) AS n FROM division_rank_states WHERE source_revision = 3').get()).toEqual({ n: 3 })
+    expect(await divisionRankContinuation(f.db, 'guild', 6000)).toEqual({
+      ready: false,
+      nextAlarmAt: null,
+      blocked: null,
+    })
+    expect(await maintainDivisionRanks(f.db, f.kv, 'token', ended, 6000)).toMatchObject({
+      calculated: 0,
+      attempted: 0,
+      blocked: null,
+    })
+    expect(f.sqlite.query('SELECT count(*) AS n FROM division_rank_states WHERE source_revision = 3').get()).toEqual({
+      n: 3,
+    })
 
     const deadline = 5000 + SEASON_REPORTING_WINDOW_MS
     await finalizeRankedSeason(f.db, { now: deadline })
@@ -287,7 +297,9 @@ test('division ranks stay quiet between seasons and are measured again once the 
     expect(rebound.seasonId).toBe('s3')
     expect(rebound.phase).toBe('active')
     const states = await f.db.select().from(divisionRankStates)
-    expect(states.every(row => row.resultJson === null && row.sourceRevision === -1 && row.nextCheckAt === 0)).toBe(true)
+    expect(states.every(row => row.resultJson === null && row.sourceRevision === -1 && row.nextCheckAt === 0)).toBe(
+      true,
+    )
     // Every player with a rating is covered, and the roles they hold now are kept until they are measured again.
     expect(states).toHaveLength(8)
     expect(states.find(row => row.playerId === 'p0')!.appliedRoleId).toBe('role-a')

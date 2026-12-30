@@ -3,10 +3,10 @@ import type { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { botCronSchedules } from '../../../../config/cloudflare-targets.ts'
 import * as cron from '../../src/cron/cleanup.ts'
-import { factory } from '../../src/setup.ts'
-import { createSqliteD1Database } from '../helpers/d1.ts'
 import { endRankedSeason } from '../../src/services/season/lifecycle.ts'
 import { SEASON_REPORTING_WINDOW_MS } from '../../src/services/season/policy.ts'
+import { factory } from '../../src/setup.ts'
+import { createSqliteD1Database } from '../helpers/d1.ts'
 import { createRankedSeasonFixture } from '../helpers/ranked-season.ts'
 import { createTestDatabase, createTestKv } from '../helpers/test-env.ts'
 
@@ -16,9 +16,7 @@ afterEach(() => {
   for (const database of databases.splice(0)) database.close()
 })
 
-async function createHarness(
-  options: { cleanupFails?: boolean; rolesFail?: boolean; sqlite?: Database } = {},
-) {
+async function createHarness(options: { cleanupFails?: boolean; rolesFail?: boolean; sqlite?: Database } = {}) {
   const sqlite = options.sqlite ?? (await createTestDatabase()).sqlite
   databases.push(sqlite)
   const db = createSqliteD1Database(sqlite)
@@ -197,7 +195,11 @@ describe('hourly maintenance cron', () => {
       expect(finalizedAt()).toBe(deadline)
       expect(snapshots()).toBe(1)
       expect(
-        (harness.sqlite.query("SELECT count(*) AS n FROM season_peak_mode_ranks WHERE season_id = 's2'").get() as { n: number }).n,
+        (
+          harness.sqlite.query("SELECT count(*) AS n FROM season_peak_mode_ranks WHERE season_id = 's2'").get() as {
+            n: number
+          }
+        ).n,
       ).toBeGreaterThan(0)
     } finally {
       clock.mockRestore()

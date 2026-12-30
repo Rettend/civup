@@ -50,7 +50,8 @@ export async function getSeasonConfirmation(kv: KVNamespace, token: string): Pro
         ? parsed.seasonNumber
         : null,
     startsAt: typeof parsed.startsAt === 'number' && Number.isFinite(parsed.startsAt) ? parsed.startsAt : null,
-    resetFactor: typeof parsed.resetFactor === 'number' && Number.isFinite(parsed.resetFactor) ? parsed.resetFactor : null,
+    resetFactor:
+      typeof parsed.resetFactor === 'number' && Number.isFinite(parsed.resetFactor) ? parsed.resetFactor : null,
   }
 }
 

@@ -21,11 +21,7 @@ import {
 } from '@civup/db'
 import { allLeaderIds } from '@civup/game'
 import { backfillCivLeaderboardStatsFromHistory } from '../../src/services/leaderboard/civ-snapshot.ts'
-import {
-  cancelMatchByModerator,
-  reportMatch,
-  resolveMatchByModerator,
-} from '../../src/services/match/index.ts'
+import { cancelMatchByModerator, reportMatch, resolveMatchByModerator } from '../../src/services/match/index.ts'
 import {
   renderTournamentLeaderboardPng,
   renderTournamentLeaderboardSvg,

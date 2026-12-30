@@ -2,7 +2,6 @@ import { Database } from 'bun:sqlite'
 import { describe, expect, test } from 'bun:test'
 import { applyMigrationFiles, migrationFiles, migrationsBefore } from '../helpers/migrations.ts'
 
-
 function seed(sqlite: Database, policy?: string) {
   sqlite.run("insert into seasons(id, name, starts_at, season_number) values ('s1', 'Test season', 0, 1)")
   sqlite.run("insert into players(id, display_name, created_at) values ('p', 'p', 0)")
@@ -52,7 +51,10 @@ describe('season rating policy migration', () => {
   test('configurations only switch from rp-v3 to rp-v4 and seeds only change after the switch', async () => {
     const sqlite = new Database(':memory:')
     try {
-      await applyMigrationFiles(sqlite, (await migrationFiles()).filter(name => name < '0052'))
+      await applyMigrationFiles(
+        sqlite,
+        (await migrationFiles()).filter(name => name < '0052'),
+      )
       seed(sqlite, 'rp-v3')
       expect(() => sqlite.run('update public_rating_seeds set rating = 800')).toThrow('immutable')
       expect(() => sqlite.run("update season_rating_configurations set formula_version = 'x'")).toThrow('immutable')

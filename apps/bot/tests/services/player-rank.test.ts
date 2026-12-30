@@ -192,9 +192,7 @@ describe('player rank views', () => {
       '<@&top-role> +100 RP',
       'Rank: #3',
     ])
-    expect(formatModeStats(summary, { ...rating, publicRating: 1500 }, 'duel', stats)).toStartWith(
-      '<@&top-role> +0 RP',
-    )
+    expect(formatModeStats(summary, { ...rating, publicRating: 1500 }, 'duel', stats)).toStartWith('<@&top-role> +0 RP')
     expect(formatModeStats(summary, { ...rating, publicRating: 1599.5 }, 'duel', stats)).toStartWith(
       '<@&top-role> +100 RP',
     )

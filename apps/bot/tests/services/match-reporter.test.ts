@@ -4,10 +4,7 @@ import { matches, matchParticipants, playerRatingEvents, players } from '@civup/
 import { allLeaderIds } from '@civup/game'
 import { getReporterIdentityFromDraftData } from '../../src/services/match/draft-data.ts'
 import { reportMatch } from '../../src/services/match/report.ts'
-import {
-  getSessionRecord,
-  runSessionDraftLifecycleCommand,
-} from '../../src/session-runtime/session-do-client.ts'
+import { getSessionRecord, runSessionDraftLifecycleCommand } from '../../src/session-runtime/session-do-client.ts'
 import {
   createLobby,
   getLobbyById,
@@ -33,7 +30,6 @@ describe('match reporter identity', () => {
     const kv = createTestKv()
 
     try {
-
       await insertRunningRpSeason(db)
       await db.insert(players).values([
         {
@@ -130,7 +126,6 @@ describe('match reporter identity', () => {
     const kv = createTestKv()
 
     try {
-
       await insertRunningRpSeason(db)
       await db.insert(players).values([
         { id: 'p1', displayName: 'Player One', avatarUrl: null, createdAt: 1 },
@@ -192,7 +187,6 @@ describe('match reporter identity', () => {
     const kv = createTestKv()
 
     try {
-
       await insertRunningRpSeason(db)
       await db.insert(players).values([
         { id: 'p1', displayName: 'Player One', avatarUrl: null, createdAt: 1 },
@@ -243,10 +237,14 @@ describe('match reporter identity', () => {
         },
       )
 
-      expect(result).toEqual({ error: 'Ratings are saved, but the match is not closed yet. Report the result again to finish.' })
+      expect(result).toEqual({
+        error: 'Ratings are saved, but the match is not closed yet. Report the result again to finish.',
+      })
       expect((await getSessionRecord(runtime.sessionNamespace, lobby.id))?.phase).toBe('active')
       const participants = await db.select().from(matchParticipants).where(eq(matchParticipants.matchId, lobby.id))
-      expect(participants.map(participant => participant.civId).sort()).toEqual([allLeaderIds[0], allLeaderIds[1]].sort())
+      expect(participants.map(participant => participant.civId).sort()).toEqual(
+        [allLeaderIds[0], allLeaderIds[1]].sort(),
+      )
       const events = await db.select().from(playerRatingEvents)
       expect(events).toHaveLength(4)
 
@@ -269,7 +267,6 @@ describe('match reporter identity', () => {
     const kv = createTestKv()
 
     try {
-
       await insertRunningRpSeason(db)
       await db.insert(players).values([
         { id: 'p1', displayName: 'Player One', avatarUrl: null, createdAt: 1 },
@@ -353,7 +350,6 @@ describe('match reporter identity', () => {
     const kv = createTestKv()
 
     try {
-
       await insertRunningRpSeason(db)
       await db.insert(players).values([
         { id: 'p1', displayName: 'Player One', avatarUrl: null, createdAt: 1 },
@@ -434,7 +430,6 @@ describe('match reporter identity', () => {
     const leaderTwo = allLeaderIds[1]!
 
     try {
-
       await insertRunningRpSeason(db)
       await db.insert(players).values([
         { id: 'p1', displayName: 'Player One', avatarUrl: null, createdAt: 1 },
@@ -522,7 +517,6 @@ describe('match reporter identity', () => {
     const kv = createTestKv()
 
     try {
-
       await insertRunningRpSeason(db)
       await db.insert(players).values([
         { id: 'p1', displayName: 'Player One', avatarUrl: null, createdAt: 1 },

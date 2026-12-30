@@ -25,7 +25,7 @@ import {
   referenceCohort,
   settledTurns,
 } from './pace/index.ts'
-export { DISTRICT_TIMINGS, districtFamily } from './pace/districts.ts'
+export { DISCOUNT_FAMILIES, DISTRICT_TIMINGS, districtFamily, districtUnlock, unlockLeadsTo } from './pace/districts.ts'
 
 /** Players' gold is after upkeep and only CivGG's benchmarks are too, so gold from any other source is left out. */
 export function comparableBenchmarks(benchmarks: readonly Benchmark[]) {
@@ -120,10 +120,11 @@ export function paceValues(
   if (basis === 'log' && metric !== 'gold')
     return player.log.map(row => ({ turn: row.turn, value: row.metrics[metric] ?? null }))
   const column = PACE_CHARTS.find(entry => entry.metric === metric)!.save
-  return turns.map(point => ({
-    turn: point.turn,
-    value: point.coverage === 'observed' || point.coverage === 'partial' ? (point.values[column] ?? null) : null,
-  }))
+  const fallback = new Map(metric === 'gold' ? [] : player.log.map(row => [row.turn, row.metrics[metric]] as const))
+  return turns.map(point => {
+    const saved = point.coverage === 'observed' || point.coverage === 'partial' ? point.values[column] : null
+    return { turn: point.turn, value: saved ?? fallback.get(point.turn) ?? null }
+  })
 }
 
 export function valueAtTurn(points: readonly { turn: number; value: number | null }[], turn: number) {
@@ -165,7 +166,24 @@ export function paceTarget(
   }
 }
 
-/** Sources that have any series this player can be compared with, with the same speed and definition. */
+// CivGG's turn T is the result of that turn, recorded in the T+1 save. Timing references already use save turns.
+function reviewBenchmarks(benchmarks: readonly Benchmark[]) {
+  return comparableBenchmarks(benchmarks).map(b =>
+    b.cohort.source === 'civgg' && !b.cohort.basis && isTeamMode(b.cohort.mode)
+      ? {
+          ...b,
+          cohort: { ...b.cohort, basis: 'save' as const },
+          points: b.points.map(point => ({ ...point, turn: point.turn + 1 })),
+        }
+      : b,
+  )
+}
+
+function reviewTarget(target: BenchmarkCohort) {
+  return target.source === 'civgg' && ownLeaderOnly(target) ? { ...target, basis: 'save' as const } : target
+}
+
+/** Sources that have a comparable series for this player. */
 export function paceSources(benchmarks: readonly Benchmark[], target: Omit<BenchmarkCohort, 'source'> | null) {
   if (!target) return []
   const found = new Set(
@@ -173,7 +191,8 @@ export function paceSources(benchmarks: readonly Benchmark[], target: Omit<Bench
       .filter(
         b =>
           b.cohort.speed === target.speed &&
-          (b.cohort.basis ?? 'log') === (target.basis ?? 'log') &&
+          ((b.cohort.basis ?? 'log') === (target.basis ?? 'log') ||
+            (ownLeaderOnly(target) && b.cohort.source === 'civgg')) &&
           (ownLeaderOnly(target)
             ? b.cohort.leader === target.leader && b.cohort.mode === target.mode
             : b.cohort.leader === target.leader || (b.cohort.leader === ALL_LEADERS && b.cohort.mode === target.mode)),
@@ -193,11 +212,11 @@ export interface CohortSeries {
 
 /** The most specific cohort with enough samples at the turn, and its whole series. */
 export function createCohortFinder(benchmarks: readonly Benchmark[]) {
-  const comparable = comparableBenchmarks(benchmarks)
+  const comparable = reviewBenchmarks(benchmarks)
   const lookup = benchmarkLookup(comparable)
   return (target: BenchmarkCohort | null, metric: PaceMetric, turn: number): CohortSeries | null => {
     if (!target) return null
-    const hit = lookup(target, metric, turn)
+    const hit = lookup(reviewTarget(target), metric, turn)
     if (!hit) return null
     const series = comparable.find(b => b.metric === metric && sameCohort(b.cohort, hit.cohort))
     return {
@@ -228,12 +247,17 @@ export function referenceFinder(
   target: BenchmarkCohort | null = null,
 ) {
   const team = isTeamMode(section.mode)
-  const lookup = benchmarkLookup(benchmarks)
+  const lookup = benchmarkLookup(reviewBenchmarks(benchmarks))
   const humans = section.players.filter(p => p.isHuman).map(p => findingValues(paceSeries(p)))
   return (metric: string, turn: number | null) => {
-    if (target && turn !== null && (metric === 'production' || metric === 'food') && target.basis !== 'save') {
+    if (
+      target &&
+      turn !== null &&
+      (metric === 'production' || metric === 'food') &&
+      (target.basis !== 'save' || team)
+    ) {
       for (const source of new Set([target.source, ...SOURCE_ORDER])) {
-        const match = lookup({ ...target, source }, metric, turn)
+        const match = lookup(reviewTarget({ ...target, source }), metric, turn)
         if (match) return { ...match.point, metric, cohort: match.cohort }
       }
     }

@@ -12,17 +12,15 @@ test('leader ranks weigh public RP, not the internal rating values', async () =>
     ] as const) {
       await db.insert(players).values({ id, displayName: id, createdAt: 0 })
       await db.insert(playerRatings).values({ playerId: id, mode: 'global', mu, sigma: 1, publicRating })
-      await db
-        .insert(playerCivStats)
-        .values({
-          seasonId: 's9',
-          gameMode: '1v1',
-          playerId: id,
-          civId: 'rome-trajan',
-          picks: 10,
-          wins: 5,
-          updatedAt: 0,
-        })
+      await db.insert(playerCivStats).values({
+        seasonId: 's9',
+        gameMode: '1v1',
+        playerId: id,
+        civId: 'rome-trajan',
+        picks: 10,
+        wins: 5,
+        updatedAt: 0,
+      })
     }
     const ranked = await listTopPlayerCivRankings(db, {}, 'rome-trajan', 5)
     expect(ranked.map(row => row.playerId)).toEqual(['high', 'low'])

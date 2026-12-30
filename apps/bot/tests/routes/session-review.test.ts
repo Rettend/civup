@@ -102,13 +102,11 @@ test('persisted self and cross-coordinator cycles are rejected on alarms and res
       ['first', a, b],
       ['second', b, a],
     ]) {
-      await h
-        .storage(owner!)
-        .put('standalone-admission-operation', {
-          id: crypto.randomUUID(),
-          stage: 'locate',
-          input: { actor: { userId: actor, displayName: actor, avatarUrl: null }, sessionId: target },
-        })
+      await h.storage(owner!).put('standalone-admission-operation', {
+        id: crypto.randomUUID(),
+        stage: 'locate',
+        input: { actor: { userId: actor, displayName: actor, avatarUrl: null }, sessionId: target },
+      })
       await h.storage(owner!).setAlarm(Date.now())
       h.namespace.__evictRoom(owner!)
     }
@@ -116,13 +114,11 @@ test('persisted self and cross-coordinator cycles are rejected on alarms and res
     expect(h.coordinatorCalls).toEqual([])
     expect(await h.storage(a).get('standalone-admission-operation')).toBeUndefined()
     expect(await h.storage(b).get('standalone-admission-operation')).toBeUndefined()
-    await h
-      .storage(a)
-      .put('standalone-admission-operation', {
-        id: crypto.randomUUID(),
-        stage: 'locate',
-        input: { actor: { userId: 'first', displayName: 'First', avatarUrl: null }, sessionId: a },
-      })
+    await h.storage(a).put('standalone-admission-operation', {
+      id: crypto.randomUUID(),
+      stage: 'locate',
+      input: { actor: { userId: 'first', displayName: 'First', avatarUrl: null }, sessionId: a },
+    })
     h.namespace.__evictRoom(a)
     expect(await h.create('first', 'request-after-self')).toBeString()
     expect(await h.create('second', 'request-after-cycle')).toBeString()
@@ -140,30 +136,26 @@ test('recovery of an old invalid target restores a valid source through its owne
     const operationId = crypto.randomUUID()
     expect(
       (
-        await h.namespace
-          .__getRoom(source)
-          .fetch(
-            new Request('https://session.local/commands/standalone-target', {
-              method: 'POST',
-              body: JSON.stringify({
-                type: 'leave',
-                playerId: 'moving',
-                operationId,
-                expectedVersion: original.version,
-              }),
+        await h.namespace.__getRoom(source).fetch(
+          new Request('https://session.local/commands/standalone-target', {
+            method: 'POST',
+            body: JSON.stringify({
+              type: 'leave',
+              playerId: 'moving',
+              operationId,
+              expectedVersion: original.version,
             }),
-          )
+          }),
+        )
       ).status,
     ).toBe(200)
     const owner = `admission-${await hashStandaloneIntent('moving')}`
-    await h
-      .storage(owner)
-      .put('standalone-admission-operation', {
-        id: operationId,
-        stage: 'accept',
-        source: { id: source, version: original.version },
-        input: { actor: { userId: 'moving', displayName: 'Moving', avatarUrl: null }, sessionId: owner },
-      })
+    await h.storage(owner).put('standalone-admission-operation', {
+      id: operationId,
+      stage: 'accept',
+      source: { id: source, version: original.version },
+      input: { actor: { userId: 'moving', displayName: 'Moving', avatarUrl: null }, sessionId: owner },
+    })
     h.namespace.__evictRoom(owner)
     await h.namespace.__getRoom(owner).onAlarm()
     expect(await getSessionRecord(h.namespace, source)).toMatchObject({

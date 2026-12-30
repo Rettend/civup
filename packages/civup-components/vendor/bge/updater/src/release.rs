@@ -108,6 +108,18 @@ pub fn fetch_manifest(work: &Path) -> Result<Manifest, String> {
     verify_manifest(work)
 }
 
+pub fn fetch_version(version: &str, work: &Path) -> Result<Manifest, String> {
+    if version.is_empty() || version.len() > 64 || !version.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return Err("Invalid release version.".into());
+    }
+    let base = format!("{RELEASES}/download/v{version}");
+    download(&format!("{base}/manifest.json"), &work.join("manifest.json"), MAX_MANIFEST_SIZE)?;
+    download(&format!("{base}/manifest.json.sig"), &work.join("manifest.json.sig"), 256)?;
+    let manifest = verify_manifest(work)?;
+    if manifest.version != version { return Err("Release version mismatch.".into()); }
+    Ok(manifest)
+}
+
 pub fn fetch_files(m: &Manifest, work: &Path) -> Result<(), String> {
     validate(m)?;
     for f in &m.files {

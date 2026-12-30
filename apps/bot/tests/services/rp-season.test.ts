@@ -15,13 +15,13 @@ import {
 import { createDefaultGameSettingsAgreement } from '@civup/game'
 import { calibratePublicRatings, PUBLIC_RATING_FORMULA_VERSION } from '@civup/rating'
 import { listTopPlayerCivRankings } from '../../src/services/leaderboard/player-civ-stats.ts'
+import { createDraftMatch } from '../../src/services/match/draft.ts'
 import {
   cancelMatchByModerator,
   correctMatchLeadersByModerator,
   resolveMatchByModerator,
   substituteMatchPlayerByModerator,
 } from '../../src/services/match/moderation.ts'
-import { createDraftMatch } from '../../src/services/match/draft.ts'
 import { reportMatch } from '../../src/services/match/report.ts'
 import { buildRankGraphImageData, renderRankGraphSvg } from '../../src/services/player/rank-graph.ts'
 import { RANKED_OFF_SEASON_MESSAGE } from '../../src/services/season/index.ts'
@@ -423,7 +423,6 @@ describe('RP season isolation', () => {
     }
   })
 
-
   test('a finished legacy season reads its closing snapshot, not the live ratings', async () => {
     const { db, sqlite } = await createTestDatabase()
     try {
@@ -437,7 +436,9 @@ describe('RP season isolation', () => {
         active: false,
       })
       await db.insert(players).values({ id: 'p', displayName: 'Player', createdAt: 0 })
-      await db.insert(playerRatings).values({ playerId: 'p', mode: 'global', mu: 40, sigma: 3, gamesPlayed: 60, wins: 30 })
+      await db
+        .insert(playerRatings)
+        .values({ playerId: 'p', mode: 'global', mu: 40, sigma: 3, gamesPlayed: 60, wins: 30 })
       await db
         .insert(matches)
         .values({ id: 'old', seasonId: 'season-8', gameMode: '1v1', createdAt: 200, status: 'completed' })
@@ -465,7 +466,14 @@ describe('RP season isolation', () => {
       const selected = await resolveSeasonSelection(db, 8)
       const closing = await loadSelectedSeasonRatings(db, selected, ['p'])
       const ranking = await listTopPlayerCivRankings(db, { seasonId: 'season-8' }, 'test-leader')
-      expect(closing[0]).toMatchObject({ mu: 40, sigma: 3, gamesPlayed: 1, wins: 1, effectiveGames: 50, winsVsTier1: 3 })
+      expect(closing[0]).toMatchObject({
+        mu: 40,
+        sigma: 3,
+        gamesPlayed: 1,
+        wins: 1,
+        effectiveGames: 50,
+        winsVsTier1: 3,
+      })
       expect(ranking).toHaveLength(1)
       await db.update(playerRatings).set({ mu: 5, sigma: 2 })
       expect(await loadSelectedSeasonRatings(db, selected, ['p'])).toEqual(closing)
@@ -474,7 +482,6 @@ describe('RP season isolation', () => {
       sqlite.close()
     }
   })
-
 })
 
 describe('starting drafts around the end of a season', () => {

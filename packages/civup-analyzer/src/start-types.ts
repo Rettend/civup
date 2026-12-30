@@ -72,14 +72,18 @@ export function hasOpeningSave(report: Pick<CivupPostgameReport, 'captures' | 'c
   )
 }
 
-export function validStarts(rows: unknown, majors: Set<number>): rows is StartFacts[] {
+export function validStarts(
+  rows: unknown,
+  majors: Set<number>,
+  allowed: (v: Record<string, unknown>, fields: string[]) => boolean,
+): rows is StartFacts[] {
   if (!Array.isArray(rows) || !rows.length || rows.length > majors.size) return false
   const seen = new Set<number>()
   for (const row of rows) {
     if (
       !row ||
       typeof row !== 'object' ||
-      Object.keys(row).some(k => !fields.has(k)) ||
+      !allowed(row, [...fields]) ||
       !majors.has(row.seat) ||
       seen.has(row.seat) ||
       (row.from !== undefined && !['start', 'settler', 'capital'].includes(row.from)) ||
@@ -98,7 +102,12 @@ export function validStarts(rows: unknown, majors: Set<number>): rows is StartFa
       return false
     seen.add(row.seat)
     for (const item of row.resources) {
-      if (!item || typeof item.type !== 'string' || Object.keys(item).length !== 3 || !range(item.distance, 0, 3))
+      if (
+        !item ||
+        typeof item.type !== 'string' ||
+        !allowed(item, ['type', 'kind', 'distance']) ||
+        !range(item.distance, 0, 3)
+      )
         return false
       const match = resources.get(civHash(item.type))
       if (!match || match.type !== item.type || match.kind !== item.kind) return false

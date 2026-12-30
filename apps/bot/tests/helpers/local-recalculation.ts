@@ -101,7 +101,7 @@ export function snapshotTables(sqlite: SqliteDatabase, ignore: Record<string, st
       for (const row of statement.iterate() as Iterable<Record<string, unknown>>) {
         for (const column of masked[table] ?? []) delete row[column]
         sum =
-          (sum + BigInt('0x' + createHash('sha256').update(JSON.stringify(row)).digest('hex').slice(0, 32))) % modulus
+          (sum + BigInt(`0x${createHash('sha256').update(JSON.stringify(row)).digest('hex').slice(0, 32)}`)) % modulus
         rows++
       }
     } finally {

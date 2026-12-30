@@ -1,12 +1,13 @@
 import type { CivReplayCitySnapshot, CivReplayPlayerSnapshot } from './civreplay/players.ts'
 import type { CivReplaySnapshotTimeline, CivReplayTurnSnapshot } from './civreplay/snapshot.ts'
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { constants, deflateSync } from 'node:zlib'
 import { analyzeRankedRecording, rankedPayload } from '../scripts/desktop.ts'
 import { parseCivReplayMap } from './civreplay/map.ts'
+import * as replay from './civreplay/snapshot.ts'
 import { SYNTHETIC_DEALS, SYNTHETIC_MAYHEM } from './game-logs.fixtures.ts'
 import { civHash, crc32 } from './hash.ts'
 import { localStartsAllowed } from './local-saves.ts'
@@ -430,6 +431,203 @@ const combatRows = [
   '3, 0, 1, 1:1, 65538:65541, UNIT_WARRIOR, UNIT_ARCHER, 20, 25, 0, 0, 10, 25',
 ].join('\n')
 
+test('a local save ZIP supplies stats, damage, kills and trades together', () => {
+  const zip = storedZip(
+    [
+      '1.Civ6Save',
+      '2.Civ6Save',
+      'logs/Player_Stats.csv',
+      'logs/CombatLog.csv',
+      'logs/AI_MayhemTracker.csv',
+      'logs/DiplomacyDeals.log',
+    ],
+    [
+      syntheticReplaySave(1),
+      syntheticReplaySave(2),
+      Buffer.from('1, CIVILIZATION_SYNTHETIC, 1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 6, 7, 8, 9, 10\n'),
+      Buffer.from(combatRows),
+      Buffer.from(SYNTHETIC_MAYHEM),
+      Buffer.from(SYNTHETIC_DEALS),
+    ],
+  )
+  const decoder = spyOn(replay, 'analyzeCivReplaySnapshotsBytes')
+  try {
+    for (const save of combatSnapshots()) {
+      save.observedPlayers![1]!.civilization = 'CIVILIZATION_OTHER'
+      save.gameTurn = save.turnFromName
+      decoder.mockReturnValueOnce(timeline([save]))
+    }
+    const report = parsePostgameReport(analyzeLocalRecording('game.zip', zip).report)
+    expect(report.pace!.players[0]!.log).toMatchObject([{ turn: 1, metrics: { science: 5, production: 9 } }])
+    expect(report.players[0]!.turns[1]!.values).toMatchObject({ damageDealt: 65, damageTaken: 80, kills: 1 })
+    expect(report.goldTransfers).toHaveLength(2)
+  } finally {
+    decoder.mockRestore()
+  }
+})
+test('military totals follow surviving combat, deaths and builds after a reload', () => {
+  const turns = combatSnapshots()
+  for (const turn of turns) {
+    turn.players.players[0]!.cities = [
+      city({ name: 'LOC_CITY_ONE', yields: [{ hash: civHash('YIELD_PRODUCTION'), value: 10 }] }),
+    ]
+    turn.players.players[1]!.cities = [city({ name: 'LOC_CITY_TWO' })]
+  }
+  turns[1]!.players.players[0]!.units[0]!.damage = 15
+  turns[1]!.players.players[0]!.units.push({ ...unit(0), id: 8, type: civHash('UNIT_SLINGER') })
+  turns[1]!.players.players[0]!.units.push({ ...unit(0), id: 9, type: civHash('UNIT_BUILDER') })
+  const combat = [
+    '1, 0, 1, 1:1, 65538:65541, UNIT_WARRIOR, UNIT_ARCHER, 20, 25, 0, 0, 10, 25',
+    '1, 9, 0, 1:1, 65539:65538, UNIT_SCOUT, UNIT_WARRIOR, 10, 20, 0, 0, 0, 20',
+    '2, 1, 0, 1:1, 65541:65538, UNIT_ARCHER, UNIT_WARRIOR, 25, 20, 0, 0, 0, 99',
+  ].join('\n')
+  const report = projectPostgameTimeline(timeline(turns), {
+    attemptId: 'synthetic-attempt',
+    source: project(turns).source,
+    gameLogs: {
+      'CombatLog.csv': [combatRows, combat],
+      'AI_MayhemTracker.csv': [SYNTHETIC_MAYHEM, '2, Death, 1, UNIT_ARCHER, 0, UNIT_WARRIOR, 1.0, 6.0'],
+      'City_BuildQueue.csv': [
+        '2, LOC_CITY_ONE, 88, UNIT_ARCHER, 88, 90, 0',
+        [
+          '2, LOC_CITY_ONE, 15, UNIT_SLINGER, 15, 20, 0',
+          '2, LOC_CITY_TWO, 3, UNIT_WARRIOR, 3, 20, 0',
+          '2, LOC_CITY_TWO, 5, UNIT_ARCHER, 5, 30, 0',
+          '2, LOC_CITY_ONE, 20, UNIT_BUILDER, 20, 30, 0',
+        ].join('\n'),
+      ],
+    },
+  })
+  const compact = compactPostgameReport(report)
+  const restored = parsePostgameReport(JSON.stringify(compact))
+  expect(restored.military).toEqual(report.military)
+  const [one, two] = restored.military!.players
+  expect(one).toMatchObject({
+    slot: 0,
+    healed: [{ turn: 1, hp: 15 }],
+    bestUnit: { type: 'UNIT_WARRIOR', dealt: 25, kills: null },
+    opponents: [{ slot: 1, dealt: 25, taken: 95, killed: 1, lost: 1 }],
+    army: { made: 1, production: 10, killedWorth: 30, lostWorth: 20 },
+  })
+  expect(two?.opponents).toEqual([{ slot: 0, dealt: 95, taken: 25, killed: 1, lost: 1 }])
+  expect(one?.units).toContainEqual({
+    type: 'UNIT_SLINGER',
+    made: 1,
+    production: 10,
+    dealt: 0,
+    taken: 0,
+    killed: 0,
+    lost: 0,
+  })
+  expect(one?.units.some(u => u.type === 'UNIT_BUILDER')).toBe(false)
+  const invalid = structuredClone(compact)
+  invalid.military!.players[0]!.opponents[0]!.dealt++
+  expect(() => parsePostgameReport(invalid)).toThrow('not a supported')
+  expect(project(turns).military).toBeUndefined()
+})
+
+test('district strikes use the firing district and a known target unit', () => {
+  const turns = combatSnapshots()
+  const report = projectPostgameTimeline(timeline(turns), {
+    attemptId: 'synthetic-attempt',
+    source: project(turns).source,
+    gameLogs: {
+      'CombatLog.csv': ['1, 0, 1, 3:1, 42:65541, DISTRICT_ENCAMPMENT, DISTRICT_ENCAMPMENT, 20, 15, 0, 0, 0, 15'],
+    },
+  })
+  const [one, two] = report.military!.players
+  expect(one?.units).toMatchObject([{ type: 'DISTRICT_ENCAMPMENT', dealt: 15 }])
+  expect(two?.units).toMatchObject([{ type: 'UNIT_ARCHER', taken: 15 }])
+  expect(one?.bestUnit).toBeNull()
+  expect(two?.army).toBeNull()
+  expect(two?.pillaged).toBeNull()
+  const defender = turns[1]!.players.players[1]!
+  defender.units[0] = { ...defender.units[0]!, damage: 40 }
+  const unexplained = projectPostgameTimeline(timeline(turns), {
+    attemptId: 'synthetic-attempt',
+    source: project(turns).source,
+    gameLogs: { 'CombatLog.csv': [combatRows] },
+  })
+  expect(unexplained.military!.players[1]!.healed).toBeNull()
+})
+
+test('partial save coverage and missing combat leave healing unknown', () => {
+  const turns = combatSnapshots()
+  turns[1]!.turnFromName = 3
+  const report = projectPostgameTimeline(timeline(turns), {
+    attemptId: 'synthetic-attempt',
+    source: project(turns).source,
+    gameLogs: { 'CombatLog.csv': [combatRows] },
+  })
+  expect(report.military!.players[0]!.healed).toBeNull()
+  const deaths = projectPostgameTimeline(timeline(combatSnapshots()), {
+    attemptId: 'synthetic-attempt',
+    source: project(turns).source,
+    gameLogs: { 'AI_MayhemTracker.csv': [SYNTHETIC_MAYHEM] },
+  })
+  expect(deaths.military!.players[0]!.healed).toBeNull()
+  expect(deaths.military!.players[0]!.opponents).toMatchObject([{ slot: 1, dealt: 0, killed: 1 }])
+})
+
+test('only an unambiguous enemy on the pillaged tile gets credit', () => {
+  const turns = combatSnapshots()
+  const mine = civHash('IMPROVEMENT_MINE')
+  for (const [i, turn] of turns.entries()) {
+    turn.players.players[1]!.improvements.push({ type: mine, x: 0, y: 0, district: 0 })
+    turn.map.width = 3
+    turn.map.tiles = [{ x: 0, y: 0, index: 0, pillage: i, improvement: mine } as (typeof turn.map.tiles)[number]]
+  }
+  const go = () =>
+    projectPostgameTimeline(timeline(turns), {
+      attemptId: 'synthetic-attempt',
+      source: project(turns).source,
+      gameLogs: {
+        'AI_MayhemTracker.csv': [
+          [
+            '1, Declare war, 0, , 1, , 4.0, 4.0',
+            '1, Declare war, 2, , 1, , 4.0, 4.0',
+            '1, Improvement Pillaged, -1, , 1, IMPROVEMENT_MINE, 1.0, 12.0',
+          ].join('\n'),
+        ],
+      },
+    })
+  expect(go().military!.players[0]!.pillaged).toEqual({ improvements: 1, districts: 0, buildings: 0 })
+  turns[1]!.players.players.push(player({ id: 2, units: [{ ...unit(0), type: civHash('UNIT_WARRIOR') }] }))
+  expect(go().military!.players[0]!.pillaged).toBeNull()
+})
+
+test('a relocated upgrade and a levy do not count as purchases, and an ambiguous city has no owner', () => {
+  const turns = combatSnapshots()
+  const old = turns[0]!.players.players
+  const next = turns[1]!.players.players
+  old[0]!.units = [{ ...unit(0), id: 10, type: civHash('UNIT_WARRIOR') }]
+  old[1]!.units = [{ ...unit(0), id: 18, type: civHash('UNIT_HORSEMAN') }]
+  next[0]!.units = [
+    { ...unit(0), id: 11, x: 1, type: civHash('UNIT_SWORDSMAN') },
+    { ...unit(0), id: 12, type: civHash('UNIT_HORSEMAN') },
+    { ...unit(0), id: 13, type: civHash('UNIT_ARCHER') },
+  ]
+  next[1]!.units = []
+  for (const turn of turns) {
+    for (const owner of turn.players.players) owner.cities[0]!.name = 'DUPLICATE'
+    turn.players.players[0]!.cities.push(
+      city({ id: 2, name: 'UNIQUE', yields: [{ hash: civHash('YIELD_PRODUCTION'), value: 8 }] }),
+    )
+  }
+  const gameLogs = {
+    'City_BuildQueue.csv': [
+      '1, DUPLICATE, 100, UNIT_KNIGHT, 100, 100, 0\n1, UNIQUE, 12, UNIT_ARCHER, 33, 30, 2\n2, UNIQUE, 6, UNIT_ARCHER, 6, 30, 0',
+    ],
+  }
+  const report = projectPostgameTimeline(timeline(turns), {
+    attemptId: 'synthetic-attempt',
+    source: project(turns).source,
+    gameLogs,
+  })
+  expect(report.military!.players[0]!.army).toEqual({ production: 12, made: 1, killedWorth: null, lostWorth: null })
+  expect(report.military!.players[0]!.units).toMatchObject([{ type: 'UNIT_ARCHER', made: 1, production: 12 }])
+})
+
 test('reads damage dealt and taken from the combat log as running totals with team sums', () => {
   const report = projectPostgameTimeline(timeline(combatSnapshots()), {
     attemptId: 'synthetic-attempt',
@@ -491,6 +689,7 @@ test('shows damage as unavailable without a combat log or with a log from anothe
     },
   })
   expect(mismatched.logs.combat.status).toBe('mismatched')
+  expect(mismatched.military).toBeUndefined()
   expect(mismatched.players[0]!.turns.at(-1)!.values.damageDealt).toBeNull()
   expect(parsePostgameReport(JSON.parse(JSON.stringify(mismatched))).logs.combat.status).toBe('mismatched')
 })
@@ -624,6 +823,54 @@ test('reads every log from a recording ZIP, earlier file versions first', () => 
   expect(report.goldTransfers).toEqual([])
 })
 
+test('front contacts use the next save, stop at elimination and survive compact storage', () => {
+  const turns = combatSnapshots()
+  expect(project(turns).frontContacts).toBeUndefined()
+  const at = (turn: number) => {
+    const save = combatSnapshots()[1]!
+    save.index = save.turnFromName = turn
+    save.map.width = 2
+    save.map.tiles = [0, 1].map(owner => ({ owner }) as (typeof save.map.tiles)[number])
+    const [visitor, defender] = save.players.players
+    visitor!.unitDefinitions = [{ type: 1, attack: 20, hp: 100 }]
+    visitor!.units = [1, 2, 3].map(id => Object.assign(unit(0), { id, x: 1 }))
+    defender!.unitDefinitions = []
+    return save
+  }
+  const gone = at(3)
+  gone.observedPlayers![1]!.alive = false
+  const report = project([turns[0]!, at(2), gone, at(4)])
+  const expected = [
+    { turn: 1, slot: 0, enemy: 1, outgoing: true, incoming: false, units: 3 },
+    { turn: 1, slot: 1, enemy: 0, outgoing: false, incoming: true, units: 0 },
+  ]
+  expect(report.frontContacts).toEqual(expected)
+  const compact = compactPostgameReport(report)
+  expect(compact.frontContacts?.[0]).toEqual([1, 0, 1, true, false, 3])
+  expect(parsePostgameReport(compact).frontContacts).toEqual(expected)
+  expect(parsePostgameReport(report).frontContacts).toEqual(expected)
+  const bad = (change: object) => () =>
+    parsePostgameReport({ ...report, frontContacts: [{ ...expected[0], ...change }] })
+  for (const change of [
+    { units: -1 },
+    { units: 1 },
+    { turn: 0 },
+    { turn: 2 },
+    { turn: 3 },
+    { turn: 4 },
+    { enemy: 0 },
+    { enemy: 9 },
+    { incoming: 1 },
+    { outgoing: 'yes' },
+  ])
+    expect(bad(change)).toThrow()
+  expect(() => parsePostgameReport({ ...report, frontContacts: [...expected, ...expected] })).toThrow()
+  expect(() => parsePostgameReport({ ...compact, frontContacts: [[1, 0, 1, true, false, 3, 7]] })).toThrow()
+  const allied = at(2)
+  allied.observedPlayers![1]!.team = 0
+  expect(project([turns[0]!, allied]).frontContacts).toBeUndefined()
+})
+
 test('save map reads horizontal wrap and validates river edge masks against their counts', () => {
   const header = Buffer.alloc(32)
   for (const [i, n] of [10, 11, 12, 13, 14, 15, 6, 1].entries()) header.writeUInt32LE(n, i * 4)
@@ -638,6 +885,15 @@ test('save map reads horizontal wrap and validates river edge masks against thei
   tile[45] = 1
   expect(parse().wrapX).toBe(false)
   expect(parse().tiles[0]!.riverEdges).toBeUndefined()
+  expect(parse().tiles[0]!.owner).toBeNull()
+  tile[49] = 0x40
+  const extra = Buffer.alloc(17)
+  const owned = () => parseCivReplayMap(Buffer.concat([header, tile, extra, footer])).tiles[0]!.owner
+  expect(owned()).toBe(0)
+  extra[12] = 3
+  expect(owned()).toBe(3)
+  extra[12] = 255
+  expect(owned()).toBeNull()
 })
 
 function opening(turn = 1) {
@@ -854,12 +1110,13 @@ test('practice groups keep their own opening, save times and deferred import sou
   const recent = Math.floor(Date.now() / 1000)
   const secondGame = syntheticReplaySave(1, 0, old, 22)
   const zip = storedZip(
-    ['a.Civ6Save', 'b.Civ6Save', 'c.Civ6Save', 'd.Civ6Save'],
+    ['a.Civ6Save', 'b.Civ6Save', 'c.Civ6Save', 'd.Civ6Save', 'CombatLog.csv'],
     [
       syntheticReplaySave(1, 0, old, 11),
       secondGame,
       syntheticReplaySave(2, 0, old + 10, 11),
       syntheticReplaySave(2, 0, recent, 22),
+      Buffer.from(combatRows),
     ],
   )
   const dir = await mkdtemp(join(tmpdir(), 'practice-'))
@@ -884,6 +1141,8 @@ test('practice groups keep their own opening, save times and deferred import sou
     const b = await Bun.file(`${out}.1`).json()
     expect(a.report.coverage.turns).toEqual([1, 2])
     expect(b.report.coverage.turns).toEqual([1, 2])
+    expect(a.report.logs.combat.status).toBe('unavailable')
+    expect(b.report.logs.combat.status).toBe('unavailable')
     expect(a.newestSaveAt).toBe((old + 10) * 1000)
     expect(b.newestSaveAt).toBe(recent * 1000)
     expect(await Bun.file(`${out}.opening`).exists()).toBe(false)
@@ -1083,14 +1342,29 @@ function captureName(suffix: string): string {
   return `captures/${'a'.repeat(62)}${suffix}.Civ6Save`
 }
 
-test('desktop sidecar keeps local analysis separate from ranked boundary saves and selected CSV logs', async () => {
+test('desktop sidecar keeps local analysis separate from the first ranked save and selected game logs', async () => {
   const zip = storedZip(
-    ['a.Civ6Save', 'b.Civ6Save', 'c.Civ6Save', 'logs/Player_Stats.csv', 'net_connection_debug.log', 'other.csv'],
+    [
+      'a.Civ6Save',
+      'b.Civ6Save',
+      'c.Civ6Save',
+      'logs/Player_Stats.csv',
+      'logs/DiplomacyDeals.log',
+      'logs/1/CombatLog.csv',
+      'logs/City_BuildQueue.csv',
+      'logs/AI_MayhemTracker.csv',
+      'net_connection_debug.log',
+      'other.csv',
+    ],
     [
       syntheticReplaySave(1),
       syntheticReplaySave(2),
       syntheticReplaySave(3),
       Buffer.from('ExamplePlayer,123456789'),
+      Buffer.from('deal'),
+      Buffer.from('combat'),
+      Buffer.from('queue'),
+      Buffer.from('mayhem'),
       Buffer.from('private address'),
       Buffer.from('private text'),
     ],
@@ -1106,6 +1380,7 @@ test('desktop sidecar keeps local analysis separate from ranked boundary saves a
     expect(await child.exited).toBe(0)
     expect(await Bun.file(`${out}.gz`).exists()).toBe(false)
     const local = await Bun.file(out).json()
+    expect(local.localLogVersion).toBe(1)
     expect(local).not.toHaveProperty('newestSaveAt')
     expect(local.report).not.toHaveProperty('starts')
     for (const state of [undefined, '--active', '--civ-stopped', 'unknown']) {
@@ -1118,14 +1393,26 @@ test('desktop sidecar keeps local analysis separate from ranked boundary saves a
     expect(local.report.pace).toMatchObject({ players: [] })
     expect(local).not.toHaveProperty('pace')
     local.report.players.push({ identities: [{ playerName: 'ExamplePlayer', observedSteamId: '123456789' }] })
+    local.report.military = { players: [] }
+    local.report.frontContacts = []
     const bytes = rankedPayload(zip, local)
     expect(bytes.length).toBeLessThan(4096)
     const text = new TextDecoder().decode(Bun.gunzipSync(bytes))
     const result = JSON.parse(text)
-    expect(Object.keys(result).sort()).toEqual(['first', 'last', 'logs', 'report', 'samples', 'version'])
-    expect(result.logs.map((log: { name: string }) => log.name)).toEqual(['Player_Stats.csv'])
+    expect(Object.keys(result).sort()).toEqual(['first', 'logs', 'report', 'samples', 'version'])
+    expect(result.report.military).toEqual({ players: [] })
+    expect(result.report.frontContacts).toEqual([])
+    expect(result.logs.map((log: { name: string }) => log.name)).toEqual([
+      'DiplomacyDeals.log',
+      'CombatLog.csv',
+      'City_BuildQueue.csv',
+      'AI_MayhemTracker.csv',
+    ])
     expect(result.first).toBe(syntheticReplaySave(1).toString('base64'))
-    expect(result.last).toBe(syntheticReplaySave(3).toString('base64'))
+    expect(text).not.toContain(syntheticReplaySave(3).toString('base64'))
+    local.report.coverage.turns = [2, 3]
+    const late = JSON.parse(new TextDecoder().decode(Bun.gunzipSync(rankedPayload(zip, local))))
+    expect(late.first).toBe(syntheticReplaySave(2).toString('base64'))
     expect(text).not.toContain(syntheticReplaySave(2).toString('base64'))
     expect(text).not.toMatch(/ExamplePlayer|123456789|net_connection_debug|private address|private text/)
   } finally {

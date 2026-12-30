@@ -532,6 +532,32 @@ export interface StartFacts {
   naturalWonder: string | null
 }
 
+export interface MilitaryTotals {
+  dealt: number
+  taken: number
+  killed: number
+  lost: number
+}
+
+export interface MilitaryPlayer {
+  slot: number
+  healed: { turn: number; hp: number }[] | null
+  units: (MilitaryTotals & { type: string; made: number; production: number })[]
+  opponents: (MilitaryTotals & { slot: number })[]
+  bestUnit: { type: string; dealt: number; kills: number | null } | null
+  army: { production: number; made: number; killedWorth: number | null; lostWorth: number | null } | null
+  pillaged: { improvements: number; buildings: number; districts: number } | null
+}
+
+export interface FrontContact {
+  turn: number
+  slot: number
+  enemy: number
+  outgoing: boolean | null
+  incoming: boolean | null
+  units?: number | null
+}
+
 export interface CivupPostgameReport {
   tool: 'civup-analyzer'
   kind: 'postgame-analysis'
@@ -579,6 +605,8 @@ export interface CivupPostgameReport {
   logs: { combat: CivupCombatCoverage; mayhem: CivupLogCoverage; deals: CivupLogCoverage }
   /** Enacted gold deal items between players, or null without a deal log. */
   goldTransfers: CivupGoldTransfer[] | null
+  military?: { players: MilitaryPlayer[] }
+  frontContacts?: FrontContact[]
   /** Per-turn pace, milestones and Builder work for comparing with other games. Absent in older reports. */
   pace?: CivupPaceSection
   starts?: StartFacts[]

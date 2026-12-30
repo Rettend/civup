@@ -15,6 +15,8 @@ export interface CivupPaceTurn {
 export interface CivupPaceDistrict {
   type: number
   placed: number
+  /** The placing player's city number in acquisition order, or null when unknown. */
+  city?: number | null
   built: number | null
   /** Null unless the cost locked in at placement fits only one of the full and the discounted price. */
   discounted: boolean | null
@@ -122,6 +124,7 @@ function validDistricts(value: unknown): value is CivupPaceDistrict[] {
         record(item) &&
         integer(item.type) &&
         integer(item.placed) &&
+        (item.city == null || (integer(item.city) && item.city > 0)) &&
         (item.built === null || integer(item.built)) &&
         (item.discounted === null || typeof item.discounted === 'boolean'),
     )
@@ -129,7 +132,7 @@ function validDistricts(value: unknown): value is CivupPaceDistrict[] {
 }
 
 /** Accepts the stored and the full form. Null when anything is malformed. */
-export function unpackPace(value: unknown): CivupPaceSection | null {
+export function unpackPace(value: unknown, ignoreUnknownFields = false): CivupPaceSection | null {
   if (!record(value) || !Array.isArray(value.players) || value.players.length > 64) return null
   if (!(value.speed === null || (typeof value.speed === 'string' && value.speed.length <= 128))) return null
   if (!MODES.has(value.mode)) return null
@@ -165,7 +168,8 @@ export function unpackPace(value: unknown): CivupPaceSection | null {
       const logTurns = item.logTurns ?? []
       if (!ascending(logTurns) || (item.log !== undefined && !record(item.log))) return null
       const packed = (item.log ?? {}) as Record<string, unknown>
-      if (Object.keys(packed).some(key => !(PACE_METRICS as readonly string[]).includes(key))) return null
+      if (!ignoreUnknownFields && Object.keys(packed).some(key => !(PACE_METRICS as readonly string[]).includes(key)))
+        return null
       log = logTurns.map(turn => ({ turn, metrics: {} as PaceMetrics }))
       for (const metric of PACE_METRICS) {
         const column = unpackColumn(packed[metric], logTurns.length, finite)
@@ -208,7 +212,9 @@ export function unpackPace(value: unknown): CivupPaceSection | null {
       turns: rows,
       timings: item.timings,
       ...(item.districts && {
-        districts: item.districts.map(({ type, placed, built, discounted }) => ({ type, placed, built, discounted })),
+        districts: item.districts.map(({ type, placed, built, discounted, city }) =>
+          city === undefined ? { type, placed, built, discounted } : { type, placed, built, discounted, city },
+        ),
       }),
     })
   }

@@ -4,20 +4,16 @@ import type { LeaderboardMode } from '@civup/game'
 import { and, asc, eq, gt, isNull, sql } from 'drizzle-orm'
 import { seasonPeakRanks, seasons } from '@civup/db'
 import { getLeaderboardMinGames, PUBLIC_RATING_BANDS, publicRatingRank } from '@civup/rating'
-import { convertOpenRankedLobbiesToNormal } from '../lobby/convert.ts'
 import { resetLeaderboards } from '../leaderboard/message.ts'
 import { ladderBand } from '../leaderboard/rank.ts'
+import { convertOpenRankedLobbiesToNormal } from '../lobby/convert.ts'
 import { seasonEffectiveGamesSql } from '../player/provisional.ts'
-import {
-  maintenanceGuard,
-  maintenanceQuote,
-  validateMaintenanceStatements,
-} from './cutover.ts'
+import { maintenanceGuard, maintenanceQuote, validateMaintenanceStatements } from './cutover.ts'
 import { peakWriteStatements } from './finalization.ts'
 import { markRatingMutationUncertain, runUnbufferedRatingMutation } from './maintenance.ts'
 import { SEASON_REPORTING_WINDOW_MS } from './policy.ts'
-import { seasonStandingsWriteStatement } from './standings.ts'
 import { finalizeSeasonSnapshotRoles } from './snapshot-roles.ts'
+import { seasonStandingsWriteStatement } from './standings.ts'
 
 export type SeasonRow = typeof seasons.$inferSelect
 
@@ -40,7 +36,9 @@ export async function runRawSeasonBatch(db: Database, statements: string[]): Pro
   if (typeof db.batch !== 'function')
     throw new Error('Season changes require an atomic database batch; sequential writes are not supported.')
   try {
-    await db.batch(statements.map(statement => db.run(sql.raw(statement))) as unknown as [DbBatchItem, ...DbBatchItem[]])
+    await db.batch(
+      statements.map(statement => db.run(sql.raw(statement))) as unknown as [DbBatchItem, ...DbBatchItem[]],
+    )
   } catch (error) {
     markRatingMutationUncertain()
     throw error
@@ -88,32 +86,45 @@ export interface EndedSeason extends SeasonRow {
 export async function endRankedSeason(db: Database, input: { now?: number } = {}): Promise<EndedSeason> {
   const pending = await db.all(sql`SELECT 1 FROM rating_mutation_leases WHERE match_id LIKE 'match-change:%' LIMIT 1`)
   if (pending.length) throw new Error('Results are still being saved. Try ending the season again in a moment.')
-  const result = await runUnbufferedRatingMutation(db, 'season:end', async (): Promise<EndedSeason | { error: string }> => {
-    const [season] = await db.select().from(seasons).where(eq(seasons.active, true)).limit(1)
-    if (!season) {
-      const [latest] = await db.select().from(seasons).orderBy(sql`${seasons.seasonNumber} desc`).limit(1)
-      if (latest?.ratingSystem === 'rp' && !latest.active && latest.reportingDeadline != null && latest.finalizedAt == null)
-        return { ...latest, justEnded: false }
-      return { error: 'There is no active season to end.' }
-    }
-    if (season.ratingSystem !== 'rp' || !season.isolatedRatingsEnabled)
-      return { error: 'This season cannot be ended here.' }
-    if (!season.publicReadsEnabled) return { error: 'This season is still being set up. Try again in a few minutes.' }
-    const endsAt = input.now ?? Date.now()
-    if (!Number.isSafeInteger(endsAt) || endsAt < season.startsAt)
-      return { error: 'A season cannot end before it started.' }
-    const reportingDeadline = endsAt + SEASON_REPORTING_WINDOW_MS
-    const q = maintenanceQuote(season.id)
-    await runRawSeasonBatch(db, [
-      maintenanceGuard(`NOT EXISTS(SELECT 1 FROM rating_mutation_leases WHERE match_id LIKE 'match-change:%')`),
-      maintenanceGuard(
-        `EXISTS(SELECT 1 FROM seasons WHERE id = ${q} AND active = 1 AND ends_at IS NULL AND rating_system = 'rp' AND public_reads_enabled = 1)`,
-      ),
-      ...finalDivisionPeakStatements(season.id, endsAt),
-      `UPDATE seasons SET active = 0, ends_at = ${endsAt}, reporting_deadline = ${reportingDeadline} WHERE id = ${q} AND active = 1`,
-    ])
-    return { ...season, active: false, endsAt, reportingDeadline, justEnded: true }
-  })
+  const result = await runUnbufferedRatingMutation(
+    db,
+    'season:end',
+    async (): Promise<EndedSeason | { error: string }> => {
+      const [season] = await db.select().from(seasons).where(eq(seasons.active, true)).limit(1)
+      if (!season) {
+        const [latest] = await db
+          .select()
+          .from(seasons)
+          .orderBy(sql`${seasons.seasonNumber} desc`)
+          .limit(1)
+        if (
+          latest?.ratingSystem === 'rp' &&
+          !latest.active &&
+          latest.reportingDeadline != null &&
+          latest.finalizedAt == null
+        )
+          return { ...latest, justEnded: false }
+        return { error: 'There is no active season to end.' }
+      }
+      if (season.ratingSystem !== 'rp' || !season.isolatedRatingsEnabled)
+        return { error: 'This season cannot be ended here.' }
+      if (!season.publicReadsEnabled) return { error: 'This season is still being set up. Try again in a few minutes.' }
+      const endsAt = input.now ?? Date.now()
+      if (!Number.isSafeInteger(endsAt) || endsAt < season.startsAt)
+        return { error: 'A season cannot end before it started.' }
+      const reportingDeadline = endsAt + SEASON_REPORTING_WINDOW_MS
+      const q = maintenanceQuote(season.id)
+      await runRawSeasonBatch(db, [
+        maintenanceGuard(`NOT EXISTS(SELECT 1 FROM rating_mutation_leases WHERE match_id LIKE 'match-change:%')`),
+        maintenanceGuard(
+          `EXISTS(SELECT 1 FROM seasons WHERE id = ${q} AND active = 1 AND ends_at IS NULL AND rating_system = 'rp' AND public_reads_enabled = 1)`,
+        ),
+        ...finalDivisionPeakStatements(season.id, endsAt),
+        `UPDATE seasons SET active = 0, ends_at = ${endsAt}, reporting_deadline = ${reportingDeadline} WHERE id = ${q} AND active = 1`,
+      ])
+      return { ...season, active: false, endsAt, reportingDeadline, justEnded: true }
+    },
+  )
   return unwrap(result)
 }
 
@@ -257,8 +268,12 @@ export async function finalizeRankedSeason(db: Database, input: { now?: number }
         FROM season_rating_states WHERE season_id = ${season.id}`,
     )
     await runRawSeasonBatch(db, [
-      maintenanceGuard(`NOT EXISTS(SELECT 1 FROM rating_mutation_leases WHERE match_id != ${maintenanceQuote(FINALIZE_LABEL)})`),
-      maintenanceGuard(`EXISTS(SELECT 1 FROM seasons WHERE id = ${q} AND active = 0 AND finalized_at IS NULL AND public_reads_enabled = 1)`),
+      maintenanceGuard(
+        `NOT EXISTS(SELECT 1 FROM rating_mutation_leases WHERE match_id != ${maintenanceQuote(FINALIZE_LABEL)})`,
+      ),
+      maintenanceGuard(
+        `EXISTS(SELECT 1 FROM seasons WHERE id = ${q} AND active = 0 AND finalized_at IS NULL AND public_reads_enabled = 1)`,
+      ),
       maintenanceGuard(
         `(SELECT count(*) FROM season_rating_states WHERE season_id = ${q}) = ${digest!.count}
           AND (SELECT coalesce(sum(revision), 0) FROM season_rating_states WHERE season_id = ${q}) = ${digest!.revisions}
@@ -297,7 +312,14 @@ export async function assignSeasonHistoryRoles(
       .orderBy(asc(seasonPeakRanks.playerId))
       .limit(HISTORY_ROLE_PAGE_SIZE)
     if (rows.length)
-      await finalizeSeasonSnapshotRoles(db, env.kv, env.guildId, env.token, season, rows.map(row => row.playerId))
+      await finalizeSeasonSnapshotRoles(
+        db,
+        env.kv,
+        env.guildId,
+        env.token,
+        season,
+        rows.map(row => row.playerId),
+      )
     after = rows.at(-1)?.playerId ?? after
     const done = rows.length < HISTORY_ROLE_PAGE_SIZE
     await env.kv.put(cursorKey, JSON.stringify({ after, done }))

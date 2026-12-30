@@ -96,8 +96,8 @@ import {
   buildSessionRosterQueueEntries,
 } from '../../session-runtime/session-record.ts'
 import { rejectMismatchedActivityUser, requireAuthenticatedActivity } from '../auth.ts'
-import { keepMatchMutationAlive } from '../match.ts'
 import { queueBackgroundTask } from '../background.ts'
+import { keepMatchMutationAlive } from '../match.ts'
 import {
   buildLobbyQueueEntries,
   buildOpenLobbySnapshot,

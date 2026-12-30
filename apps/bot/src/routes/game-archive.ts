@@ -84,7 +84,7 @@ export function registerGameArchiveRoutes(app: Hono<Env>) {
         .bind(attempt.match_id, player)
         .first()
       if (!allowed) throw new ArchiveError('Only players in this match can send a recording.', 403)
-      if (!c.env.AUTOSAVE_UPLOADS) throw new ArchiveError('Game analysis is unavailable right now.', 503)
+      if (!c.env.AUTOSAVE_UPLOADS) throw new ArchiveError('Game details are unavailable right now.', 503)
       return receiveAnalysis(c.env.DB, c.env.AUTOSAVE_UPLOADS, attempt, player, c.req.raw)
     }),
   )

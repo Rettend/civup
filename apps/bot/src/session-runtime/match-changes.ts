@@ -25,6 +25,7 @@ import {
   getStoredGameModeContext,
 } from '../services/match/draft-data.ts'
 import { splitValuesForD1InsertLimit } from '../services/match/draft.ts'
+import { getPendingResultError } from '../services/match/held-guard.ts'
 import {
   buildDraftPlayerSubstitution,
   buildMatchBanRowsFromDraftState,
@@ -34,7 +35,6 @@ import {
   resolveMatchByModerator,
   substituteMatchPlayerByModerator,
 } from '../services/match/moderation.ts'
-import { getPendingResultError } from '../services/match/held-guard.ts'
 import { parseModerationPlacements } from '../services/match/placements.ts'
 import { hydrateParticipantRowsForRatingEvents, usesIsolatedSeasonRatings } from '../services/match/report.ts'
 import { acquireRatingMutation, releaseRatingMutation, withinRatingMutation } from '../services/season/maintenance.ts'

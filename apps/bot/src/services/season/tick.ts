@@ -1,5 +1,5 @@
-import type { Database } from '@civup/db'
 import type { SeasonLifecycleEnv } from './lifecycle.ts'
+import type { Database } from '@civup/db'
 import { retryPendingSeasonEndFollowUp, runSeasonFinalization } from './lifecycle.ts'
 import { runScheduledSeasonStart } from './start.ts'
 

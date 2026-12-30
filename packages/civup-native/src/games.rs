@@ -504,6 +504,46 @@ impl CaptureStore {
         Ok(())
     }
 
+    /// Every shared save must belong to one multiplayer game.
+    pub fn multiplayer_saves(&self, hashes: &[String]) -> Result<bool> {
+        Ok(self.db.query_row(
+            "SELECT COUNT(*) = json_array_length(?1) AND COUNT(DISTINCT game)=1 AND MAX(humans)>=2
+             FROM game_saves WHERE hash IN (SELECT value FROM json_each(?1))",
+            [json(&hashes)?],
+            |r| Ok(r.get::<_, Option<bool>>(0)?.unwrap_or(false)),
+        )?)
+    }
+
+    /// Saved matches on this server, including links made before sharing was enabled.
+    pub fn pending_game_details(&self, account: &str) -> Result<Vec<String>> {
+        let prefix = tag(&self.config.server);
+        let mut query = self.db.prepare(&format!(
+            "WITH pending(session,at) AS (
+                SELECT u.session,{AT} FROM uploads u JOIN artifacts a ON a.hash=u.hash
+                WHERE u.account=?2 AND u.done=0 AND a.kind='save'
+                UNION ALL
+                SELECT substr(l.match_id,length(?1)+1),{AT} FROM links l JOIN artifacts a ON a.hash=l.hash
+                WHERE {} AND a.kind='save' AND NOT EXISTS(SELECT 1 FROM uploads u WHERE u.hash=l.hash)
+             ) SELECT session FROM pending GROUP BY session ORDER BY MAX(at) DESC,session",
+            ours("l.match_id")
+        ))?;
+        let rows = query.query_map(params![prefix, format!("{prefix}{account}")], |row| {
+            row.get(0)
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    pub fn match_analyses(&self, id: &str) -> Result<Vec<String>> {
+        let mut query = self.db.prepare(
+            "SELECT a.id FROM analyses a WHERE a.game IN (SELECT game FROM links WHERE match_id=?1)
+             ORDER BY a.stamp DESC,a.id",
+        )?;
+        let rows = query.query_map([format!("{}{id}", tag(&self.config.server))], |row| {
+            row.get(0)
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     fn match_ids(&self, game: i64) -> Result<Vec<String>> {
         let mut query = self.db.prepare(&format!(
             "SELECT substr(match_id,length(?1)+1) FROM links WHERE game=?2 AND {}

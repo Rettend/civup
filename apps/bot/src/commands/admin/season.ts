@@ -275,7 +275,9 @@ async function promptRankedSeasonStart(
     new Button('admin-season-confirm', 'Confirm', 'Primary').custom_id(token),
     new Button('admin-season-cancel', 'Cancel', 'Secondary').custom_id(token),
   )
-  const carried = checked.previous ? ` Ratings carry over from ${checked.previous.name}.` : ' Ratings carry over from the current standings.'
+  const carried = checked.previous
+    ? ` Ratings carry over from ${checked.previous.name}.`
+    : ' Ratings carry over from the current standings.'
   await sendEphemeralResponse(
     c,
     `${later ? `Schedule **${seasonName}** to start on ${discordTime(parsedStart.value!)}?` : `Start **${seasonName}** now?`}${carried} Rating uncertainty moves ${Math.round(resetFactor * 100)}% back toward the starting value.`,
@@ -355,7 +357,11 @@ async function confirmRankedSeasonEnd(
     )
   } catch (error) {
     console.error('[admin] Could not end the season:', error)
-    const known = error instanceof Error && /^(There is no active season|Results are still being saved|This season is still being set up|A season cannot end)/.test(error.message)
+    const known =
+      error instanceof Error &&
+      /^(There is no active season|Results are still being saved|This season is still being set up|A season cannot end)/.test(
+        error.message,
+      )
     await updateSeasonActionPrompt(
       c,
       known ? (error as Error).message : 'Could not end the season. Try again in a few minutes.',

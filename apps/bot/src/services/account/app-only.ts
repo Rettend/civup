@@ -27,6 +27,12 @@ export function appRequestRefusal(
   env: Env['Bindings'],
 ): { message: string; status: number; code?: string } | null {
   if (method !== 'POST' && method !== 'PUT') return null
+  if (
+    env.APP_GAME_DETAILS_ENABLED === 'true' &&
+    method === 'POST' &&
+    /^\/api\/games\/[^/]+\/attempts\/[^/]+\/analysis$/.test(path)
+  )
+    return null
   if (env.APP_UPLOADS_DISABLED !== 'false' && uploadPath.test(path))
     return { message: "Saved games can't be uploaded here yet.", status: 413, code: 'uploads_disabled' }
   if (isAppOnly(env) && path === '/api/moderation/activity-features')

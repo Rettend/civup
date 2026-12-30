@@ -21,8 +21,10 @@ import { analyzeCivReplaySnapshotsBytes } from './civreplay/snapshot.ts'
 import { militaryStrengths } from './civreplay/strength.ts'
 import { combatDamage, parseCombatLog } from './combat-log.ts'
 import { goldPerTurnAt, parseDealsLog } from './deals-log.ts'
+import { frontContacts } from './front-contact.ts'
 import { civHash } from './hash.ts'
 import { MAYHEM_TOTAL_KEYS, mayhemTotals, parseMayhemLog } from './mayhem-log.ts'
+import { Military } from './military.ts'
 import { buildAnalysisTeams, emptyAnalysisValues as emptyValues } from './postgame-teams.ts'
 import { CIVUP_ANALYSIS_METRICS } from './postgame-types.ts'
 import { iterateSaveFilesFromSourceBytes } from './save-source.ts'
@@ -36,6 +38,7 @@ export const CIVUP_ANALYZED_LOGS = [
   'AI_MayhemTracker.csv',
   'DiplomacyDeals.log',
   'Player_Stats.csv',
+  'City_BuildQueue.csv',
 ] as const
 export type CivupAnalyzedLog = (typeof CIVUP_ANALYZED_LOGS)[number]
 /** Each file's contents in the order the versions were written. */
@@ -136,9 +139,11 @@ class PostgameProjection {
   private players = new Map<number, CivupAnalysisPlayer>()
   private seeds: [number | null, number | null] = [null, null]
   private eliminated = new Set<number>()
+  private eliminatedOnce = new Set<number>()
   private sourceIndexes = new Set<number>()
   private seenCityLocations = new Set<string>()
   private seenDistrictOwners = new Map<string, number>()
+  private military?: Military
   private combatLog: CivupCombatLog | null = null
   private mayhemLog: CivupMayhemLog | null = null
   private dealsLog: CivupDealsLog | null = null
@@ -202,6 +207,9 @@ class PostgameProjection {
     this.combatLog = read('combat', 'CombatLog.csv', contents => parseCombatLog(contents, { restartTurns }))
     this.mayhemLog = read('mayhem', 'AI_MayhemTracker.csv', contents => parseMayhemLog(contents, { restartTurns }))
     this.dealsLog = read('deals', 'DiplomacyDeals.log', contents => parseDealsLog(contents, { restartTurns }))
+    const queue = texts('City_BuildQueue.csv')
+    if (queue.length || this.combatLog || this.mayhemLog)
+      this.military = new Military(queue, restartTurns, this.mayhemLog, this.combatLog?.rows ?? [])
     for (const event of this.mayhemLog?.events ?? [])
       if (event.type === 'Death') this.deathTurns.add(event.turn).add(event.turn + 1)
     if (this.combatLog) {
@@ -288,6 +296,14 @@ class PostgameProjection {
     }
     this.rememberCombatUnits(snapshot, turn)
     const observations = this.observePlayers(snapshot)
+    for (const slot of this.eliminated) this.eliminatedOnce.add(slot)
+    if (turn > 1 && snapshot.map.tiles[0]?.owner !== undefined) {
+      const teams = new Map<number, number>()
+      for (const { slot, team } of snapshot.observedPlayers ?? [])
+        if (team != null && team >= 0 && !this.eliminatedOnce.has(slot)) teams.set(slot, team)
+      for (const row of frontContacts(turn - 1, snapshot, teams))
+        if (row.outgoing || row.incoming) (this.report.frontContacts ??= []).push(row)
+    }
     const strengths = militaryStrengths(snapshot.players.players)
     const settings = snapshot.observedSettings
     const context = {
@@ -389,6 +405,7 @@ class PostgameProjection {
     }
     this.rememberLocations(snapshot)
     this.options.onSnapshot?.(numbered, this.previous, turn)
+    this.military?.add(numbered, this.previous, turn)
     this.previous = numbered
   }
 
@@ -437,6 +454,10 @@ class PostgameProjection {
     }
     const damage = combatDamage(log, {
       majorSlots: this.majorSlots(),
+      onCombat: (row, dealt, taken) => {
+        const type = this.unitStates.get(`${row.turn}:${row.defender.player}:${row.defender.id & 0xffff}`)?.type
+        this.military?.combat(row, dealt, taken, type)
+      },
       unitDamageAtTurnStart: (turn, player, index, type) => {
         const state = this.unitStates.get(`${turn}:${player}:${index}`)
         return state && (type == null || state.type === civHash(type)) ? state.damage : null
@@ -676,8 +697,10 @@ class PostgameProjection {
     this.report.coverage.excludedSlots = this.report.players
       .filter(player => player.classification === 'special' || player.classification === 'city-state')
       .map(player => player.slot)
+    this.military?.prepare(this.report)
     this.applyCombat()
     this.applyMayhem()
+    this.military?.finish(this.report, this.mayhemLog)
     this.applyDeals()
     this.report.coverage.state = this.report.players.some(player =>
       player.turns.some(turn => Object.values(turn.values).some(value => value != null)),

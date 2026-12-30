@@ -124,6 +124,7 @@ export interface CivupCombatTurnDamage {
 export interface CivupCombatDamageOptions {
   /** Slots of major players. Everyone else counts as "other". */
   majorSlots: ReadonlySet<number>
+  onCombat?: (row: CivupCombatRow, toDefender: number, toAttacker: number) => void
   /**
    * Damage a unit already had at the start of the turn, from that turn's save, or null when it isn't
    * known; the unit is then assumed to start the turn unhurt. `type` is null when the log doesn't name it.
@@ -182,6 +183,7 @@ export function combatDamage(log: CivupCombatLog, options: CivupCombatDamageOpti
     const defenderTypeKnown = row.attacker.objectType !== OBJECT_DISTRICT
     const toDefender = removed(row.turn, row.defender, row.defenderDamage, defenderTypeKnown)
     const toAttacker = removed(row.turn, row.attacker, row.attackerDamage, true)
+    options.onCombat?.(row, toDefender, toAttacker)
     record(row.turn, row.attacker.player, row.defender, toDefender)
     record(row.turn, row.defender.player, row.attacker, toAttacker)
   }

@@ -138,7 +138,7 @@ test('deduplicates uploads, isolates sources and falls back at the requested tur
 
 test('drops short zero yield gaps without removing other stats or sustained zeroes', () => {
   const text = [5, 0, 0, 6, 0, 0, 0, 7]
-    .map((production, i) => [i + 1, seat.civilization, ...Array(16).fill(1), production, 3].join(',') + '\n')
+    .map((production, i) => `${[i + 1, seat.civilization, ...Array(16).fill(1), production, 3].join(',')}\n`)
     .join('')
   const rows = parsePace([text], [seat])
   expect(rows.map(r => r.metrics.production)).toEqual([5, undefined, undefined, 6, 0, 0, 0, 7])

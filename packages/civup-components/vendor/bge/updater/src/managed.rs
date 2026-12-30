@@ -92,6 +92,9 @@ type Result<T> = std::result::Result<T, Error>;
 pub enum OriginalPolicy {
     RecordedOnly,
     PreserveUnverified,
+    Automatic,
+    VerifiedPair([[u8; 64]; 2]),
+    ReplaceCustom,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -167,6 +170,10 @@ pub fn inspect(game: &Path) -> Result<Inspection> {
 /// Verify the signed pair before any game-directory write; stage it in the transaction before
 /// replacing either DLL. Returns the recorded release. Does not elevate or launch the game.
 pub fn install(game: &Path, package: &Path, policy: OriginalPolicy) -> Result<Ownership> {
+    install_if(game, package, policy, || true)
+}
+
+pub fn install_if(game: &Path, package: &Path, policy: OriginalPolicy, allowed: impl FnOnce() -> bool) -> Result<Ownership> {
     let m = release::verify_manifest(package).map_err(Error::Invalid)?;
     let mut pair: [Bytes; 2] = std::array::from_fn(|_| Arc::from([]));
     for (i, t) in TARGETS.iter().enumerate() {
@@ -180,6 +187,7 @@ pub fn install(game: &Path, package: &Path, policy: OriginalPolicy) -> Result<Ow
         }
         pair[i] = bytes.into();
     }
+    if !allowed() { return Err(Error::Busy); }
     let mut guard = process_closed;
     let locked = Locked::open(game, &mut guard)?;
     install_locked(&locked, pair, &m.version, policy, &mut guard, &mut |_| {
@@ -265,17 +273,31 @@ fn install_locked(
     for (i, proxy) in pair.into_iter().enumerate() {
         let current = before[i * 2].as_ref();
         let current_hash = current.map(|b| release::digest(b));
+        let verified = if let OriginalPolicy::VerifiedPair(hashes) = policy {
+            if prior.is_some() || current_hash.as_ref().is_none_or(|h| h.as_bytes() != hashes[i]) {
+                return Err(Error::Conflict("The verified BGE pair changed.".into()));
+            }
+            true
+        } else { false };
+        if matches!(policy, OriginalPolicy::Automatic)
+            && (current.is_none() || !prior.as_ref().is_some_and(|o| o.schema == SCHEMA)) {
+            return Err(Error::Conflict("The managed installation changed.".into()));
+        }
+        let replacing = matches!(policy, OriginalPolicy::ReplaceCustom) && current.is_some_and(|b|
+            b.windows(TARGETS[i].marker.len()).any(|w| w == TARGETS[i].marker)
+                && b.windows(b"BetterGameDLLs".len()).any(|w| w == b"BetterGameDLLs"));
+
         if let Some(prior) = prior.as_ref().filter(|o| o.schema == SCHEMA) {
             let p = &prior.files[i];
             if current_hash
                 .as_ref()
-                .is_some_and(|hash| hash != &p.installed_sha256)
+                .is_some_and(|hash| hash != &p.installed_sha256 && !replacing)
             {
                 return Err(Error::Conflict("A game DLL changed outside this installer. Keep these files and verify the game files in Steam before reinstalling.".into()));
             }
         } else if let Some(current) = current {
             if !current.windows(TARGETS[i].marker.len()).any(|w| w == TARGETS[i].marker)
-                || !matches!(policy, OriginalPolicy::PreserveUnverified) {
+                || (!verified && !replacing && !matches!(policy, OriginalPolicy::PreserveUnverified)) {
                 return Err(Error::Conflict("An unrecorded or foreign side-by-side DLL exists. Open the installer to adopt a recognized BGE proxy; foreign DLLs are never overwritten.".into()));
             }
         }

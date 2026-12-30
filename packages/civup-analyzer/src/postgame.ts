@@ -1,27 +1,16 @@
 import type { CivupAnalysisMetric, CivupGameLog, CivupLogCoverage, CivupPostgameReport } from './postgame-types.ts'
+import { validMilitary } from './military-validation.ts'
 import { unpackPace } from './pace/section.ts'
 import { expandCompactReport } from './postgame-compact.ts'
 import { buildAnalysisTeams } from './postgame-teams.ts'
 import { EVENT_TYPES, CIVUP_ANALYSIS_METRICS, CIVUP_LATER_METRICS, CIVUP_LOG_METRICS } from './postgame-types.ts'
 import { hasOpeningSave, validStarts } from './start-types.ts'
 
-export const CIVUP_CSV_LOGS: ReadonlySet<string> = new Set([
+export const GAME_DETAIL_LOGS: ReadonlySet<string> = new Set([
   'CombatLog.csv',
   'AI_MayhemTracker.csv',
-  'Cultural_Identity.csv',
-  'DynamicEmpires.csv',
-  'Player_WarWeariness.csv',
   'City_BuildQueue.csv',
-  'Game_TradeManager.csv',
-  'Game_Influence.csv',
-  'Game_GreatPeople.csv',
-  'Game_Boosts.csv',
-  'Game_Religion.csv',
-  'Governors.csv',
-  'World_Congress.csv',
-  'Game_PlayerScores.csv',
-  'Player_Stats.csv',
-  'Player_Stats_2.csv',
+  'DiplomacyDeals.log',
 ])
 
 export const CIVUP_REPORT_IMPORT_LIMITS = {
@@ -85,7 +74,7 @@ export function compareAnalysisPlayersAtTurn(report: CivupPostgameReport, metric
 }
 
 /** Validate local report imports before rendering them. Accepts the full and the compact form. This establishes no authority. */
-export function parsePostgameReport(value: unknown): CivupPostgameReport {
+export function parsePostgameReport(value: unknown, options?: { ignoreUnknownFields?: boolean }): CivupPostgameReport {
   const invalid = () => {
     throw new Error('This file is not a supported CivUp game analysis report.')
   }
@@ -104,7 +93,7 @@ export function parsePostgameReport(value: unknown): CivupPostgameReport {
   if (!withinImportBounds(value)) return invalid()
   if (value != null && typeof value === 'object' && (value as Record<string, unknown>).schemaVersion === 2) {
     try {
-      value = expandCompactReport(value as Record<string, unknown>)
+      value = expandCompactReport(value as Record<string, unknown>, options?.ignoreUnknownFields)
     } catch {
       return invalid()
     }
@@ -119,8 +108,14 @@ export function parsePostgameReport(value: unknown): CivupPostgameReport {
   const hash = (candidate: unknown) => typeof candidate === 'string' && /^[a-f0-9]{64}$/.test(candidate)
   const uniqueIntegers = (candidate: unknown): candidate is number[] =>
     Array.isArray(candidate) && candidate.every(integer) && new Set(candidate).size === candidate.length
-  const keys = (candidate: Record<string, unknown>, allowed: string[]) =>
-    Object.keys(candidate).every(key => allowed.includes(key))
+  const keys = (candidate: Record<string, unknown>, allowed: string[]) => {
+    for (const key of Object.keys(candidate)) {
+      if (allowed.includes(key)) continue
+      if (!options?.ignoreUnknownFields) return false
+      delete candidate[key]
+    }
+    return true
+  }
   if (
     !object(value) ||
     !keys(value, [
@@ -140,6 +135,8 @@ export function parsePostgameReport(value: unknown): CivupPostgameReport {
       'events',
       'logs',
       'goldTransfers',
+      'military',
+      'frontContacts',
       'pace',
       'starts',
       'performance',
@@ -289,7 +286,7 @@ export function parsePostgameReport(value: unknown): CivupPostgameReport {
   )
   const validValues = (values: unknown) =>
     object(values) &&
-    Object.keys(values).length === metrics.length &&
+    keys(values, metrics) &&
     metrics.every(
       metric =>
         values[metric] === null ||
@@ -510,11 +507,46 @@ export function parsePostgameReport(value: unknown): CivupPostgameReport {
     value.pace = pace
   }
   const report = value as unknown as CivupPostgameReport
+  if (report.military !== undefined && !validMilitary(report, keys)) return invalid()
+  if (value.frontContacts !== undefined) {
+    if (!Array.isArray(value.frontContacts)) return invalid()
+    const teams = new Map<number, Map<number, number>>()
+    for (const player of report.players) {
+      if (player.classification !== 'major') continue
+      const byTurn = new Map<number, number>()
+      for (const point of player.turns) {
+        const identity = point.identity == null ? null : player.identities[point.identity]
+        if (point.coverage === 'eliminated' || identity?.alive === false) break
+        if (identity?.team != null && identity.team >= 0) byTurn.set(point.turn - 1, identity.team)
+      }
+      teams.set(player.slot, byTurn)
+    }
+    const seen = new Set<string>()
+    for (const row of value.frontContacts) {
+      if (
+        !object(row) ||
+        !keys(row, ['turn', 'slot', 'enemy', 'outgoing', 'incoming', 'units']) ||
+        !integer(row.turn) ||
+        row.turn < 1 ||
+        !integer(row.slot) ||
+        !integer(row.enemy) ||
+        !nullableBoolean(row.outgoing) ||
+        !nullableBoolean(row.incoming) ||
+        (row.units != null && (!integer(row.units) || row.outgoing !== row.units >= 2))
+      )
+        return invalid()
+      const team = teams.get(row.slot)?.get(row.turn)
+      const other = teams.get(row.enemy)?.get(row.turn)
+      const key = `${row.turn}:${row.slot}:${row.enemy}`
+      if (team == null || other == null || team === other || seen.has(key)) return invalid()
+      seen.add(key)
+    }
+  }
   if (report.starts !== undefined) {
     const majors = new Set(
       report.players.filter(player => player.classification === 'major').map(player => player.slot),
     )
-    if (!hasOpeningSave(report) || !validStarts(report.starts, majors)) return invalid()
+    if (!hasOpeningSave(report) || !validStarts(report.starts, majors, keys)) return invalid()
   }
   const expectedGaps = turns.flatMap((turn, index) =>
     index > 0 && turn > turns[index - 1]! + 1 ? [{ fromTurn: turns[index - 1]! + 1, toTurn: turn - 1 }] : [],

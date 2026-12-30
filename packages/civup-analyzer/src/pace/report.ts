@@ -63,7 +63,12 @@ export function analyzePaceReportBytes(source: string, bytes: Uint8Array, option
 }
 
 function analyzePace({ report, seats, stats }: ReturnType<typeof collectInputs>) {
-  const rows = parsePace(stats, seats)
+  let rows: ReturnType<typeof parsePace> = []
+  try {
+    rows = parsePace(stats, seats)
+  } catch {
+    // An unreadable stats log leaves the save values available.
+  }
   const players = seats.map(({ points, saves, ...seat }) => {
     const pace = rows.filter(r => r.slot === seat.slot)
     return Object.assign(seat, { series: playerSeries(saves, points, pace) })
@@ -85,6 +90,7 @@ interface LocalRecordingOptions {
   civRunning: boolean
   modifiedAt?: number
   unassigned?: boolean
+  ignoreLogs?: boolean
 }
 
 export function analyzeLocalRecording(
@@ -113,6 +119,7 @@ function analyzeRecording(
     attemptId: 'local',
     includeStarts: desktop === 'ranked',
     captureNames,
+    gameLogs: local?.ignoreLogs ? null : undefined,
     onSnapshot(snapshot) {
       if (!desktop) return
       if (local && !timestamps.length && (snapshot.gameTurn === 1 || snapshot.gameTurn === 2)) first = snapshot

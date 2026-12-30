@@ -25,7 +25,7 @@
     },
     {
       "path": "updater/src/managed.rs",
-      "sha256": "03a85e7bfd77928789cf9093fca90bb1acbe76a4c2871064afecbad564c5d74c"
+      "sha256": "0f84fb775e8745baa3d5a309ffb3b52482d4e5cebfed34ae9ecbec663c55669f"
     },
     {
       "path": "updater/src/managed_profile.rs",
@@ -33,9 +33,12 @@
     },
     {
       "path": "updater/src/release.rs",
-      "sha256": "01c5e60a13c455b426a98a23505d2acbaf07176c46aa6d83af043a92233a37bc"
+      "sha256": "4d3c6ccf33a69581a9fc5f976046e91cbe219eb9029936a4822a94535d3b0728"
     }
   ],
   "packaging": "Library-only Cargo.toml; CLI, game proxies and release binaries excluded.",
-  "localChanges": []
+  "localChanges": [
+    "updater/src/release.rs: verify the signed manifest for an installed version (scripts/vendor.mjs)",
+    "updater/src/managed.rs: guarded updates and explicit custom build replacement (scripts/vendor.mjs)"
+  ]
 }

@@ -33,7 +33,7 @@ export interface BenchmarkCohort {
   speed: string
   source: 'civup' | 'archive' | 'civgg'
   estimate?: 'rank-adjusted'
-  /** Save city sums instead of Civ's stats log. Never compared with log values. */
+  /** Save city sums instead of Civ's stats log. */
   basis?: 'save'
   /** Covers 2v2 to 6v6 together, whatever `mode` asked for it. */
   pooled?: true

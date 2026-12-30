@@ -3,6 +3,7 @@ import type { CivReplayTurnSnapshot } from '../civreplay/snapshot.ts'
 import type { BenchmarkCohort } from './types.ts'
 import { expect, test } from 'bun:test'
 import { civHash } from '../civ-hash.ts'
+import { districtUnlock } from './districts.ts'
 import {
   benchmarkChoices,
   createDistrictTracker,
@@ -24,7 +25,10 @@ const found = (count: number, extra: string[] = []) =>
   }) as unknown as CivReplayProgressionSnapshot
 const progress = (techs: number, civics = 0) => ({ techs: found(techs), civics: found(civics) })
 
-type District = Pick<CivReplayPlayerSnapshot['districts'][number], 'type' | 'x' | 'y' | 'cost'> & { built: number }
+type District = Pick<CivReplayPlayerSnapshot['districts'][number], 'type' | 'x' | 'y' | 'cost'> & {
+  built: number
+  cityId?: number
+}
 const district = (name: string, x: number, built: number, cost = 27): District => ({
   type: type(name),
   x,
@@ -87,11 +91,66 @@ test('follows each district from placement and keeps captured ones with the play
     snapshot(4, { 0: [], 1: [district('SEOWON', 5, 1), district('CAMPUS', 1, 1)] }),
   ]
   turns.forEach((turn, index) => tracker.add(turn, turns[index - 1] ?? null, index + 1))
-  expect(tracker.get(0)).toEqual([{ type: type('CAMPUS'), placed: 2, built: 3, discounted: false }])
+  expect(tracker.get(0)).toEqual([{ type: type('CAMPUS'), placed: 2, built: 3, discounted: false, city: null }])
   expect(tracker.get(1)).toMatchObject([{ type: type('SEOWON'), placed: 3, built: 4 }])
   expect(tracker.captured(1, district('CAMPUS', 1, 1))).toBeTrue()
   const row = savePaceTurn(snapshot(4, { 1: [district('CAMPUS', 1, 1)] }), null, 4, tracker).get(1)!
   expect(row.milestones).not.toContain('firstDistrict')
+})
+
+test('city numbers survive a lost capital, changed IDs, capture and recapture', () => {
+  const tracker = createDistrictTracker()
+  const add = (turn: number, sites: [number, number][][], districts: Record<number, District[]>) => {
+    const save = snapshot(turn, districts)
+    for (const owner of save.players.players)
+      owner.cities = sites[owner.id]!.map(([id, x]) => ({ id, x, y: 1 }) as CivReplayPlayerSnapshot['cities'][number])
+    tracker.add(save, null, turn)
+  }
+  const campus = (x: number, cityId: number) => ({ ...district('CAMPUS', x, 1), cityId })
+  add(1, [[[0, 10]], [[0, 2]]], { 0: [campus(10, 0)], 1: [campus(2, 0)] })
+  add(
+    2,
+    [
+      [
+        [0, 10],
+        [1, 2],
+        [2, 9],
+        [3, 7],
+      ],
+      [],
+    ],
+    { 0: [campus(2, 1), campus(9, 2), campus(7, 3), { ...district('HARBOR', 3, 1), cityId: 1 }], 1: [] },
+  )
+  add(
+    3,
+    [
+      [
+        [0, 5],
+        [2, 7],
+      ],
+      [[5, 10]],
+    ],
+    {
+      0: [campus(5, 0), { ...district('HOLY_SITE', 8, 1), cityId: 2 }],
+      1: [{ ...district('THEATER', 11, 1), cityId: 5 }],
+    },
+  )
+  add(4, [[[9, 10]], []], { 0: [{ ...district('AQUEDUCT', 12, 1), cityId: 9 }, campus(15, 77)], 1: [] })
+  expect(tracker.get(0).map(d => d.city)).toEqual([1, 3, 2, 4, 5, 2, 1, null])
+  expect(tracker.get(1).map(d => d.city)).toEqual([1, 2])
+})
+
+test('cities already present in a late first save have unknown order', () => {
+  const tracker = createDistrictTracker()
+  const first = [
+    { id: 1, x: 4, y: 0 },
+    { id: 2, x: 3, y: 0 },
+  ]
+  const campus = (cityId: number) => ({ ...district('CAMPUS', cityId, 1), cityId })
+  const start = snapshot(30, { 0: [campus(1)] }, { cities: first })
+  tracker.add(start, null, 30)
+  tracker.add(snapshot(31, { 0: [campus(2), campus(3)] }, { cities: [...first, { id: 3, x: 7, y: 0 }] }), start, 31)
+  expect(tracker.get(0).map(d => d.city)).toEqual([null, null, 3])
 })
 
 test('a district first seen after a missing save gets no price label', () => {
@@ -129,6 +188,13 @@ test('stores districts, and older analyses without them still open', () => {
   const copy = (value: unknown) => unpackPace(JSON.parse(JSON.stringify(value)))
   expect(copy(packPace(section))).toEqual(section)
   expect(copy(section)).toEqual(section)
+  for (const city of [1, 5, null]) {
+    const numbered = { ...section, players: [{ ...player, districts: [{ ...districts[0]!, city }] }] }
+    expect(copy(packPace(numbered))).toEqual(numbered)
+    expect(copy(numbered)).toEqual(numbered)
+  }
+  for (const city of [0, -1, 1.5, '1'])
+    expect(copy({ ...section, players: [{ ...player, districts: [{ ...districts[0]!, city }] }] })).toBeNull()
   expect(copy(packPace({ ...section, players: [player] }))?.players[0]).not.toHaveProperty('districts')
   expect(copy({ ...section, players: [{ ...player, districts: [{ type: 'CAMPUS' }] }] })).toBeNull()
 })
@@ -142,4 +208,14 @@ test('team games are only compared with the same leader, duels also with everyon
   }
   expect(benchmarkChoices({ ...target, mode: 'duel' }).some(choice => choice.leader === '*')).toBeTrue()
   expect(benchmarkChoices({ ...target, leader: '*' }).some(choice => choice.leader === '*')).toBeTrue()
+})
+
+test('unique districts unlock with the kind they replace, apart from two', () => {
+  expect(districtUnlock(type('SEOWON'))).toBe('TECH_WRITING')
+  expect(districtUnlock(type('HANSA'))).toBe('TECH_APPRENTICESHIP')
+  expect(districtUnlock(type('OPPIDUM'))).toBe('TECH_IRON_WORKING')
+  expect(districtUnlock(type('DIPLOMATIC_QUARTER'))).toBe('TECH_MATHEMATICS')
+  expect(districtUnlock(type('LIME_TEO_TOLLAN'))).toBe('CIVIC_STATE_WORKFORCE')
+  expect(districtUnlock(type('AQUEDUCT'))).toBeNull()
+  expect(districtUnlock(type('CITY_CENTER'))).toBeNull()
 })

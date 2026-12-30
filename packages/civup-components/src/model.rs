@@ -84,7 +84,8 @@ pub struct Installation {
     pub state: InstallationState,
     /// Better Game DLLs copied into the game by hand. CivUp doesn't manage these files.
     pub installed_by_hand: bool,
-    /// Set only when BOTH installed hashes match the same recorded release.
+    pub custom_build: bool,
+    /// Custom builds can report their own version independently of the ownership record.
     pub installed_version: Option<String>,
     pub recorded_version: Option<String>,
     pub originals_verified: Option<bool>,

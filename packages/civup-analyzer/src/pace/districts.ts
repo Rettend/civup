@@ -35,6 +35,52 @@ const uniques = new Set(
   Object.values<readonly string[]>(DISTRICT_FAMILIES).flatMap(names => names.map(name => civHash(`DISTRICT_${name}`))),
 )
 
+/** What unlocks each kind of district that counts toward discounts. Unique ones follow the kind they replace. */
+const DISTRICT_UNLOCKS = {
+  CAMPUS: 'TECH_WRITING',
+  HOLY_SITE: 'TECH_ASTROLOGY',
+  THEATER: 'CIVIC_DRAMA_POETRY',
+  COMMERCIAL_HUB: 'TECH_CURRENCY',
+  HARBOR: 'TECH_CELESTIAL_NAVIGATION',
+  INDUSTRIAL_ZONE: 'TECH_APPRENTICESHIP',
+  ENCAMPMENT: 'TECH_BRONZE_WORKING',
+  ENTERTAINMENT_COMPLEX: 'CIVIC_GAMES_RECREATION',
+  WATER_ENTERTAINMENT_COMPLEX: 'CIVIC_NATURAL_HISTORY',
+  PRESERVE: 'CIVIC_MYSTICISM',
+  AERODROME: 'TECH_FLIGHT',
+  GOVERNMENT: 'CIVIC_STATE_WORKFORCE',
+  DIPLOMATIC_QUARTER: 'TECH_MATHEMATICS',
+} as const satisfies Partial<Record<DistrictFamily, string>>
+export const DISCOUNT_FAMILIES = Object.keys(DISTRICT_UNLOCKS) as (keyof typeof DISTRICT_UNLOCKS)[]
+
+/** The techs and civics that directly need one of the unlocks above. */
+const UNLOCK_LEADS_TO: Record<string, readonly string[]> = {
+  TECH_WRITING: ['TECH_CURRENCY'],
+  TECH_ASTROLOGY: ['TECH_CELESTIAL_NAVIGATION'],
+  TECH_BRONZE_WORKING: ['TECH_IRON_WORKING'],
+  TECH_CURRENCY: ['TECH_MATHEMATICS', 'TECH_APPRENTICESHIP'],
+  TECH_MATHEMATICS: ['TECH_MILITARY_TACTICS', 'TECH_EDUCATION', 'TECH_BUTTRESS'],
+  TECH_APPRENTICESHIP: ['TECH_STIRRUPS', 'TECH_EDUCATION', 'TECH_GUNPOWDER'],
+  TECH_FLIGHT: ['TECH_RADIO'],
+  CIVIC_MYSTICISM: ['CIVIC_THEOLOGY'],
+  CIVIC_DRAMA_POETRY: ['CIVIC_RECORDED_HISTORY', 'CIVIC_THEOLOGY'],
+  CIVIC_STATE_WORKFORCE: ['CIVIC_GAMES_RECREATION', 'CIVIC_POLITICAL_PHILOSOPHY'],
+  CIVIC_GAMES_RECREATION: ['CIVIC_MILITARY_TRAINING', 'CIVIC_DEFENSIVE_TACTICS'],
+  CIVIC_NATURAL_HISTORY: ['CIVIC_CONSERVATION', 'CIVIC_MASS_MEDIA'],
+}
+export const unlockLeadsTo = (unlock: string) => UNLOCK_LEADS_TO[unlock] ?? []
+
+const ownUnlocks = new Map([
+  [civHash('DISTRICT_OPPIDUM'), 'TECH_IRON_WORKING'],
+  [civHash('DISTRICT_LIME_TEO_TOLLAN'), 'CIVIC_STATE_WORKFORCE'],
+])
+
+/** The tech or civic behind a district hash. Null for districts that don't count toward discounts. */
+export function districtUnlock(type: number): string | null {
+  const family = families.get(type)
+  return ownUnlocks.get(type) ?? DISTRICT_UNLOCKS[family as keyof typeof DISTRICT_UNLOCKS] ?? null
+}
+
 /** The base district for a district hash. Null for city centres, wonders and unknown districts. */
 export const districtFamily = (type: number) => families.get(type) ?? null
 
@@ -120,8 +166,35 @@ function districtKey({ type, x, y }: PlacedDistrict) {
   return family ? `${x}:${y}:${family}` : null
 }
 
+function position(city: CivReplayPlayerSnapshot['cities'][number]) {
+  return `${city.x}:${city.y}`
+}
+
+function createCityTracker() {
+  const sites = new Set<string>()
+  const bySlot = new Map<number, Map<string, number | null>>()
+  return (player: CivReplayPlayerSnapshot, turn: number) => {
+    const order = bySlot.get(player.id) ?? new Map<string, number | null>()
+    const unknown = !bySlot.has(player.id) && turn > 1 && player.cities.length > 1
+    bySlot.set(player.id, order)
+    const acquired = player.cities.filter(city => !order.has(position(city)))
+    // An existing city changed hands. Number newly settled cities first on a shared turn.
+    acquired.sort((a, b) => Number(sites.has(position(a))) - Number(sites.has(position(b))) || a.y - b.y || a.x - b.x)
+    for (const city of acquired) {
+      const key = position(city)
+      order.set(key, unknown ? null : order.size + 1)
+      sites.add(key)
+    }
+    const numbers = new Map<number, number | null>()
+    for (const city of player.cities)
+      numbers.set(city.id, numbers.has(city.id) ? null : (order.get(position(city)) ?? null))
+    return numbers
+  }
+}
+
 /** Follows every district across a recording, so a captured one stays with the player who placed it. */
 export function createDistrictTracker() {
+  const cityNumbers = createCityTracker()
   const seen = new Map<string, { slot: number; district: CivupPaceDistrict }>()
   const bySlot = new Map<number, CivupPaceDistrict[]>()
   return {
@@ -129,6 +202,7 @@ export function createDistrictTracker() {
       const before = previous?.turnFromName === turn - 1 ? previous : null
       const speed = snapshot.observedSettings?.gameSpeed
       for (const player of snapshot.players.players) {
+        const cities = cityNumbers(player, turn)
         const old = before?.players.players.find(entry => entry.id === player.id)
         for (const district of player.districts) {
           const key = districtKey(district)
@@ -141,6 +215,7 @@ export function createDistrictTracker() {
           const entry: CivupPaceDistrict = {
             type: district.type,
             placed: turn,
+            city: cities.get(district.cityId) ?? null,
             built: district.built ? turn : null,
             discounted: old ? districtDiscounted(district, old, player, speed) : null,
           }

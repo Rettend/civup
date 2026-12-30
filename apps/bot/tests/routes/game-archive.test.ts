@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { Hono } from 'hono'
 import { civHash, crc32 } from '@civup/analyzer'
 import { CIVUP_ANALYSIS_METRICS, CIVUP_REPORT_IMPORT_LIMITS, compactPostgameReport } from '@civup/analyzer/postgame'
+import { parseCiv6SaveMetadata } from '@civup/civ6-save-metadata'
 import { createDb, authUsers, accountPlayers, authAccounts } from '@civup/db'
 import { expandPublicExternalGameAnalysis, expandPublicGameAnalysis } from '@civup/session/game-archive'
 import { CIVUP_ACTIVITY_USER_ID_HEADER, CIVUP_INTERNAL_SECRET_HEADER } from '@civup/utils'
@@ -1685,32 +1686,340 @@ async function publicAnalysis(h: Awaited<ReturnType<typeof harness>>, path: stri
   return 'slots' in value ? expandPublicExternalGameAnalysis(value) : expandPublicGameAnalysis(value)
 }
 
-function boundarySave(turn: number) {
-  const save = Buffer.alloc(64)
-  save.write('CIV6')
-  save.writeUInt32LE(0x05d9b099, 4)
-  save.writeUInt32LE(2, 8)
-  save.writeUInt32LE(0xbde62c9d, 24)
-  save.writeUInt32LE(2, 28)
-  save.writeUInt32LE(turn, 40)
-  save.writeUInt32LE(0x00010000, 44)
-  return save
+interface RecordingOptions {
+  wrong?: boolean
+  extraAI?: boolean
+  gap?: number
+  actor?: string
+  ending?: string
+  science?: number
 }
-test('local reports are private until completion, deduplicated and checked against independent submissions', async () => {
+
+function boundarySave(turn: number, { wrong, extraAI }: RecordingOptions = {}) {
+  function words(...values: number[]) {
+    const bytes = Buffer.alloc(values.length * 4)
+    values.forEach((value, i) => bytes.writeUInt32LE(value, i * 4))
+    return bytes
+  }
+  const text = (key: number, value: string) =>
+    Buffer.concat([words(key, 5, 0x21000000 + value.length + 1, 0), Buffer.from(`${value}\0`)])
+  return Buffer.concat([
+    Buffer.from('CIV6'),
+    text(0x05d9b099, 'GAMESPEED_ONLINE'),
+    text(0x0b835c40, 'MAPSIZE_SMALL'),
+    words(0xbde62c9d, 2, 0, 0, turn),
+    ...(extraAI ? [0x655f9bc8, 0x1258ab5e, 0x8b51fae4] : [0x655f9bc8, 0x1258ab5e]).flatMap((marker, slot) => [
+      words(marker, 2, 0, 0, slot),
+      words(0xce42b995, 2, 0, 0, slot === 2 ? 1 : 3),
+      text(0xca55abbe, 'CIVILIZATION_LEVEL_FULL_CIV'),
+      text(0x9d5e5c2f, 'CIVILIZATION_TEST'),
+      text(0xe8cd5e5f, wrong || slot === 2 ? 'LEADER_OTHER' : slot ? 'LEADER_SUK_VERCINGETORIX' : 'LEADER_TRAJAN'),
+    ]),
+    words(0x00010000, 0),
+  ])
+}
+
+async function gameDetails(
+  h: Awaited<ReturnType<typeof harness>>,
+  start: number,
+  end: number,
+  options: RecordingOptions = {},
+) {
+  const report = fixtureReport(h.hash, h.bytes.length)
+  const turns = Array.from({ length: end - start + 1 }, (_, i) => start + i).filter(turn => turn !== options.gap)
+  if (options.gap) report.coverage.gaps = [{ fromTurn: options.gap, toTurn: options.gap }]
+  report.coverage.turns = turns
+  report.captures = await Promise.all(
+    turns.map(async (turn, sourceIndex) => ({
+      ...report.captures[0]!,
+      turn,
+      sourceIndex,
+      sha256: await archiveHash(boundarySave(turn, options)),
+    })),
+  )
+  report.contexts = [
+    {
+      sourceIndexes: turns.map((_, i) => i),
+      gameRandomSeed: null,
+      mapRandomSeed: null,
+      gameSpeed: 'GAMESPEED_ONLINE',
+      gameMode: null,
+      mapSize: 'MAPSIZE_SMALL',
+      mapFile: null,
+      mods: [],
+      bbgVersion: null,
+    },
+  ]
+  for (const p of report.players) {
+    Object.assign(p.identities[0]!, {
+      team: p.slot,
+      leader: p.slot ? 'LEADER_SUK_VERCINGETORIX' : 'LEADER_TRAJAN',
+      playerName: null,
+      observedSteamId: null,
+    })
+    p.turns = turns.map((turn, sourceIndex) => Object.assign({}, p.turns[0]!, { turn, sourceIndex }))
+  }
+  report.events = [{ ...report.events[0]!, turn: start + 1, previousTurn: start }]
+  return report
+}
+
+async function detailsFixture() {
   const h = await harness()
+  h.sqlite.exec(
+    `UPDATE match_participants SET civ_id=CASE team WHEN 0 THEN 'rome-trajan' ELSE 'gaul-vercingetorix' END`,
+  )
   const { attempt } = await (await h.approve()).json<any>()
+  const submit = async (start: number, end: number, options: RecordingOptions = {}) => {
+    const { actor = 'guest', ending, science = end } = options
+    const report = await gameDetails(h, start, end, options)
+    const samples = (options.extraAI ? [0, 1, 2] : [0, 1]).flatMap(slot =>
+      report.coverage.turns.map(turn => ({ slot, turn, metrics: { science } })),
+    )
+    return h.request(
+      `/api/games/session/attempts/${attempt.id}/analysis${ending ? `?ending=${ending}` : ''}`,
+      {
+        method: 'POST',
+        body: Bun.gzipSync(
+          JSON.stringify({
+            version: 1,
+            report: { ...compactPostgameReport(report), futureField: 42 },
+            samples,
+            logs: [],
+            first: boundarySave(start, options).toString('base64'),
+          }),
+        ),
+      },
+      actor,
+    )
+  }
+  const read = () => publicAnalysis(h, '/api/public/games/match/analysis')
+  return { h, attempt, submit, read }
+}
+
+async function completedDetails() {
+  const { h, submit, read } = await detailsFixture()
+  h.sqlite.exec(`INSERT INTO seasons(id,season_number,name,starts_at) VALUES('s',1,'Season',1);
+    UPDATE matches SET status='completed',season_id='s';
+    INSERT INTO season_match_reports(match_id,season_id,accepted_at,opponent_tiers) VALUES('match','s',3,'{}')`)
+  return { h, submit, read }
+}
+
+for (const longerFirst of [true, false]) {
+  test(`94 recorded turns with a gap beat 30 consecutive turns, longer recording ${longerFirst ? 'first' : 'last'}`, async () => {
+    const { h, submit, read } = await completedDetails()
+    const longer = () => submit(1, 95, { gap: 37 })
+    const shorter = () => submit(1, 30)
+    expect((await (longerFirst ? longer() : shorter())).status).toBe(200)
+    expect(await (await (longerFirst ? shorter() : longer())).json()).toMatchObject({
+      status: longerFirst ? 'retained' : 'stored',
+    })
+    const { turns, gaps } = (await read()).coverage
+    expect(turns).toHaveLength(94)
+    expect(turns.at(-1)).toBe(95)
+    expect(gaps).toEqual([{ fromTurn: 37, toTurn: 37 }])
+    expect(h.count('analysis_confirmations')).toBe(0)
+    expect(h.count('pace_samples')).toBe(188)
+    expect(h.sqlite.query('SELECT 1 FROM pace_samples WHERE turn=37').get()).toBeNull()
+  })
+}
+
+test('different lobby settings keep game details public and exclude the recording from pace averages', async () => {
+  const { h, submit, read } = await completedDetails()
+  const flags = () => h.sqlite.query('SELECT settings_mismatch, pace_processed FROM local_game_analysis').get()
+  expect((await submit(1, 2)).status).toBe(200)
+  h.sqlite.run(`INSERT INTO session_directory
+    (session_id,phase,mode,host_id,match_id,version,roster_json,config_json,created_at,updated_at,last_activity_at)
+    VALUES ('session','active','1v1','host','match',7,'{}','{"gameSettings":{"values":{"mapSize":"large"}}}',0,0,0)`)
+  expect((await submit(1, 3)).status).toBe(200)
+  expect((await read()).coverage.turns).toEqual([1, 2, 3])
+  expect(flags()).toEqual({ settings_mismatch: 1, pace_processed: 1 })
+  expect(h.count('pace_samples')).toBe(0)
+  h.sqlite.exec(`UPDATE session_directory SET config_json='{"gameSettings":{"values":{"speed":"standard"}}}'`)
+  expect((await submit(1, 4)).status).toBe(200)
+  expect(flags()).toEqual({ settings_mismatch: 1, pace_processed: 1 })
+  h.sqlite.exec(
+    `UPDATE session_directory SET config_json='{"gameSettings":{"values":{"speed":"online","mapSize":"small"}}}'`,
+  )
+  expect((await submit(1, 5)).status).toBe(200)
+  expect(flags()).toEqual({ settings_mismatch: 0, pace_processed: 1 })
+  expect(h.count('pace_samples')).toBe(10)
+})
+
+test('an extra AI seat is allowed while every mapped leader must still match', async () => {
+  const { h, submit, read } = await completedDetails()
+  expect(parseCiv6SaveMetadata(boundarySave(1, { extraAI: true })).players[2]).toMatchObject({
+    slot: 2,
+    isHuman: false,
+  })
+  expect((await submit(1, 3, { extraAI: true, wrong: true })).status).toBe(400)
+  expect((await submit(1, 3, { extraAI: true })).status).toBe(200)
+  expect((await read()).players).toHaveLength(2)
+  expect(h.count('pace_samples')).toBe(6)
+})
+
+for (const status of ['retained', 'mismatch']) {
+  test(`a ${status} submission can supply a missing victory only once`, async () => {
+    const { h, submit, read } = await completedDetails()
+    expect((await submit(1, 4, { ending: 'concession' })).status).toBe(200)
+    const result = await submit(1, status === 'retained' ? 3 : 4, { actor: 'host', ending: 'science-0', science: 10 })
+    expect(await result.json()).toMatchObject({ status })
+    expect((await submit(1, 5, { ending: 'culture-1' })).status).toBe(200)
+    const row = h.sqlite
+      .query<{ outcome: string }, []>(
+        "SELECT json_extract(draft_data, '$.outcome') outcome FROM matches WHERE id='match'",
+      )
+      .get()!
+    expect(JSON.parse(row.outcome)).toEqual({ type: 'victory', victoryType: 'science', winners: ['host'] })
+    expect((await read()).coverage.turns).toHaveLength(5)
+  })
+}
+
+test('the first recording wins ties even with a late start; only matching turns can disagree', async () => {
+  const { h, submit, read } = await completedDetails()
+  expect((await submit(3, 4, { wrong: true })).status).toBe(400)
+  expect((await submit(3, 4)).status).toBe(200)
+  expect((await read()).coverage.turns).toEqual([3, 4])
+  expect(await (await submit(1, 2)).json()).toMatchObject({ status: 'retained' })
+  expect((await read()).coverage.turns).toEqual([3, 4])
+  expect(h.count('pace_samples')).toBe(0)
+  expect((await submit(1, 3)).status).toBe(200)
+  expect(h.count('pace_samples')).toBe(6)
+  expect(await (await submit(1, 2)).json()).toMatchObject({ status: 'retained' })
+  expect((await submit(1, 3, { actor: 'host' })).status).toBe(200)
+  expect(h.count('analysis_confirmations')).toBe(1)
+  const responses = await Promise.all([submit(1, 4), submit(1, 6, { actor: 'host' }), submit(1, 5)])
+  expect(responses.map(r => r.status)).toEqual([200, 200, 200])
+  expect(h.count('analysis_confirmations')).toBe(0)
+  expect((await read()).coverage.turns).toEqual([1, 2, 3, 4, 5, 6])
+  expect(h.bucket.objects.size).toBe(2)
+  expect(h.count('pace_samples')).toBe(12)
+  expect(
+    h.sqlite.query(`SELECT DISTINCT json_extract(metrics,'$.science') AS science FROM pace_samples`).all(),
+  ).toEqual([{ science: 6 }])
+  h.sqlite.exec(
+    "CREATE TRIGGER reject_sample BEFORE INSERT ON pace_samples BEGIN SELECT RAISE(ABORT,'test failure'); END",
+  )
+  expect((await submit(1, 7)).status).toBe(503)
+  expect((await read()).coverage.turns).toHaveLength(6)
+  expect(h.count('pace_samples')).toBe(12)
+  expect(h.bucket.objects.size).toBe(2)
+})
+
+test('a failed public write leaves the previous game details readable', async () => {
+  const { h, submit, read } = await detailsFixture()
+  h.sqlite.exec("UPDATE matches SET status='completed'")
+  expect((await submit(1, 2)).status).toBe(200)
+  const put = h.bucket.put.bind(h.bucket)
+  h.bucket.put = async (key, body) => {
+    if (key.endsWith('/public.json')) throw Error('test failure')
+    return put(key, body)
+  }
+  expect((await submit(1, 3)).status).toBe(503)
+  expect((await read()).coverage.turns).toEqual([1, 2])
+  expect(h.bucket.objects.size).toBe(2)
+})
+
+test('the public game details preserve the finished game fields while excluding private and unknown data', async () => {
+  const { h, attempt, read } = await detailsFixture()
+  const report = await gameDetails(h, 1, 2)
+  report.starts = starts
+  report.military = {
+    players: report.players.map(({ slot }) => ({
+      slot,
+      healed: null,
+      units: [],
+      opponents: [],
+      bestUnit: null,
+      army: null,
+      pillaged: null,
+    })),
+  }
+  report.frontContacts = [{ turn: 1, slot: 0, enemy: 1, outgoing: true, incoming: false, units: 2 }]
+  report.logs.deals = { ...report.logs.deals, status: 'recorded', sha256: h.hash, rows: 1, firstTurn: 1, lastTurn: 1 }
+  report.goldTransfers = [{ turn: 1, from: 0, to: 1, amount: 17, duration: 30 }]
+  report.pace = {
+    speed: 'GAMESPEED_ONLINE',
+    mode: 'duel',
+    players: report.players.map(({ slot, identities }) => ({
+      slot,
+      leader: identities[0]!.leader,
+      isHuman: true,
+      log: [{ turn: 2, metrics: { science: 18, faith: 6 } }],
+      turns: [],
+      timings: { campus: 2 },
+      districts: [{ type: 17, city: 2, placed: 1, built: 2, discounted: true }],
+    })),
+  }
+  const event = report.events[0]!
+  report.events.push(
+    ...(
+      [
+        ['cityOwnerChanged', { name: 'Riverside', previousOwner: 1 }],
+        ['civicCompleted', { hash: 15, boosted: true }],
+        ['districtPlaced', { districtType: 17 }],
+        ['pantheonChanged', { currentPantheon: 88 }],
+        ['governmentChanged', { previousGovernment: 1, currentGovernment: 3 }],
+        ['ageChanged', { currentHasGoldenAge: true, previousHasGoldenAge: false }],
+        ['governorAssigned', { governorType: 7 }],
+        ['cityBuiltItemCompleted', { itemHash: 10 }],
+      ] as const
+    ).map(([type, details]) => Object.assign({}, event, { id: type, type, details })),
+  )
+  const payload = {
+    version: 1,
+    report: { ...structuredClone(compactPostgameReport(report)), votes: ['private'], future: true },
+    samples: [],
+    first: boundarySave(1).toString('base64'),
+    last: boundarySave(2).toString('base64'),
+    logs: [
+      'DiplomacyDeals.log',
+      'CombatLog.csv',
+      'AI_MayhemTracker.csv',
+      'City_BuildQueue.csv',
+      'Player_Stats.csv',
+      'other.log',
+    ].map(name => ({ name, text: 'log' })),
+  }
+  const send = () =>
+    h.request(`/api/games/session/attempts/${attempt.id}/analysis`, {
+      method: 'POST',
+      body: Bun.gzipSync(JSON.stringify(payload)),
+    })
+  Object.assign(payload.report.military!, { future: true })
+  Object.assign(payload.report.starts![0]!, { future: true })
+  Object.assign(payload.report.players[0]!.values, { future: [1, 2] })
+  const last = payload.last
+  payload.last = payload.first
+  expect((await send()).status).toBe(400)
+  payload.last = last
+  expect((await send()).status).toBe(200)
+  const stored = JSON.parse(new TextDecoder().decode(Bun.gunzipSync([...h.bucket.objects.values()][0]!)))
+  expect(stored.logs).toEqual(payload.logs.slice(0, 4))
+  expect(stored).not.toHaveProperty('last')
+  expect(stored.report).not.toHaveProperty('votes')
+  h.sqlite.exec("UPDATE matches SET status='completed'")
+  const result = await read()
+  expect(result).toMatchObject({
+    starts: report.starts,
+    pace: report.pace,
+    military: report.military,
+    frontContacts: report.frontContacts,
+    goldTransfers: [{ turn: 1, fromPlayerId: 'host', toPlayerId: 'guest', amount: 17, duration: 30 }],
+  })
+  expect(result.players[0].turns[1].values).toMatchObject({ science: 18, faithIncome: 6 })
+  expect(result.events.map((e: { details: unknown }) => e.details)).toEqual([
+    { hash: 42 },
+    ...report.events.slice(1).map(e => e.details),
+  ])
+  expect(JSON.stringify(result)).not.toMatch(/votes|private|future|untrusted/)
+})
+
+test('local reports are private until completion, deduplicated and checked against independent submissions', async () => {
+  const { h, attempt } = await detailsFixture()
   const first = boundarySave(1)
   const last = boundarySave(2)
-  const report = fixtureReport(h.hash, h.bytes.length)
+  const report = await gameDetails(h, 1, 2)
   report.starts = starts
-  report.captures[0]!.sha256 = await archiveHash(first)
-  report.captures[1]!.sha256 = await archiveHash(last)
-  for (const p of report.players) {
-    for (const id of p.identities) {
-      id.playerName = null
-      id.observedSteamId = null
-    }
-  }
   const submit = (actor: string, science = 4, size = 0, ending = '') =>
     h.request(
       `/api/games/session/attempts/${attempt.id}/analysis${ending}`,

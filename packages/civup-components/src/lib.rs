@@ -14,7 +14,8 @@
 //!
 //! `detect` returns Steam-manifest candidates without selecting one. The host explicitly chooses
 //! a validated game path. BGE installs beside Steam's DLLs. First install needs acknowledgement only
-//! to adopt unrecorded BGE proxies or unauthenticated legacy backups; update uses recorded files only.
+//! to adopt unrecorded BGE proxies or unauthenticated legacy backups. Automatic updates require
+//! recorded hashes or a matching pair from a signed release manifest.
 //! Unknown files and new game-build compatibility require separate review, never a guess that a DLL
 //! is vanilla.
 //! Installed/recorded versions are not the version loaded by a running game.
@@ -59,10 +60,13 @@ pub struct ComponentManager {
 struct State {
     config: Config,
     cache: Option<CachedRelease>,
+    auto_failed: Option<Instant>,
+    installed_manifest: Option<Arc<release::Manifest>>,
+    lookup_failed: Option<(String, Instant)>,
 }
 struct CachedRelease {
     directory: TempDir,
-    manifest: release::Manifest,
+    manifest: Arc<release::Manifest>,
     info: ReleaseInfo,
     checked: Instant,
 }
@@ -92,6 +96,9 @@ impl ComponentManager {
             state: Arc::new(Mutex::new(State {
                 config,
                 cache: None,
+                auto_failed: None,
+                installed_manifest: None,
+                lookup_failed: None,
             })),
             backend,
         })
@@ -119,7 +126,7 @@ impl ComponentManager {
         };
         let root = discovery::canonical_game(&path, Operation::SelectGame)?;
         let inspection = self.read_game(&root, Operation::SelectGame)?;
-        let status = describe(&root, &inspection, fresh_cache(&state));
+        let status = describe(&root, &inspection, &state);
         state.config.game_dir = Some(root);
         Ok(Some(status))
     }
@@ -127,13 +134,59 @@ impl ComponentManager {
         let state = self.lock(Operation::Inspect)?;
         let root = selected_game(&state, Operation::Inspect)?;
         let inspection = self.read_game(&root, Operation::Inspect)?;
-        Ok(describe(&root, &inspection, fresh_cache(&state)))
+        Ok(describe(&root, &inspection, &state))
     }
 
-    /// Explicit check only; no polling or automatic install. A failed refresh retains the previous
-    /// verified session cache, but returns an error rather than pretending the check succeeded.
+    /// A failed refresh returns an error and retains the last verified release.
     pub fn check_release(&self, force: bool) -> Result<ReleaseInfo> {
         let mut state = self.lock(Operation::CheckRelease)?;
+        let info = self.check(&mut state, force)?;
+        if let Ok(root) = selected_game(&state, Operation::CheckRelease) {
+            if self
+                .read_game(&root, Operation::Inspect)
+                .is_ok_and(|i| i.ownership.is_none() && complete(&i))
+            {
+                self.check_unrecorded(&mut state, &root);
+            }
+        }
+        Ok(info)
+    }
+    fn check_unrecorded(&self, state: &mut State, root: &Path) {
+        let Some(core) = proxy_bytes(root, 0) else {
+            return;
+        };
+        let Some(version) = build_version(&core) else {
+            return;
+        };
+        let Some(cache) = &state.cache else { return };
+        if cache.manifest.version == version {
+            state.installed_manifest = Some(cache.manifest.clone());
+            state.lookup_failed = None;
+            return;
+        }
+        if state
+            .installed_manifest
+            .as_ref()
+            .is_some_and(|m| m.version == version)
+            || state
+                .lookup_failed
+                .as_ref()
+                .is_some_and(|(v, t)| *v == version && t.elapsed() < state.config.release_cache_ttl)
+        {
+            return;
+        }
+        let manifest = tempfile::tempdir_in(cache.directory.path())
+            .ok()
+            .and_then(|dir| self.backend.fetch_version(&version, dir.path()).ok());
+        if let Some(manifest) = manifest {
+            state.installed_manifest = Some(Arc::new(manifest));
+            state.lookup_failed = None;
+        } else {
+            state.lookup_failed = Some((version, Instant::now()));
+        }
+    }
+
+    fn check(&self, state: &mut State, force: bool) -> Result<ReleaseInfo> {
         if !force {
             if let Some(cache) = &state.cache {
                 if cache.checked.elapsed() < state.config.release_cache_ttl {
@@ -164,7 +217,7 @@ impl ComponentManager {
         let info = release_info(&manifest, &bytes);
         state.cache = Some(CachedRelease {
             directory,
-            manifest,
+            manifest: Arc::new(manifest),
             info: info.clone(),
             checked: Instant::now(),
         });
@@ -214,42 +267,158 @@ impl ComponentManager {
                 } else {
                     managed::OriginalPolicy::RecordedOnly
                 },
+                &mut || true,
             )
             .map_err(|e| ComponentError::installer(Operation::Install, e))?;
         Ok(self.completed(&state, &root, Operation::Install))
     }
     pub fn update(&self, release_id: &str) -> Result<MutationOutcome> {
+        self.update_if(release_id, || true)
+    }
+
+    pub fn update_if(
+        &self,
+        release_id: &str,
+        mut allowed: impl FnMut() -> bool,
+    ) -> Result<MutationOutcome> {
         let mut state = self.lock(Operation::Update)?;
+        self.apply_update(
+            &mut state,
+            release_id,
+            managed::OriginalPolicy::RecordedOnly,
+            &mut allowed,
+        )
+    }
+
+    /// Only after the player confirms replacing a recognized custom BGE build.
+    pub fn replace_custom(
+        &self,
+        release_id: &str,
+        mut allowed: impl FnMut() -> bool,
+    ) -> Result<MutationOutcome> {
+        let mut state = self.lock(Operation::Update)?;
+        self.apply_update(
+            &mut state,
+            release_id,
+            managed::OriginalPolicy::ReplaceCustom,
+            &mut allowed,
+        )
+    }
+
+    /// The host checks the player's match again after verification, before the installer writes.
+    pub fn automatic_update(
+        &self,
+        mut allowed: impl FnMut() -> bool,
+    ) -> Result<Option<MutationOutcome>> {
+        let mut state = self.lock(Operation::Update)?;
+        if state
+            .auto_failed
+            .is_some_and(|t| t.elapsed() < state.config.release_cache_ttl)
+        {
+            return Ok(None);
+        }
         let root = selected_game(&state, Operation::Update)?;
         let before = self.read_game(&root, Operation::Update)?;
+        if !complete(&before) {
+            return Ok(None);
+        }
+        let result = (|| {
+            let release = self.check(&mut state, false)?;
+            let (version, policy) = if let Some(owned) = before.ownership {
+                (owned.release, managed::OriginalPolicy::Automatic)
+            } else {
+                self.check_unrecorded(&mut state, &root);
+                let Some(startup) = proxy_bytes(&root, 1) else {
+                    return Ok(None);
+                };
+                let Some(proof) = official_pair(&root, &state, &startup) else {
+                    return Ok(None);
+                };
+                (proof.version.clone(), verified_policy(proof))
+            };
+            if !older(&version, &release.version) {
+                return Ok(None);
+            }
+            self.install_update(&mut state, &root, &release.id, policy, &mut allowed)
+                .map(Some)
+        })();
+        if result.as_ref().is_err_and(|e| e.code != ErrorCode::Busy) {
+            state.auto_failed = Some(Instant::now());
+        }
+        result
+    }
+
+    fn apply_update(
+        &self,
+        state: &mut State,
+        release_id: &str,
+        policy: managed::OriginalPolicy,
+        allowed: &mut dyn FnMut() -> bool,
+    ) -> Result<MutationOutcome> {
+        let root = selected_game(state, Operation::Update)?;
+        let before = self.read_game(&root, Operation::Update)?;
         no_pending(&before, Operation::Update)?;
-        let owned = before
-            .ownership
-            .as_ref()
-            .ok_or_else(|| ComponentError::new(ErrorCode::NotManaged, Operation::Update))?;
-        if before.files.contains(&managed::FileState::Changed) {
+        let replacing = matches!(policy, managed::OriginalPolicy::ReplaceCustom);
+        let policy = if !replacing && before.ownership.is_none() {
+            if !complete(&before) {
+                return Err(ComponentError::new(
+                    ErrorCode::NotManaged,
+                    Operation::Update,
+                ));
+            }
+            let target_version = selected_release(state, release_id, Operation::Update)?
+                .info
+                .version
+                .clone();
+            let proof = proxy_bytes(&root, 1)
+                .and_then(|startup| official_pair(&root, state, &startup))
+                .ok_or_else(|| ComponentError::new(ErrorCode::NotManaged, Operation::Update))?;
+            if !older(&proof.version, &target_version) {
+                return Err(ComponentError::new(
+                    ErrorCode::DowngradeBlocked,
+                    Operation::Update,
+                ));
+            }
+            verified_policy(proof)
+        } else {
+            policy
+        };
+        if (replacing && !describe(&root, &before, state).custom_build)
+            || (!replacing && before.files.contains(&managed::FileState::Changed))
+        {
             return Err(ComponentError::new(
                 ErrorCode::InstallationChanged,
                 Operation::Update,
             ));
         }
-        let cache = selected_release(&mut state, release_id, Operation::Update)?;
-        if older(&cache.info.version, &owned.release) {
+        let cache = selected_release(state, release_id, Operation::Update)?;
+        if before
+            .ownership
+            .as_ref()
+            .is_some_and(|o| older(&cache.info.version, &o.release))
+        {
             return Err(ComponentError::new(
                 ErrorCode::DowngradeBlocked,
                 Operation::Update,
             ));
         }
-        self.download(&mut state, release_id, Operation::Update)?;
+        self.install_update(state, &root, release_id, policy, allowed)
+    }
+
+    fn install_update(
+        &self,
+        state: &mut State,
+        root: &Path,
+        release_id: &str,
+        policy: managed::OriginalPolicy,
+        allowed: &mut dyn FnMut() -> bool,
+    ) -> Result<MutationOutcome> {
+        self.download(state, release_id, Operation::Update)?;
         let cache = state.cache.as_ref().unwrap();
         self.backend
-            .install(
-                &root,
-                cache.directory.path(),
-                managed::OriginalPolicy::RecordedOnly,
-            )
+            .install(root, cache.directory.path(), policy, allowed)
             .map_err(|e| ComponentError::installer(Operation::Update, e))?;
-        Ok(self.completed(&state, &root, Operation::Update))
+        Ok(self.completed(state, root, Operation::Update))
     }
     pub fn remove(&self) -> Result<MutationOutcome> {
         let state = self.lock(Operation::Remove)?;
@@ -280,6 +449,9 @@ impl ComponentManager {
     /// Call before native-host shutdown, since process::exit does not run Rust destructors.
     pub fn clear_cache(&self) -> Result<()> {
         let mut state = self.lock(Operation::ClearCache)?;
+        state.installed_manifest = None;
+        state.lookup_failed = None;
+        state.auto_failed = None;
         if let Some(cache) = state.cache.take() {
             cache.directory.close().map_err(|e| {
                 ComponentError::new(ErrorCode::CacheUnavailable, Operation::ClearCache)
@@ -298,7 +470,7 @@ impl ComponentManager {
         match self.read_game(root, Operation::Inspect) {
             Ok(inspection) => MutationOutcome {
                 operation,
-                installation: Some(describe(root, &inspection, fresh_cache(state))),
+                installation: Some(describe(root, &inspection, state)),
                 inspection_error: None,
             },
             Err(error) => MutationOutcome {
@@ -495,34 +667,126 @@ fn older(target: &str, installed: &str) -> bool {
         _ => false,
     }
 }
-/// The game's own folder never has a winmm.dll, and other mods use that name too.
-fn installed_by_hand(root: &Path) -> bool {
-    use std::io::Read;
-    const LIMIT: u64 = 64 * 1024 * 1024;
-    const MARKER: &[u8] = b"BetterGameDLLs";
-    let path = root.join("Base/Binaries/Win64Steam/winmm.dll");
-    if !path
-        .symlink_metadata()
-        .is_ok_and(|m| m.is_file() && m.len() <= LIMIT)
-    {
-        return false;
+fn proxy_bytes(root: &Path, index: usize) -> Option<Vec<u8>> {
+    let target = &managed::TARGETS[index];
+    let path = root.join(target.dest).join(target.name);
+    let meta = path.symlink_metadata().ok()?;
+    if !meta.is_file() || meta.len() > release::MAX_DLL_SIZE {
+        return None;
     }
     let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .and_then(|file| file.take(LIMIT).read_to_end(&mut bytes))
-        .is_ok()
-        && bytes.windows(MARKER.len()).any(|part| part == MARKER)
+    fs::File::open(path)
+        .ok()?
+        .take(release::MAX_DLL_SIZE)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    contains(&bytes, b"BetterGameDLLs").then_some(bytes)
 }
-fn describe(
-    root: &Path,
-    inspection: &managed::Inspection,
-    cache: Option<&CachedRelease>,
-) -> Installation {
-    let installed = inspection.ownership.is_some()
+
+fn contains(bytes: &[u8], marker: &[u8]) -> bool {
+    bytes.windows(marker.len()).any(|part| part == marker)
+}
+
+fn build_version(bytes: &[u8]) -> Option<String> {
+    for marker in [
+        b"dll_version".as_slice(),
+        b"BGD_GameCore_XP2.dll",
+        b"BgdVersion=",
+    ] {
+        let Some(start) = bytes.windows(marker.len()).position(|part| part == marker) else {
+            continue;
+        };
+        let rest = &bytes[start + marker.len()..];
+        let length = rest
+            .iter()
+            .take(32)
+            .take_while(|c| c.is_ascii_digit() || **c == b'.')
+            .count();
+        let version = std::str::from_utf8(&rest[..length]).ok()?;
+        if semver::Version::parse(version).is_ok() {
+            return Some(version.into());
+        }
+    }
+    None
+}
+
+fn complete(inspection: &managed::Inspection) -> bool {
+    !inspection.recovery_pending
         && inspection
             .files
             .iter()
-            .all(|s| *s == managed::FileState::Installed);
+            .all(|s| *s == managed::FileState::Installed)
+}
+
+// Embedded versions locate metadata. Only a signed manifest matching both files proves the build.
+fn official_pair<'a>(
+    root: &Path,
+    state: &'a State,
+    startup: &[u8],
+) -> Option<&'a release::Manifest> {
+    let winmm = hash(startup);
+    let core = hash(&proxy_bytes(root, 0)?);
+    state
+        .cache
+        .as_ref()
+        .map(|c| c.manifest.as_ref())
+        .into_iter()
+        .chain(state.installed_manifest.as_deref())
+        .find(|manifest| {
+            managed::TARGETS
+                .iter()
+                .zip([&core, &winmm])
+                .all(|(target, digest)| {
+                    manifest
+                        .files
+                        .iter()
+                        .any(|f| f.name == target.name && &f.sha256 == digest)
+                })
+        })
+}
+
+fn verified_policy(manifest: &release::Manifest) -> managed::OriginalPolicy {
+    managed::OriginalPolicy::VerifiedPair(managed::TARGETS.each_ref().map(|target| {
+        let file = manifest
+            .files
+            .iter()
+            .find(|f| f.name == target.name)
+            .expect("validated pair");
+        file.sha256
+            .as_bytes()
+            .try_into()
+            .expect("validated SHA-256")
+    }))
+}
+
+struct CustomBuild {
+    version: Option<String>,
+}
+
+fn custom_build(root: &Path, inspection: &managed::Inspection) -> Option<CustomBuild> {
+    let mut version = None;
+    for (i, marker) in [b"RolloverProxyStatus".as_slice(), b"StartupProxyStatus"]
+        .iter()
+        .enumerate()
+    {
+        match inspection.files[i] {
+            managed::FileState::Installed => continue,
+            managed::FileState::Changed => {
+                let bytes = proxy_bytes(root, i)?;
+                if !contains(&bytes, marker) {
+                    return None;
+                }
+                version = build_version(&bytes).or(version);
+            }
+            _ => return None,
+        }
+    }
+    Some(CustomBuild { version })
+}
+
+fn describe(root: &Path, inspection: &managed::Inspection, manager: &State) -> Installation {
+    let cache = fresh_cache(manager);
+    let installed = inspection.ownership.is_some() && complete(inspection);
     let state = if inspection.recovery_pending {
         InstallationState::RecoveryRequired
     } else if installed {
@@ -532,12 +796,42 @@ fn describe(
     } else {
         InstallationState::Unmanaged
     };
+    let startup = (state == InstallationState::Unmanaged)
+        .then(|| proxy_bytes(root, 1))
+        .flatten();
+    let unrecorded = complete(inspection) && inspection.ownership.is_none();
+    let proof = startup
+        .as_deref()
+        .filter(|_| unrecorded)
+        .and_then(|bytes| official_pair(root, manager, bytes));
+    let custom = if unrecorded && proof.is_none() {
+        Some(CustomBuild {
+            version: startup
+                .as_deref()
+                .and_then(build_version)
+                .or_else(|| proxy_bytes(root, 0).and_then(|b| build_version(&b))),
+        })
+    } else if state == InstallationState::RepairRequired {
+        custom_build(root, inspection)
+    } else {
+        None
+    };
     let update =
-        match (&inspection.ownership, cache) {
+        match (&inspection.ownership, cache, proof) {
             _ if inspection.recovery_pending || state == InstallationState::RepairRequired => {
                 UpdateAvailability::RepairRequired
             }
-            (Some(owned), Some(cache)) if installed => {
+            (None, Some(cache), Some(proof)) => {
+                let version = &proof.version;
+                if version == &cache.info.version {
+                    UpdateAvailability::Current
+                } else if older(version, &cache.info.version) {
+                    UpdateAvailability::Available
+                } else {
+                    UpdateAvailability::OlderRelease
+                }
+            }
+            (Some(owned), Some(cache), _) if installed => {
                 if managed::TARGETS.iter().enumerate().all(|(i, target)| {
                     cache.manifest.files.iter().any(|f| {
                         f.name == target.name && f.sha256 == owned.files[i].installed_sha256
@@ -555,12 +849,15 @@ fn describe(
     Installation {
         game_dir: root.into(),
         state,
-        installed_by_hand: state == InstallationState::Unmanaged && installed_by_hand(root),
+        installed_by_hand: startup.is_some(),
+        custom_build: custom.is_some(),
         installed_version: inspection
             .ownership
             .as_ref()
             .filter(|_| installed)
-            .map(|o| o.release.clone()),
+            .map(|o| o.release.clone())
+            .or_else(|| proof.map(|m| m.version.clone()))
+            .or_else(|| custom.and_then(|build| build.version)),
         recorded_version: inspection.ownership.as_ref().map(|o| o.release.clone()),
         originals_verified: inspection.ownership.as_ref().map(|o| o.originals_verified),
         recovery_pending: inspection.recovery_pending,

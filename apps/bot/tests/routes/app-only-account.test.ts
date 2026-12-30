@@ -331,6 +331,10 @@ test('the feature switch gives everyone the same answer, and the app cannot chan
 test('recordings from the app are refused, and Discord uploads are answered as before', async () => {
   const { env, send } = await setup()
   const { token } = await enroll(env, player)
+  const enabled = { ...env, APP_GAME_DETAILS_ENABLED: 'true' }
+  const post = { method: 'POST', headers: bearer(token), body: '{}' }
+  expect((await send('/api/games/session/attempts/attempt/analysis', post, enabled)).status).toBe(409)
+  expect((await send('/api/games/session/attempts/attempt/uploads', post, enabled)).status).toBe(413)
   for (const path of [
     '/api/uploads/autosaves/init',
     '/api/external-games',

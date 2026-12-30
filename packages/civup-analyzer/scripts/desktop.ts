@@ -7,7 +7,7 @@ import {
 } from '@civup/civ6-save-metadata'
 import { localStartsAllowed } from '../src/local-saves.ts'
 import { analyzeLocalRecording, analyzeRankedReport } from '../src/pace/report.ts'
-import { CIVUP_CSV_LOGS, unpackPace } from '../src/postgame.ts'
+import { GAME_DETAIL_LOGS, unpackPace } from '../src/postgame.ts'
 import { extractSaveFilesFromSourceBytes, readSaveEntry, recordingEntries } from '../src/save-source.ts'
 import { hasOpeningSave } from '../src/start-types.ts'
 
@@ -44,7 +44,7 @@ export function rankedPayload(bytes: Uint8Array, local: ReturnType<typeof analyz
   const logs = []
   for (const entry of entries) {
     const name = entry.name.split('/').at(-1)!
-    if (CIVUP_CSV_LOGS.has(name)) {
+    if (GAME_DETAIL_LOGS.has(name)) {
       logs.push({
         name,
         text: redact(new TextDecoder('latin1').decode(readZipEntryData(bytes, entry, inflateRawSync))),
@@ -59,10 +59,12 @@ export function rankedPayload(bytes: Uint8Array, local: ReturnType<typeof analyz
   const last = report.coverage.turns.at(-1)!
   const samples =
     unpackPace(local.report.pace)?.players.flatMap(p =>
-      p.log.filter(row => row.turn <= last).map(row => ({ ...row, slot: p.slot })),
+      p.log.filter(row => row.turn <= last).map(({ turn, metrics }) => ({ turn, metrics, slot: p.slot })),
     ) ?? []
-  const payload = Bun.gzipSync(JSON.stringify({ version: 1, report, samples, logs, first: save(1), last: save(last) }))
-  if (payload.length > 12 * 1024 * 1024) throw Error('Analysis too large')
+  const payload = Bun.gzipSync(
+    JSON.stringify({ version: 1, report, samples, logs, first: save(report.coverage.turns[0]!) }),
+  )
+  if (payload.length > 12 * 1024 * 1024) throw Error('Game details too large')
   return payload
 }
 function practiceGroups(bytes: Uint8Array) {
@@ -112,8 +114,14 @@ if (import.meta.main && process.argv[2] === 'query') {
   } else {
     const { groups, unassigned } = practiceGroups(bytes)
     const options = localOptions(state)
+    const ignoreLogs = groups.length !== 1 || unassigned
     for (const [i, names] of groups.entries()) {
-      const local = analyzeLocalRecording('game.zip', bytes, names, options && { ...options, unassigned })
+      const local = analyzeLocalRecording(
+        'game.zip',
+        bytes,
+        names,
+        options || ignoreLogs ? { civRunning: true, ...options, unassigned, ignoreLogs } : undefined,
+      )
       const target = i === 0 ? out! : `${out!}.${i}`
       if (
         extra === '--keep-opening' &&
@@ -124,7 +132,7 @@ if (import.meta.main && process.argv[2] === 'query') {
         const [save] = extractSaveFilesFromSourceBytes('game.zip', bytes, { captureNames: names, limit: 1 })
         if (save) await Bun.write(`${target}.opening`, save.bytes)
       }
-      await Bun.write(target, JSON.stringify(local))
+      await Bun.write(target, JSON.stringify({ ...local, localLogVersion: 1 }))
     }
   }
 }

@@ -523,6 +523,9 @@ impl CaptureStore {
         )?;
         Ok(hash)
     }
+    pub fn set_auto_upload(&mut self, enabled: bool) {
+        self.config.auto_upload = enabled;
+    }
     /// Takes a new size limit without opening the store again.
     pub fn set_limit(&mut self, bytes: u64) {
         self.config.max_archive_bytes = bytes;

@@ -44,21 +44,24 @@ export function calculatePermanentAllyFfaRatingUpdates(
   if ('error' in effectiveRows) return effectiveRows
 
   const teams = groupEffectiveRowsByTeam(effectiveRows)
-  const syntheticUpdates = calculateRatings({
-    type: 'team',
-    teams: teams.map((teamRows, teamIndex) => {
-      const ratings = teamRows.map(row => resolveRating(row.playerId))
-      return {
-        players: [
-          {
-            playerId: `permanent-ally-pair:${teamIndex}`,
-            mu: average(ratings.map(rating => rating.mu)),
-            sigma: average(ratings.map(rating => rating.sigma)),
-          },
-        ],
-      }
-    }),
-  }, { policy })
+  const syntheticUpdates = calculateRatings(
+    {
+      type: 'team',
+      teams: teams.map((teamRows, teamIndex) => {
+        const ratings = teamRows.map(row => resolveRating(row.playerId))
+        return {
+          players: [
+            {
+              playerId: `permanent-ally-pair:${teamIndex}`,
+              mu: average(ratings.map(rating => rating.mu)),
+              sigma: average(ratings.map(rating => rating.sigma)),
+            },
+          ],
+        }
+      }),
+    },
+    { policy },
+  )
 
   const updates: RatingUpdate[] = []
   for (let teamIndex = 0; teamIndex < teams.length; teamIndex++) {

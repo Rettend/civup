@@ -9,6 +9,7 @@ struct Fake {
     removes: AtomicUsize,
     recoveries: AtomicUsize,
     fail_check: AtomicBool,
+    bad_signature: AtomicBool,
     oversized_manifest: AtomicBool,
     install_error: Mutex<Option<managed::Error>>,
     fail_inspection_after_install: AtomicBool,
@@ -40,7 +41,11 @@ impl Backend for Fake {
         _game: &Path,
         _package: &Path,
         policy: managed::OriginalPolicy,
+        allowed: &mut dyn FnMut() -> bool,
     ) -> std::result::Result<(), managed::Error> {
+        if !allowed() {
+            return Err(managed::Error::Busy);
+        }
         self.installs.lock().unwrap().push(matches!(
             policy,
             managed::OriginalPolicy::PreserveUnverified
@@ -76,7 +81,21 @@ impl Backend for Fake {
         fs::write(work.join("manifest.json.sig"), b"synthetic test signature").unwrap();
         Ok(manifest())
     }
+    fn fetch_version(
+        &self,
+        version: &str,
+        _work: &Path,
+    ) -> std::result::Result<release::Manifest, String> {
+        let mut m = manifest();
+        m.version = version.into();
+        m.files[0].sha256 = hash(b"BetterGameDLLs RolloverProxyStatus BgdVersion=0.9.0");
+        m.files[1].sha256 = hash(b"BetterGameDLLs StartupProxyStatus");
+        Ok(m)
+    }
     fn verify_manifest(&self, _work: &Path) -> std::result::Result<release::Manifest, String> {
+        if self.bad_signature.load(Ordering::SeqCst) {
+            return Err("invalid signature".into());
+        }
         Ok(manifest())
     }
     fn fetch_files(
@@ -144,6 +163,120 @@ fn setup() -> (TempDir, PathBuf, Arc<Fake>, ComponentManager) {
     config.game_dir = Some(game.clone());
     let manager = ComponentManager::create(config, fake.clone()).unwrap();
     (dir, game, fake, manager)
+}
+
+#[test]
+fn automatic_update_checks_again_after_download_and_reuses_the_release() {
+    let (_dir, game, fake, manager) = setup();
+    owned(&game, "0.9.0");
+    let deferred = manager.automatic_update(|| {
+        assert_eq!(fake.downloads.load(Ordering::SeqCst), 1);
+        false
+    });
+    assert_eq!(deferred.unwrap_err().code, ErrorCode::Busy);
+    assert!(fake.installs.lock().unwrap().is_empty());
+    assert!(manager.automatic_update(|| true).unwrap().is_some());
+    assert_eq!(fake.checks.load(Ordering::SeqCst), 1);
+    assert_eq!(*fake.installs.lock().unwrap(), [false]);
+    for version in ["1.0.0", "2.0.0"] {
+        owned(&game, version);
+        assert!(manager.automatic_update(|| panic!()).unwrap().is_none());
+    }
+}
+
+#[test]
+fn automatic_update_skips_absent_modified_and_interrupted_installs() {
+    let (_dir, game, fake, manager) = setup();
+    assert!(manager.automatic_update(|| panic!()).unwrap().is_none());
+    owned(&game, "0.9.0");
+    let proxy = game.join(managed::TARGETS[1].dest).join("winmm.dll");
+    let custom = b"BetterGameDLLs StartupProxyStatus dll_version0.9.1release source_revision";
+    fs::write(&proxy, custom).unwrap();
+    let status = manager.inspect().unwrap();
+    assert!(status.custom_build);
+    assert_eq!(status.installed_version.as_deref(), Some("0.9.1"));
+    assert!(manager.automatic_update(|| panic!()).unwrap().is_none());
+    assert_eq!(fs::read(&proxy).unwrap(), custom);
+    fs::write(&proxy, b"foreign").unwrap();
+    assert!(!manager.inspect().unwrap().custom_build);
+    assert!(manager.automatic_update(|| panic!()).unwrap().is_none());
+    owned(&game, "0.9.0");
+    fs::create_dir(game.join(".bettergamedlls/transaction")).unwrap();
+    assert!(manager.automatic_update(|| panic!()).unwrap().is_none());
+    assert_eq!(fake.checks.load(Ordering::SeqCst), 0);
+    assert!(fake.installs.lock().unwrap().is_empty());
+}
+
+#[test]
+fn unrecorded_installations_require_both_hashes_from_one_signed_release() {
+    let (_dir, game, fake, manager) = setup();
+    let core = game
+        .join(managed::TARGETS[0].dest)
+        .join(managed::TARGETS[0].name);
+    let startup = game.join(managed::TARGETS[1].dest).join("winmm.dll");
+    fs::write(
+        &core,
+        b"BetterGameDLLs RolloverProxyStatus BgdVersion=0.9.0",
+    )
+    .unwrap();
+    fs::write(
+        &startup,
+        b"BetterGameDLLs StartupProxyStatus custom dll_version0.9.0",
+    )
+    .unwrap();
+    assert!(manager.automatic_update(|| panic!()).unwrap().is_none());
+    let custom = manager.inspect().unwrap();
+    assert!(custom.custom_build);
+    assert_eq!(custom.installed_version.as_deref(), Some("0.9.0"));
+    assert_eq!(fake.downloads.load(Ordering::SeqCst), 0);
+    fs::write(&startup, b"BetterGameDLLs StartupProxyStatus").unwrap();
+    fs::write(
+        &core,
+        b"BetterGameDLLs RolloverProxyStatus BgdVersion=0.9.0 custom",
+    )
+    .unwrap();
+    assert!(manager.automatic_update(|| panic!()).unwrap().is_none());
+    fs::write(
+        &core,
+        b"BetterGameDLLs RolloverProxyStatus BgdVersion=0.9.0",
+    )
+    .unwrap();
+    let official = manager.inspect().unwrap();
+    assert!(!official.custom_build);
+    assert_eq!(official.update, UpdateAvailability::Available);
+    assert_eq!(official.installed_version.as_deref(), Some("0.9.0"));
+    assert!(manager.automatic_update(|| true).unwrap().is_some());
+    assert_eq!(fake.downloads.load(Ordering::SeqCst), 1);
+    assert_eq!(fake.checks.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn automatic_failures_back_off_but_manual_check_still_works() {
+    for failure in [
+        ErrorCode::ReleaseCheckFailed,
+        ErrorCode::ReleaseDownloadFailed,
+        ErrorCode::PermissionDenied,
+    ] {
+        let (_dir, game, fake, manager) = setup();
+        owned(&game, "0.9.0");
+        match failure {
+            ErrorCode::ReleaseCheckFailed => fake.fail_check.store(true, Ordering::SeqCst),
+            ErrorCode::ReleaseDownloadFailed => fake.bad_signature.store(true, Ordering::SeqCst),
+            _ => {
+                *fake.install_error.lock().unwrap() = Some(managed::Error::Io(
+                    std::io::ErrorKind::PermissionDenied.into(),
+                ))
+            }
+        }
+        assert_eq!(manager.automatic_update(|| true).unwrap_err().code, failure);
+        assert!(manager.automatic_update(|| panic!()).unwrap().is_none());
+        assert_eq!(fake.checks.load(Ordering::SeqCst), 1);
+        if failure != ErrorCode::PermissionDenied {
+            assert!(fake.installs.lock().unwrap().is_empty());
+        }
+        fake.fail_check.store(false, Ordering::SeqCst);
+        assert!(manager.check_release(true).is_ok());
+    }
 }
 
 #[test]
@@ -475,7 +608,12 @@ fn real_backend_rejects_unsigned_synthetic_package_before_any_game_write() {
     )
     .unwrap();
     let error = Native
-        .install(&game, &package, managed::OriginalPolicy::PreserveUnverified)
+        .install(
+            &game,
+            &package,
+            managed::OriginalPolicy::PreserveUnverified,
+            &mut || true,
+        )
         .unwrap_err();
     assert!(matches!(error, managed::Error::Invalid(_)));
     assert!(!game.join(".bettergamedlls").exists());

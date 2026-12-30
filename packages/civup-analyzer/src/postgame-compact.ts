@@ -37,13 +37,16 @@ export interface CivupRow {
   details: Record<string, CivupRowDetail>
 }
 
+type PackedContact = [number, number, number, boolean | null, boolean | null, (number | null)?]
+
 /** Stored form of a report: series by metric instead of an object per turn, and events as rows. */
 export interface CivupCompactPostgameReport extends Omit<
   CivupPostgameReport,
-  'schemaVersion' | 'metrics' | 'players' | 'teams' | 'events' | 'pace'
+  'schemaVersion' | 'metrics' | 'players' | 'teams' | 'events' | 'pace' | 'frontContacts'
 > {
   schemaVersion: 2
   pace?: CivupCompactPace
+  frontContacts?: PackedContact[]
   players: {
     slot: number
     classification: CivupAnalysisPlayer['classification']
@@ -288,7 +291,7 @@ export function compactPostgameReport(report: CivupPostgameReport): CivupCompact
   const source = (turn: number, sourceIndex: number) => {
     if (sources.get(turn) !== sourceIndex) throw new Error(`Turn ${turn} does not use its canonical save.`)
   }
-  const { metrics: _metrics, teams: _teams, events, players, pace, ...rest } = report
+  const { metrics: _metrics, teams: _teams, events, players, pace, frontContacts, ...rest } = report
   for (const event of events) {
     source(event.turn, event.sourceIndex)
     if (event.previousTurn !== event.turn - 1 || event.evidence !== 'snapshot-difference')
@@ -300,6 +303,11 @@ export function compactPostgameReport(report: CivupPostgameReport): CivupCompact
     ...rest,
     schemaVersion: 2,
     ...(packedPace && { pace: packedPace }),
+    ...(frontContacts && {
+      frontContacts: frontContacts.map<PackedContact>(({ turn, slot, enemy, outgoing, incoming, units }) =>
+        units === undefined ? [turn, slot, enemy, outgoing, incoming] : [turn, slot, enemy, outgoing, incoming, units],
+      ),
+    }),
     players: players.map(player => {
       for (const point of player.turns) source(point.turn, point.sourceIndex)
       const turns = player.turns.map(point => point.turn)
@@ -338,7 +346,10 @@ export function compactPostgameReport(report: CivupPostgameReport): CivupCompact
  * Rebuilds the full report from its stored form. Throws on malformed input; the result still needs
  * `parsePostgameReport`'s checks.
  */
-export function expandCompactReport(value: Record<string, unknown>): Record<string, unknown> {
+export function expandCompactReport(
+  value: Record<string, unknown>,
+  ignoreUnknownFields = false,
+): Record<string, unknown> {
   const fail = (): never => {
     throw new Error('Malformed compact report.')
   }
@@ -369,6 +380,10 @@ export function expandCompactReport(value: Record<string, unknown>): Record<stri
     if (playerTurns > CIVUP_COMPACT_REPORT_LIMITS.playerTurns) fail()
     const coverages = unpackColumn(packedCoverage, turns.length, text) ?? fail()
     const identities = unpackColumn(packedIdentity, turns.length, integer) ?? fail()
+    if (ignoreUnknownFields && record(packedValues)) {
+      for (const field of Object.keys(packedValues))
+        if (!Object.hasOwn(CIVUP_ANALYSIS_METRICS, field)) delete packedValues[field]
+    }
     const values = unpackAnalysisValues(packedValues, turns.length) ?? fail()
     const strength = pacePlayers.find(entry => entry.slot === player.slot)?.strength
     if (strength !== undefined) {
@@ -395,7 +410,15 @@ export function expandCompactReport(value: Record<string, unknown>): Record<stri
         ? (packedEvents.ids as string[])
         : fail()
   const { schemaVersion: _version, players: _players, events: _events, pace: packedPace, ...rest } = value
-  const pace = packedPace === undefined ? undefined : (unpackPace(packedPace) ?? fail())
+  const pace = packedPace === undefined ? undefined : (unpackPace(packedPace, ignoreUnknownFields) ?? fail())
+  if (value.frontContacts !== undefined) {
+    if (!Array.isArray(value.frontContacts)) return fail()
+    rest.frontContacts = value.frontContacts.map(row => {
+      if (!Array.isArray(row) || (row.length !== 5 && row.length !== 6)) return fail()
+      const [turn, slot, enemy, outgoing, incoming, units] = row
+      return { turn, slot, enemy, outgoing, incoming, ...(row.length === 6 && { units }) }
+    })
+  }
   const expanded = {
     ...rest,
     ...(pace && { pace }),

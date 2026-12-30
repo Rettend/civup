@@ -241,4 +241,3 @@ function seedFixture(sqlite: Database, games: Game[]) {
       )
   }
 }
-

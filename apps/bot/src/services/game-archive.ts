@@ -636,7 +636,7 @@ export function boundedPostgameReport(value: unknown): CivupPostgameReport {
     throw new ArchiveError('This analysis report is too large.', 413)
   let report: CivupPostgameReport
   try {
-    report = parsePostgameReport(value)
+    report = parsePostgameReport(value, { ignoreUnknownFields: true })
   } catch {
     throw new ArchiveError('Choose a supported CivUp analysis report.')
   }
@@ -653,6 +653,27 @@ export function boundedPostgameReport(value: unknown): CivupPostgameReport {
   return report
 }
 
+function publicTurns(report: CivupPostgameReport, slots: Set<number>) {
+  const logged = new Map(report.pace?.players.map(p => [p.slot, new Map(p.log.map(r => [r.turn, r.metrics]))]))
+  const incomplete = new Set<number>()
+  for (const player of report.players) {
+    if (!slots.has(player.slot)) continue
+    for (const point of player.turns)
+      if (point.values.science != null && !logged.get(player.slot)?.has(point.turn)) incomplete.add(point.turn)
+  }
+  return (slot: number) =>
+    (report.players.find(p => p.slot === slot)?.turns ?? []).map(({ turn, coverage, values }) => {
+      const row = logged.get(slot)?.get(turn)
+      if (!row || incomplete.has(turn) || (coverage !== 'observed' && coverage !== 'partial'))
+        return { turn, coverage, values }
+      const result = { ...values }
+      for (const key of ['production', 'science', 'culture', 'food', 'population', 'cities'] as const)
+        result[key] = row[key] ?? result[key]
+      result.faithIncome = row.faith ?? result.faithIncome
+      return { turn, coverage, values: result }
+    })
+}
+
 /** Private until publicArchiveAttempt verifies completion and the current player mapping at read time. */
 export async function buildStoredArchiveReport(
   db: D1Database,
@@ -662,16 +683,13 @@ export async function buildStoredArchiveReport(
   const ranks = await startRankBands(db, attempt.match_id)
   const mapping = JSON.parse(attempt.mapping_json) as ArchiveSlot[]
   const bySlot = new Map(mapping.map(item => [item.slot, item]))
+  const turns = publicTurns(report, new Set(bySlot.keys()))
   const players = mapping.map(item => ({
     slot: item.slot,
     playerId: item.playerId,
     team: item.team,
     rankBand: ranks.get(item.playerId) ?? null,
-    turns: (report.players.find(player => player.slot === item.slot)?.turns ?? []).map(point => ({
-      turn: point.turn,
-      coverage: point.coverage,
-      values: point.values,
-    })),
+    turns: turns(item.slot),
   }))
   const hasMetrics = players.some(player =>
     player.turns.some(point => Object.values(point.values).some(value => value !== null)),
@@ -700,8 +718,12 @@ export async function buildStoredArchiveReport(
         previousTurn: event.previousTurn,
         playerId: bySlot.get(event.slot)!.playerId,
         evidence: event.evidence,
-        // Deliberate numeric allowlist; never publish arbitrary imported detail keys/text.
-        details: publicArchiveEventDetails(event.details),
+        details: {
+          ...publicArchiveEventDetails(event.details),
+          ...(event.type === 'cityOwnerChanged' &&
+            typeof event.details.name === 'string' &&
+            event.details.name.length <= 128 && { name: event.details.name }),
+        },
       })),
     goldTransfers:
       report.goldTransfers
@@ -714,6 +736,18 @@ export async function buildStoredArchiveReport(
           duration: transfer.duration,
         })) ?? null,
     ...(report.pace && { pace: selectPace(report.pace, new Set(bySlot.keys())) }),
+    ...(report.military && {
+      military: {
+        players: report.military.players
+          .filter(p => bySlot.has(p.slot))
+          .map(player =>
+            Object.assign({}, player, { opponents: player.opponents.filter(other => bySlot.has(other.slot)) }),
+          ),
+      },
+    }),
+    ...(report.frontContacts && {
+      frontContacts: report.frontContacts.filter(row => bySlot.has(row.slot) && bySlot.has(row.enemy)),
+    }),
     ...(report.starts && { starts: report.starts.filter(start => bySlot.has(start.seat)) }),
     performance: { status: 'unavailable' as const, reason: 'not-calibrated' as const },
   }
@@ -866,21 +900,31 @@ export async function completeArchiveJob(
 
 export async function publicArchiveReport(db: D1Database, bucket: R2Bucket | undefined, matchId: string) {
   const attempt = await publicArchiveAttempt(db, matchId)
+  const local = () =>
+    db
+      .prepare('SELECT public_key FROM local_game_analysis WHERE attempt_id=?')
+      .bind(attempt.id)
+      .first<{ public_key: string }>()
+  const source = await local()
+  if (source) {
+    let object = await bucket?.get(source.public_key)
+    if (!object) {
+      // A replacement may have retired this object between the D1 and R2 reads.
+      const current = await local()
+      if (current && current.public_key !== source.public_key) object = await bucket?.get(current.public_key)
+    }
+    if (!object) throw new ArchiveError('Game details are unavailable right now.', 503)
+    return { attempt, body: object.body }
+  }
   const job = await db
     .prepare(
       `SELECT j.public_key FROM game_analysis_sources s JOIN game_analysis_jobs j ON j.id=s.job_id JOIN game_artifacts a ON a.id=j.artifact_id AND a.attempt_id=s.attempt_id WHERE s.attempt_id=? AND j.state='completed' ORDER BY ${SELECTED_ANALYSIS_ORDER} LIMIT 1`,
     )
     .bind(attempt.id)
     .first<{ public_key: string }>()
-  const source =
-    job ??
-    (await db
-      .prepare('SELECT public_key FROM local_game_analysis WHERE attempt_id=?')
-      .bind(attempt.id)
-      .first<{ public_key: string }>())
-  if (!source) return { attempt, body: null }
-  const object = await bucket?.get(source.public_key)
-  if (!object) throw new ArchiveError('Game analysis is not available right now.', 503)
+  if (!job) return { attempt, body: null }
+  const object = await bucket?.get(job.public_key)
+  if (!object) throw new ArchiveError('Game details are unavailable right now.', 503)
   return { attempt, body: object.body }
 }
 
@@ -904,6 +948,6 @@ export async function publicArchiveAttempt(db: D1Database, matchId: string) {
     players.length !== mapping.length ||
     !mapping.every(item => players.some(player => player.player_id === item.playerId && player.team === item.team))
   )
-    throw new ArchiveError('Game analysis needs an updated player list.', 404)
+    throw new ArchiveError('The players in this match have changed.', 404)
   return attempt
 }
