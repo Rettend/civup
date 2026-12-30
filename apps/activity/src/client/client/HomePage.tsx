@@ -105,7 +105,7 @@ export default function HomePage() {
     if (ready) void social.loadFriends('accepted')
   })
   const friends = (): HomeFriend[] | null => {
-    if (!socialReady()) return null
+    if (!socialReady() || !social.friendsLoaded()) return null
     const presence = new Map(social.presence().map(value => [value.playerId, value]))
     return social.friends().accepted.items.flatMap(friend => {
       const state = presence.get(friend.player.playerId)
@@ -209,7 +209,7 @@ function HomeNow(props: HomeViewProps) {
               <Switch fallback={<p class="cu-home-empty">{t('home_no_lobbies')}</p>}>
                 <Match when={status() === 'loading'}>
                   <div class="cu-home-lobbies-loading">
-                    <SkeletonRows count={1} height={36} />
+                    <SkeletonRows count={LOBBIES} height={45} />
                   </div>
                 </Match>
                 <Match when={status() === 'failed'}>
@@ -293,7 +293,7 @@ function HomeRanks(props: { profile: PublicRead<ProfileData> | null }) {
   return (
     <Show when={props.profile && props.profile.status !== 'unconfigured' && props.profile.status !== 'error'}>
       <Panel title={t('home_your_ranks')} flush>
-        <Show when={data()} fallback={<SkeletonRows count={2} height={64} />}>
+        <Show when={data()} fallback={<SkeletonRows count={4} height={81} />}>
           {profile => (
             <Show when={played().length} fallback={<p class="cu-home-empty">{t('home_no_ranks')}</p>}>
               <For each={played()}>
@@ -321,7 +321,14 @@ function HomeFriends(props: { friends: HomeFriend[] | null; lobbies: HomeSession
     friend.state === 'in_lobby' &&
     props.lobbies.some(lobby => lobby.sessionId === friend.sessionId && lobby.count < lobby.target)
   return (
-    <Show when={props.friends}>
+    <Show
+      when={props.friends}
+      fallback={
+        <Panel title={t('friends')}>
+          <SkeletonRows count={5} height={39} />
+        </Panel>
+      }
+    >
       {friends => (
         <Panel title={t('friends')} flush>
           <Show when={friends().length} fallback={<p class="cu-home-empty">{t('home_no_friends')}</p>}>

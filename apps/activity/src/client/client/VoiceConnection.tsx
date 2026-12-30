@@ -2,6 +2,7 @@ import type { VoiceRuntime } from './voice-runtime'
 import { Show } from 'solid-js'
 import { Button } from '~/client/components/ui/Button'
 import { IconButton } from '~/client/components/ui/IconButton'
+import { SkeletonRows } from '../components/stats/Figures'
 import { isDesktop } from '../platform/desktop-platform'
 import { account } from './account'
 import { t } from './i18n'
@@ -48,7 +49,12 @@ export function VoiceConnection(props: {
               when={props.voice?.snapshot()?.available}
               fallback={
                 <Show when={!error() && !props.voice?.discord?.failed()}>
-                  <p class="client-muted">{t(props.voice?.snapshot() ? 'voice_unavailable' : 'loading')}</p>
+                  <Show
+                    when={props.voice?.snapshot()}
+                    fallback={<SkeletonRows count={props.manage ? 8 : 1} height={props.manage ? 40 : 20} />}
+                  >
+                    <p class="client-muted">{t('voice_unavailable')}</p>
+                  </Show>
                 </Show>
               }
             >

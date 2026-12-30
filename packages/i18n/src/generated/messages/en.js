@@ -159,12 +159,10 @@
 /** @typedef {{}} Change_UnconfirmedInputs */
 /** @typedef {{}} Changes_History_FailedInputs */
 /** @typedef {{}} Changes_Load_FailedInputs */
-/** @typedef {{}} Chat_Cannot_HearInputs */
 /** @typedef {{}} Chat_ChangedInputs */
 /** @typedef {{}} Chat_CharactersInputs */
 /** @typedef {{}} Chat_DeleteInputs */
 /** @typedef {{}} Chat_DeletedInputs */
-/** @typedef {{}} Chat_Hosting_NowInputs */
 /** @typedef {{}} Chat_Load_FailedInputs */
 /** @typedef {{}} Chat_MatchInputs */
 /** @typedef {{}} Chat_MessageInputs */
@@ -179,11 +177,8 @@
 /** @typedef {{}} Chat_RestrictInputs */
 /** @typedef {{}} Chat_SendInputs */
 /** @typedef {{}} Chat_Too_LongInputs */
-/** @typedef {{}} Chat_Two_MinutesInputs */
 /** @typedef {{}} Chat_UnconfirmedInputs */
 /** @typedef {{}} Chat_Update_FailedInputs */
-/** @typedef {{}} Chat_Updating_ModsInputs */
-/** @typedef {{}} Chat_WaitingInputs */
 /** @typedef {{}} Choose_FolderInputs */
 /** @typedef {{}} Choose_LeaderInputs */
 /** @typedef {{}} Choose_Placement_OrderInputs */
@@ -556,7 +551,6 @@
 /** @typedef {{}} Local_Game_No_SavesInputs */
 /** @typedef {{}} Local_Game_OpenInputs */
 /** @typedef {{}} Local_Game_Open_FolderInputs */
-/** @typedef {{}} Local_Game_ReadingInputs */
 /** @typedef {{}} Local_Game_Too_LargeInputs */
 /** @typedef {{}} Local_Game_UnreadableInputs */
 /** @typedef {{}} Local_OnlyInputs */
@@ -822,7 +816,6 @@
 /** @typedef {{}} Recording_BusyInputs */
 /** @typedef {{}} Recording_Cancel_ExportInputs */
 /** @typedef {{}} Recording_ChangeInputs */
-/** @typedef {{}} Recording_Checking_SavesInputs */
 /** @typedef {{}} Recording_ChooseInputs */
 /** @typedef {{}} Recording_Choose_SlotInputs */
 /** @typedef {{}} Recording_Completed_UnlinkedInputs */
@@ -975,7 +968,6 @@
 /** @typedef {{}} Saves_Add_FilesInputs */
 /** @typedef {{}} Saves_Add_FolderInputs */
 /** @typedef {{}} Saves_AnalyzeInputs */
-/** @typedef {{}} Saves_AnalyzingInputs */
 /** @typedef {{}} Saves_DeleteInputs */
 /** @typedef {{}} Saves_Delete_NoticeInputs */
 /** @typedef {{}} Saves_Delete_TitleInputs */
@@ -1081,7 +1073,6 @@
 /** @typedef {{}} Social_Invite_SavedInputs */
 /** @typedef {{}} Social_Load_MoreInputs */
 /** @typedef {{}} Social_Local_DeliveryInputs */
-/** @typedef {{}} Social_Mark_ReadInputs */
 /** @typedef {{}} Social_Match_InviteInputs */
 /** @typedef {{}} Social_Mute_MeInputs */
 /** @typedef {{}} Social_Muted_BlockedInputs */
@@ -1165,6 +1156,7 @@
 /** @typedef {{}} Stats_Col_ScienceInputs */
 /** @typedef {{}} Stats_Col_ScoreInputs */
 /** @typedef {{}} Stats_CompareInputs */
+/** @typedef {{}} Stats_Compare_PlayersInputs */
 /** @typedef {{}} Stats_Completed_MatchInputs */
 /** @typedef {{}} Stats_Contribution_ExplanationInputs */
 /** @typedef {{}} Stats_CoverageInputs */
@@ -1179,6 +1171,9 @@
 /** @typedef {{}} Stats_DefeatInputs */
 /** @typedef {{}} Stats_Development_TimelineInputs */
 /** @typedef {{}} Stats_DisabledInputs */
+/** @typedef {{}} Stats_Districts_DiscountedInputs */
+/** @typedef {{}} Stats_Districts_Full_PriceInputs */
+/** @typedef {{}} Stats_Districts_TotalInputs */
 /** @typedef {{}} Stats_DownloadInputs */
 /** @typedef {{}} Stats_DraftInputs */
 /** @typedef {{}} Stats_Draft_PartialInputs */
@@ -1228,6 +1223,8 @@
 /** @typedef {{}} Stats_FromInputs */
 /** @typedef {{}} Stats_From_TurnInputs */
 /** @typedef {{}} Stats_Frozen_RanksInputs */
+/** @typedef {{}} Stats_Game_Gold_NoteInputs */
+/** @typedef {{}} Stats_Game_Losses_NoteInputs */
 /** @typedef {{}} Stats_Game_ShortInputs */
 /** @typedef {{}} Stats_GamesInputs */
 /** @typedef {{}} Stats_Games_ShortInputs */
@@ -1251,6 +1248,7 @@
 /** @typedef {{}} Stats_InactivityInputs */
 /** @typedef {{}} Stats_InferredInputs */
 /** @typedef {{}} Stats_Inferred_ExplanationInputs */
+/** @typedef {{}} Stats_Key_EventsInputs */
 /** @typedef {{}} Stats_Keyword_Builder_ChargesInputs */
 /** @typedef {{}} Stats_Keyword_BuildersInputs */
 /** @typedef {{}} Stats_Keyword_CitiesInputs */
@@ -1282,6 +1280,7 @@
 /** @typedef {{}} Stats_Losses_ShortInputs */
 /** @typedef {{}} Stats_Losses_TitleInputs */
 /** @typedef {{}} Stats_Losses_UnavailableInputs */
+/** @typedef {{ city: NonNullable<unknown> }} Stats_Lost_CityInputs */
 /** @typedef {{}} Stats_MapInputs */
 /** @typedef {{}} Stats_Map_UnknownInputs */
 /** @typedef {{ name: NonNullable<unknown> }} Stats_Matches_AgainstInputs */
@@ -1347,7 +1346,10 @@
 /** @typedef {{}} Stats_NormalInputs */
 /** @typedef {{}} Stats_ObservedInputs */
 /** @typedef {{}} Stats_OfInputs */
+/** @typedef {{}} Stats_One_GapInputs */
+/** @typedef {{}} Stats_One_UnreadableInputs */
 /** @typedef {{}} Stats_Open_MatchInputs */
+/** @typedef {{}} Stats_Outcome_CcInputs */
 /** @typedef {{}} Stats_OverallInputs */
 /** @typedef {{}} Stats_Pace_BandInputs */
 /** @typedef {{}} Stats_Pace_CompareInputs */
@@ -1368,7 +1370,6 @@
 /** @typedef {{}} Stats_Pace_LaterInputs */
 /** @typedef {{}} Stats_Pace_LeadInputs */
 /** @typedef {{ metric: NonNullable<unknown> }} Stats_Pace_Lead_LabelInputs */
-/** @typedef {{}} Stats_Pace_MedianInputs */
 /** @typedef {{}} Stats_Pace_No_GamesInputs */
 /** @typedef {{}} Stats_Pace_Not_ReachedInputs */
 /** @typedef {{}} Stats_Pace_PlayerInputs */
@@ -1383,10 +1384,8 @@
 /** @typedef {{}} Stats_Pace_StartsInputs */
 /** @typedef {{}} Stats_Pace_Team_LeadInputs */
 /** @typedef {{ metric: NonNullable<unknown> }} Stats_Pace_Team_Lead_LabelInputs */
-/** @typedef {{}} Stats_Pace_Team_TotalsInputs */
 /** @typedef {{}} Stats_Pace_Timeline_LabelInputs */
 /** @typedef {{}} Stats_Pace_TimingsInputs */
-/** @typedef {{}} Stats_Pace_TotalsInputs */
 /** @typedef {{}} Stats_Pace_TypicalInputs */
 /** @typedef {{}} Stats_Pace_Went_WellInputs */
 /** @typedef {{}} Stats_Pace_Win_ChanceInputs */
@@ -1470,10 +1469,12 @@
 /** @typedef {{}} Stats_Timing_CampusInputs */
 /** @typedef {{}} Stats_Timing_ClassicalInputs */
 /** @typedef {{}} Stats_Timing_CurrencyInputs */
+/** @typedef {{}} Stats_Timing_FeudalismInputs */
 /** @typedef {{}} Stats_Timing_First_BuilderInputs */
 /** @typedef {{}} Stats_Timing_First_DistrictInputs */
 /** @typedef {{}} Stats_Timing_First_HutInputs */
 /** @typedef {{}} Stats_Timing_First_SettlerInputs */
+/** @typedef {{}} Stats_Timing_Fourth_CityInputs */
 /** @typedef {{}} Stats_Timing_Golden_AgeInputs */
 /** @typedef {{}} Stats_Timing_Government_PlazaInputs */
 /** @typedef {{}} Stats_Timing_IndustrialInputs */
@@ -1487,6 +1488,7 @@
 /** @typedef {{}} Stats_Timing_UniversityInputs */
 /** @typedef {{}} Stats_ToInputs */
 /** @typedef {{}} Stats_To_TurnInputs */
+/** @typedef {{ city: NonNullable<unknown> }} Stats_Took_CityInputs */
 /** @typedef {{}} Stats_Treasury_ExplanationInputs */
 /** @typedef {{}} Stats_TurnInputs */
 /** @typedef {{}} Stats_TurnsInputs */
@@ -2403,10 +2405,6 @@ export const changes_load_failed = /** @type {(inputs: Changes_Load_FailedInputs
 	return /** @type {LocalizedString} */ (`Could not load the match controls.`)
 };
 
-export const chat_cannot_hear = /** @type {(inputs: Chat_Cannot_HearInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Can’t hear you`)
-};
-
 export const chat_changed = /** @type {(inputs: Chat_ChangedInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Chat changed. History is refreshed; check it before sending again.`)
 };
@@ -2421,10 +2419,6 @@ export const chat_delete = /** @type {(inputs: Chat_DeleteInputs) => LocalizedSt
 
 export const chat_deleted = /** @type {(inputs: Chat_DeletedInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Message removed`)
-};
-
-export const chat_hosting_now = /** @type {(inputs: Chat_Hosting_NowInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Hosting now`)
 };
 
 export const chat_load_failed = /** @type {(inputs: Chat_Load_FailedInputs) => LocalizedString} */ () => {
@@ -2483,24 +2477,12 @@ export const chat_too_long = /** @type {(inputs: Chat_Too_LongInputs) => Localiz
 	return /** @type {LocalizedString} */ (`Shorten this message to send it. Some characters take more space.`)
 };
 
-export const chat_two_minutes = /** @type {(inputs: Chat_Two_MinutesInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Two minutes`)
-};
-
 export const chat_unconfirmed = /** @type {(inputs: Chat_UnconfirmedInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Your message is not confirmed. Try again to check the same message, without sending a duplicate.`)
 };
 
 export const chat_update_failed = /** @type {(inputs: Chat_Update_FailedInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Could not update match chat.`)
-};
-
-export const chat_updating_mods = /** @type {(inputs: Chat_Updating_ModsInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Updating mods`)
-};
-
-export const chat_waiting = /** @type {(inputs: Chat_WaitingInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Waiting for confirmation…`)
 };
 
 export const choose_folder = /** @type {(inputs: Choose_FolderInputs) => LocalizedString} */ () => {
@@ -3991,10 +3973,6 @@ export const local_game_open_folder = /** @type {(inputs: Local_Game_Open_Folder
 	return /** @type {LocalizedString} */ (`Open folder`)
 };
 
-export const local_game_reading = /** @type {(inputs: Local_Game_ReadingInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Reading the game…`)
-};
-
 export const local_game_too_large = /** @type {(inputs: Local_Game_Too_LargeInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`These files are too large. Choose a recording under 512 MB.`)
 };
@@ -5055,10 +5033,6 @@ export const recording_change = /** @type {(inputs: Recording_ChangeInputs) => L
 	return /** @type {LocalizedString} */ (`Change players`)
 };
 
-export const recording_checking_saves = /** @type {(inputs: Recording_Checking_SavesInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Checking saved games…`)
-};
-
 export const recording_choose = /** @type {(inputs: Recording_ChooseInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`If the recording doesn’t link automatically, choose each player’s game slot.`)
 };
@@ -5667,10 +5641,6 @@ export const saves_analyze = /** @type {(inputs: Saves_AnalyzeInputs) => Localiz
 	return /** @type {LocalizedString} */ (`Analyze`)
 };
 
-export const saves_analyzing = /** @type {(inputs: Saves_AnalyzingInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Analyzing…`)
-};
-
 export const saves_delete = /** @type {(inputs: Saves_DeleteInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Delete game`)
 };
@@ -6091,10 +6061,6 @@ export const social_local_delivery = /** @type {(inputs: Social_Local_DeliveryIn
 	return /** @type {LocalizedString} */ (`Alerts work while CivUp is open and you are away from its window. New inbox items appear when your inbox refreshes. Ready checks alert when the selected match starts drafting.`)
 };
 
-export const social_mark_read = /** @type {(inputs: Social_Mark_ReadInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Mark as read`)
-};
-
 export const social_match_invite = /** @type {(inputs: Social_Match_InviteInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Match invite`)
 };
@@ -6427,6 +6393,10 @@ export const stats_compare = /** @type {(inputs: Stats_CompareInputs) => Localiz
 	return /** @type {LocalizedString} */ (`Compare`)
 };
 
+export const stats_compare_players = /** @type {(inputs: Stats_Compare_PlayersInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`Compare players`)
+};
+
 export const stats_completed_match = /** @type {(inputs: Stats_Completed_MatchInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Completed match`)
 };
@@ -6481,6 +6451,18 @@ export const stats_development_timeline = /** @type {(inputs: Stats_Development_
 
 export const stats_disabled = /** @type {(inputs: Stats_DisabledInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Disabled`)
+};
+
+export const stats_districts_discounted = /** @type {(inputs: Stats_Districts_DiscountedInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`Discounted`)
+};
+
+export const stats_districts_full_price = /** @type {(inputs: Stats_Districts_Full_PriceInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`Full price`)
+};
+
+export const stats_districts_total = /** @type {(inputs: Stats_Districts_TotalInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`Total`)
 };
 
 export const stats_download = /** @type {(inputs: Stats_DownloadInputs) => LocalizedString} */ () => {
@@ -6679,6 +6661,14 @@ export const stats_frozen_ranks = /** @type {(inputs: Stats_Frozen_RanksInputs) 
 	return /** @type {LocalizedString} */ (`Selected season ranks`)
 };
 
+export const stats_game_gold_note = /** @type {(inputs: Stats_Game_Gold_NoteInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`Gold per turn includes all deals made during the game, even if they ended early.`)
+};
+
+export const stats_game_losses_note = /** @type {(inputs: Stats_Game_Losses_NoteInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`Units defeated and lost count other players’ units only. Cities captured include city-states. Pillaged counts your improvements, buildings and districts pillaged by others.`)
+};
+
 export const stats_game_short = /** @type {(inputs: Stats_Game_ShortInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`game`)
 };
@@ -6769,6 +6759,10 @@ export const stats_inferred = /** @type {(inputs: Stats_InferredInputs) => Local
 
 export const stats_inferred_explanation = /** @type {(inputs: Stats_Inferred_ExplanationInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Changes between saves; exact turns and causes are unknown.`)
+};
+
+export const stats_key_events = /** @type {(inputs: Stats_Key_EventsInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`Key events`)
 };
 
 export const stats_keyword_builder_charges = /** @type {(inputs: Stats_Keyword_Builder_ChargesInputs) => LocalizedString} */ () => {
@@ -6893,6 +6887,10 @@ export const stats_losses_title = /** @type {(inputs: Stats_Losses_TitleInputs) 
 
 export const stats_losses_unavailable = /** @type {(inputs: Stats_Losses_UnavailableInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Units defeated, cities captured and pillaging weren't recorded for this game.`)
+};
+
+export const stats_lost_city = /** @type {(inputs: Stats_Lost_CityInputs) => LocalizedString} */ (i) => {
+	return /** @type {LocalizedString} */ (`Lost ${i?.city}`)
 };
 
 export const stats_map = /** @type {(inputs: Stats_MapInputs) => LocalizedString} */ () => {
@@ -7155,8 +7153,20 @@ export const stats_of = /** @type {(inputs: Stats_OfInputs) => LocalizedString} 
 	return /** @type {LocalizedString} */ (`of`)
 };
 
+export const stats_one_gap = /** @type {(inputs: Stats_One_GapInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`1 recording gap`)
+};
+
+export const stats_one_unreadable = /** @type {(inputs: Stats_One_UnreadableInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`1 unreadable save`)
+};
+
 export const stats_open_match = /** @type {(inputs: Stats_Open_MatchInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Open match`)
+};
+
+export const stats_outcome_cc = /** @type {(inputs: Stats_Outcome_CcInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`CC`)
 };
 
 export const stats_overall = /** @type {(inputs: Stats_OverallInputs) => LocalizedString} */ () => {
@@ -7164,7 +7174,7 @@ export const stats_overall = /** @type {(inputs: Stats_OverallInputs) => Localiz
 };
 
 export const stats_pace_band = /** @type {(inputs: Stats_Pace_BandInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Middle half`)
+	return /** @type {LocalizedString} */ (`Typical range`)
 };
 
 export const stats_pace_compare = /** @type {(inputs: Stats_Pace_CompareInputs) => LocalizedString} */ () => {
@@ -7239,10 +7249,6 @@ export const stats_pace_lead_label = /** @type {(inputs: Stats_Pace_Lead_LabelIn
 	return /** @type {LocalizedString} */ (`${i?.metric}: your lead over the other player`)
 };
 
-export const stats_pace_median = /** @type {(inputs: Stats_Pace_MedianInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Median`)
-};
-
 export const stats_pace_no_games = /** @type {(inputs: Stats_Pace_No_GamesInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`No similar games to compare with yet`)
 };
@@ -7299,20 +7305,12 @@ export const stats_pace_team_lead_label = /** @type {(inputs: Stats_Pace_Team_Le
 	return /** @type {LocalizedString} */ (`${i?.metric}: your team's lead over the other team`)
 };
 
-export const stats_pace_team_totals = /** @type {(inputs: Stats_Pace_Team_TotalsInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Team totals`)
-};
-
 export const stats_pace_timeline_label = /** @type {(inputs: Stats_Pace_Timeline_LabelInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Your timings against typical turns`)
 };
 
 export const stats_pace_timings = /** @type {(inputs: Stats_Pace_TimingsInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Timings`)
-};
-
-export const stats_pace_totals = /** @type {(inputs: Stats_Pace_TotalsInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Totals`)
 };
 
 export const stats_pace_typical = /** @type {(inputs: Stats_Pace_TypicalInputs) => LocalizedString} */ () => {
@@ -7647,6 +7645,10 @@ export const stats_timing_currency = /** @type {(inputs: Stats_Timing_CurrencyIn
 	return /** @type {LocalizedString} */ (`Currency`)
 };
 
+export const stats_timing_feudalism = /** @type {(inputs: Stats_Timing_FeudalismInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`Feudalism`)
+};
+
 export const stats_timing_first_builder = /** @type {(inputs: Stats_Timing_First_BuilderInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`First Builder`)
 };
@@ -7661,6 +7663,10 @@ export const stats_timing_first_hut = /** @type {(inputs: Stats_Timing_First_Hut
 
 export const stats_timing_first_settler = /** @type {(inputs: Stats_Timing_First_SettlerInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`First Settler`)
+};
+
+export const stats_timing_fourth_city = /** @type {(inputs: Stats_Timing_Fourth_CityInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`Fourth city`)
 };
 
 export const stats_timing_golden_age = /** @type {(inputs: Stats_Timing_Golden_AgeInputs) => LocalizedString} */ () => {
@@ -7713,6 +7719,10 @@ export const stats_to = /** @type {(inputs: Stats_ToInputs) => LocalizedString} 
 
 export const stats_to_turn = /** @type {(inputs: Stats_To_TurnInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`To turn`)
+};
+
+export const stats_took_city = /** @type {(inputs: Stats_Took_CityInputs) => LocalizedString} */ (i) => {
+	return /** @type {LocalizedString} */ (`Captured ${i?.city}`)
 };
 
 export const stats_treasury_explanation = /** @type {(inputs: Stats_Treasury_ExplanationInputs) => LocalizedString} */ () => {
@@ -7828,7 +7838,7 @@ export const stats_unreadable_saves = /** @type {(inputs: Stats_Unreadable_Saves
 };
 
 export const stats_unsupported_summary = /** @type {(inputs: Stats_Unsupported_SummaryInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Military strength is unavailable. Damage, units defeated and gold sent in deals appear when the recording includes Civ's logs.`)
+	return /** @type {LocalizedString} */ (`Damage, units defeated and gold sent in deals appear when the recording includes Civ's logs.`)
 };
 
 export const stats_victory = /** @type {(inputs: Stats_VictoryInputs) => LocalizedString} */ () => {

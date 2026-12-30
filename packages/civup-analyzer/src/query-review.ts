@@ -12,6 +12,7 @@ import {
   referenceFinder,
   reviewKeywords,
 } from './pace-review.ts'
+import { referenceCohort } from './pace/benchmarks.ts'
 import { CIVUP_ANALYSIS_METRICS } from './postgame-types.ts'
 import { bundled, comparison } from './query-benchmarks.ts'
 import { highlights } from './query-events.ts'
@@ -74,8 +75,8 @@ async function gaps(
     const ref = references(metric, turn)
     return ref?.cohort ? ref : null
   })
-  if (!target && !data.references.some(ref => ref.cohort.mode === section.mode && ref.cohort.speed === section.speed))
-    return null
+  const comparable = data.references.some(ref => referenceCohort(ref.cohort, { ...section, leader: p.leader }))
+  if (!target && !comparable) return null
   const keywords = reviewKeywords(p, netGoldTurns(owner.turns), target, find, judged)
   const result: Gap[] = []
   for (const k of keywords.sort((a, b) => b.score - a.score)) {

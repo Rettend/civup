@@ -210,6 +210,7 @@ async function enrichMatches(db: Database, rows: MatchRow[]): Promise<PublicMatc
     ...publicMatchContext(
       row.draftData,
       (byMatch.get(row.id) ?? []).map(player => player.playerId),
+      (byMatch.get(row.id) ?? []).filter(player => player.placement === 1).map(player => player.playerId),
     ),
     participants: byMatch.get(row.id) ?? [],
     analysis: {

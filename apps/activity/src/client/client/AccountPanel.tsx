@@ -53,7 +53,9 @@ export function AccountPanel() {
         )}
       </Show>
       <Show when={accountBusy()}>
-        <p role="status">{t(accountHandoff() ? 'browser_handoff' : 'loading')}</p>
+        <p role="status" class={accountHandoff() ? undefined : 'sr-only'}>
+          {t(accountHandoff() ? 'browser_handoff' : 'loading')}
+        </p>
         <Show when={accountHandoff()}>
           <Button variant="quiet" onClick={() => void cancelAccount()}>
             {t('cancel')}

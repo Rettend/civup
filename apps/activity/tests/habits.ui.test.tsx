@@ -1,4 +1,5 @@
 import type { CivupPaceSection } from '@civup/analyzer/pace'
+import { createRouter } from '@solidjs/router'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { For } from 'solid-js'
 import { afterEach, beforeEach, expect, test, vi } from 'vite-plus/test'
@@ -88,7 +89,10 @@ test('uses the local seat, sets a goal and shows the next game against it', asyn
 
   const duel = duelView()
   const view = { ...duel, pace: section(5, 24), subjects: duel.subjects.map((subject, slot) => ({ ...subject, slot })) }
-  const page = render(() => <PaceReview view={view} cursor={60} search={{}} update={() => {}} />)
+  window.history.replaceState(null, '', '/game')
+  const Review = () => <PaceReview view={view} cursor={60} search={{}} update={() => {}} />
+  const Router = createRouter({ routes: [{ path: '/game', component: Review }] })
+  const page = render(() => <Router />)
   const goal = await screen.findByRole('img', { name: 'Goal: Second city T24, target T25' })
   expect(goal.closest('dd')?.previousElementSibling?.textContent).toBe('Went well')
   page.unmount()

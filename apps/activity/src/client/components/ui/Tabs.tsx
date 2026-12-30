@@ -8,6 +8,7 @@ interface TabOption<T extends string = string> {
   value: T
   label: string
   ariaLabel?: string
+  disabled?: boolean
 }
 
 export interface TabsProps<T extends string = string> {
@@ -34,7 +35,7 @@ export function Tabs<T extends string = string>(local: TabsProps<T>) {
               type="button"
               class="civup-segment"
               data-label={option.label}
-              disabled={disabled()}
+              disabled={disabled() || option.disabled}
               aria-pressed={active() ? 'true' : 'false'}
               aria-label={option.ariaLabel ?? option.label}
               onClick={() => local.onChange?.(option.value)}

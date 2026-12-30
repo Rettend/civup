@@ -1,6 +1,6 @@
 import type { MatchPage, PublicMatch, PublicRead } from './public-data'
 import { createEffect, createSignal, onSettled, untrack } from 'solid-js'
-import { readPublic } from './public-data'
+import { readPublic, readSubject } from './public-data'
 
 export interface MatchFeed {
   status: () => PublicRead<unknown>['status']
@@ -23,6 +23,7 @@ export function createMatchFeed(path: () => string | null, refresh: () => unknow
   const [loadingMore, setLoadingMore] = createSignal(false)
   const [moreFailed, setMoreFailed] = createSignal(false)
   const [reload, setReload] = createSignal(0)
+  let shown: string | null = null
   let reading: AbortController | undefined
   let extending: AbortController | undefined
   const abort = () => {
@@ -31,6 +32,7 @@ export function createMatchFeed(path: () => string | null, refresh: () => unknow
   }
   // Takes the rows as arguments because signal reads lag behind writes until Solid flushes.
   const show = (key: string, rows: PublicMatch[], nextCursor: string | null) => {
+    shown = key
     setItems(rows)
     setCursor(nextCursor)
     cache.delete(key)
@@ -44,20 +46,29 @@ export function createMatchFeed(path: () => string | null, refresh: () => unknow
       setLoadingMore(false)
       setMoreFailed(false)
       if (key === null) {
+        shown = null
         setItems([])
         setStatus('idle')
         return
       }
       const cached = cache.get(key)
-      setItems(cached?.items ?? [])
+      const keep = !cached && shown && readSubject(shown) === readSubject(key) && items().length > 0
+      if (!keep) {
+        shown = cached ? key : null
+        setItems(cached?.items ?? [])
+      }
       setCursor(cached?.nextCursor ?? null)
-      setStatus(cached ? 'ready' : 'loading')
+      setStatus(cached || keep ? 'ready' : 'loading')
       const current = new AbortController()
       reading = current
       void readPublic<MatchPage>(key, current.signal).then(result => {
         if (current.signal.aborted) return
         if (result.status !== 'ready') {
-          if (!cached) setStatus(result.status)
+          if (!cached) {
+            shown = null
+            setItems([])
+            setStatus(result.status)
+          }
           return
         }
         const first = result.data.items

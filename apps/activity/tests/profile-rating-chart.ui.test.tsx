@@ -3,7 +3,7 @@ import type { PublicModeRank, PublicRatingHistory } from '../src/client/componen
 import { createRouter } from '@solidjs/router'
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { flush } from 'solid-js'
-import { afterEach, expect, test, vi } from 'vite-plus/test'
+import { afterEach, beforeEach, expect, test, vi } from 'vite-plus/test'
 import { chooseLanguage } from '../src/client/client/preferences'
 import ProfilePage from '../src/client/client/ProfilePage'
 
@@ -75,7 +75,7 @@ function serve(ratings: PublicModeRank[], totalGames = 2) {
       requests.push(`${url.pathname}${url.search}`)
       if (url.pathname.endsWith('/rating-history'))
         return Response.json(history(url.searchParams.get('mode') as PublicRatingHistory['mode'], totalGames))
-      if (url.pathname.endsWith('/players/101')) return Response.json(profile(ratings))
+      if (url.pathname.endsWith(`/players/${PLAYER.playerId}`)) return Response.json(profile(ratings))
       return Response.json({ items: [], nextCursor: null, season: SEASON })
     }),
   )
@@ -83,12 +83,17 @@ function serve(ratings: PublicModeRank[], totalGames = 2) {
 }
 
 function renderProfile() {
-  window.history.replaceState(null, '', '/p/101')
+  window.history.replaceState(null, '', `/p/${PLAYER.playerId}`)
   const Router = createRouter({ routes: [{ path: '/p/:playerId', component: ProfilePage }] })
   render(() => <Router />)
 }
 
 const historyRequests = (requests: string[]) => requests.filter(url => url.includes('/rating-history'))
+
+// Read profiles stay cached between tests, so each test opens another player.
+beforeEach(() => {
+  PLAYER.playerId = String(Number(PLAYER.playerId) + 1)
+})
 
 afterEach(() => {
   cleanup()
@@ -121,7 +126,7 @@ test('the RP chart reads the rating history and loads it again when the games or
   flush()
   const requests = serve([rating('duel', 30), rating('duo', 10)], 812)
   renderProfile()
-  const path = '/api/public/statistics/players/101/rating-history'
+  const path = `/api/public/statistics/players/${PLAYER.playerId}/rating-history`
   await waitFor(() => expect(historyRequests(requests)).toEqual([`${path}?mode=duel&season=4&games=50`]))
   await waitFor(() => expect(document.querySelector('.cu-rank-graph')).toBeTruthy())
   expect(screen.queryByText(/Last 2 of/)).toBeNull()
@@ -150,7 +155,7 @@ test('the RP chart shows the profile season, and a failed read says so', async (
     vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost')
       if (url.pathname.endsWith('/rating-history')) return new Response('nope', { status: 500 })
-      if (url.pathname.endsWith('/players/101')) return Response.json(profile([rating('duel', 30)]))
+      if (url.pathname.endsWith(`/players/${PLAYER.playerId}`)) return Response.json(profile([rating('duel', 30)]))
       return Response.json({ items: [], nextCursor: null, season: SEASON })
     }),
   )

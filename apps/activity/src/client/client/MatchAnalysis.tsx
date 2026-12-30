@@ -1,4 +1,5 @@
 import type { AnalysisView } from './analysis-view'
+import type { ExplorerProps } from './GameReview'
 import type { PublicMatch, PublicRead } from './public-data'
 import type { CivupAnalysisMetric } from '@civup/analyzer/postgame'
 import type { PublicGameAnalysisResponse, PublicGameFiles } from '@civup/session/game-archive'
@@ -11,8 +12,10 @@ import { Dropdown } from '../components/ui/Dropdown'
 import { Slider } from '../components/ui/Slider'
 import { Tabs } from '../components/ui/Tabs'
 import { TextInput } from '../components/ui/TextInput'
+import { isEmbedded } from '../platform/desktop-platform'
 import { canonicalAnalysisView, viewSeries } from './analysis-view'
 import { ArchiveFileList, validArchiveFiles } from './ArchiveFiles'
+import { GameReview, PlayerBar } from './GameReview'
 import { t } from './i18n'
 import { CombatSummary, GoldSummary } from './LogSummaries'
 import { PaceReview, reviewEntries } from './PaceReview'
@@ -155,7 +158,9 @@ export function MatchReview(props: { match: PublicMatch; read: MatchAnalysisRead
             }
           >
             {value => {
-              const { cursor } = createTurnRange(value, () => search)
+              const cursor = isEmbedded()
+                ? createTurnRange(value, () => search).cursor
+                : () => value().coverage.turns.at(-1) ?? 0
               return (
                 <PaceReview
                   part="player"
@@ -174,7 +179,7 @@ export function MatchReview(props: { match: PublicMatch; read: MatchAnalysisRead
   )
 }
 
-/** How the teams compared, then every recorded statistic and event. */
+/** Team comparisons and statistics for the same player as the review. */
 export function MatchStatistics(props: { match: PublicMatch; read: MatchAnalysisRead; viewerId?: string | null }) {
   const [search, setSearch] = useSearchParams()
   return (
@@ -195,16 +200,21 @@ export function MatchStatistics(props: { match: PublicMatch; read: MatchAnalysis
   )
 }
 
-export function AnalysisExplorer(props: {
-  view: AnalysisView
-  teamMode: boolean
-  linkProfiles?: boolean
-  viewerId?: string | null
-  /** The match page has the player's review in its own panel. */
-  reviewPart?: 'teams'
-  search: Search
-  update: (value: Record<string, string | undefined>) => void
-}) {
+export function MatchPlayers(props: { read: MatchAnalysisRead; viewerId?: string | null }) {
+  const [search, update] = useSearchParams()
+  if (isEmbedded()) return null
+  return (
+    <Show when={props.read.view()}>
+      {view => <PlayerBar view={view()} viewerId={props.viewerId} search={search} update={update} />}
+    </Show>
+  )
+}
+
+export function AnalysisExplorer(props: ExplorerProps) {
+  return <>{isEmbedded() ? <EmbeddedAnalysis {...props} /> : <GameReview {...props} />}</>
+}
+
+function EmbeddedAnalysis(props: ExplorerProps) {
   const group = createMemo(() =>
     groups.includes(searchValue(props.search, 'analysis') as Group)
       ? (searchValue(props.search, 'analysis') as Group)
@@ -363,22 +373,10 @@ export function AnalysisExplorer(props: {
         </span>
       </Show>
       <Show when={group() === 'military'}>
-        <CombatSummary
-          view={props.view}
-          from={from()}
-          to={to()}
-          teamMode={props.teamMode}
-          linkProfiles={props.linkProfiles}
-        />
+        <CombatSummary view={props.view} from={from()} to={to()} teamMode={props.teamMode} />
       </Show>
       <Show when={group() === 'economy'}>
-        <GoldSummary
-          view={props.view}
-          from={from()}
-          to={to()}
-          teamMode={props.teamMode}
-          linkProfiles={props.linkProfiles}
-        />
+        <GoldSummary view={props.view} from={from()} to={to()} teamMode={props.teamMode} />
       </Show>
       <StatisticsChart
         title={metricLabel(metric())}
@@ -421,7 +419,7 @@ export function AnalysisExplorer(props: {
               <Show when={props.view.subjects.find(subject => subject.key === event.subjectKey)}>
                 {subject => (
                   <Show when={subject().player} fallback={<span class="client-identity">{subject().label}</span>}>
-                    {player => <Identity player={player()} linked={props.linkProfiles !== false} />}
+                    {player => <Identity player={player()} linked />}
                   </Show>
                 )}
               </Show>

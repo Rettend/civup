@@ -210,6 +210,16 @@ pub(super) fn analyze_ranked(
     analyze(input, root, id, Mode::Ranked { reported, attempt }).map(|(_, bytes)| bytes)
 }
 
+/// The last turn in a stored analysis.
+pub(super) fn last_turn(root: &Path, id: &str) -> Option<i64> {
+    let path = directory(root).join(format!("{id}.json"));
+    let game = super::model::load::<Value>(&path, 64 * 1024 * 1024)?;
+    game["report"]["coverage"]["turns"]
+        .as_array()?
+        .last()?
+        .as_i64()
+}
+
 /// The ids of a game's analysis files when one input held several games.
 pub(super) fn part_id(id: &str, part: usize) -> String {
     match part {
@@ -1034,10 +1044,10 @@ pub async fn companion_analysis(app: tauri::AppHandle, id: String) -> Result<Str
     }
     let actor = &app.state::<super::Companion>().actor;
     let asked = id.clone();
-    let root = actor
+    let (root, matches) = actor
         .call(move |r| {
             r.allow_review(&asked)?;
-            Ok(r.root.clone())
+            Ok((r.root.clone(), r.matches_of_analysis(&asked)))
         })
         .await?;
     let path = directory(&root).join(format!("{id}.json"));
@@ -1075,7 +1085,17 @@ pub async fn companion_analysis(app: tauri::AppHandle, id: String) -> Result<Str
         }
     }
     filter_local_recording(actor, &mut game, Some(&id), super::capture_options::running).await;
+    game["endings"] = json!(actor.call(|r| Ok(r.endings())).await.unwrap_or_default());
+    game["matchIds"] = json!(matches);
     serde_json::to_string(&game).map_err(failed)
+}
+#[tauri::command]
+pub async fn companion_match_recording(
+    app: tauri::AppHandle,
+    sessions: Vec<String>,
+) -> Result<Option<Value>> {
+    let actor = &app.state::<super::Companion>().actor;
+    actor.call(move |r| Ok(r.match_recording(&sessions))).await
 }
 #[tauri::command]
 pub async fn companion_save_requests(app: tauri::AppHandle) -> Result<Value> {

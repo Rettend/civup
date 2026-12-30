@@ -43,7 +43,7 @@ function domain(lines: ChartLine[], band: BandPoint[] | undefined, from?: number
   return { minX, maxX: maxX > minX ? maxX : minX + 1, minY, maxY }
 }
 
-function niceTicks(min: number, max: number, count: number) {
+export function niceTicks(min: number, max: number, count: number) {
   const span = max - min
   const raw = span / count
   const step =
@@ -214,6 +214,9 @@ export function AdvantageChart(props: {
   /** The value at the top and bottom edge, instead of the largest difference. */
   extent?: number
   yTicks?: { value: number; label: string }[]
+  /** The turn to mark, and what to do when the pointer or arrow keys pick one. */
+  cursor?: number | null
+  onCursor?: (turn: number | null) => void
 }) {
   const H = () => props.height ?? 120
   const minX = () => props.from ?? props.points[0]?.turn ?? 0
@@ -242,18 +245,56 @@ export function AdvantageChart(props: {
       )
       .join('')
   const ticks = () => niceTicks(minX(), maxX(), 5)
+  const yTicks = () =>
+    props.yTicks ??
+    [...new Set(niceTicks(-extent(), extent(), 4))]
+      .filter(value => value !== 0)
+      .map(value => ({ value, label: formatStatistic(Math.abs(value)) }))
+  const known = () => props.points.filter((point): point is LinePoint => point.value != null)
+  const marked = () => (props.cursor == null ? undefined : known().find(point => point.turn === props.cursor))
+  const pick = (event: PointerEvent & { currentTarget: HTMLElement }) => {
+    const box = event.currentTarget.getBoundingClientRect()
+    const turn = minX() + ((event.clientX - box.left) / (box.width || 1)) * (maxX() - minX())
+    const nearest = known().toSorted((a, b) => Math.abs(a.turn - turn) - Math.abs(b.turn - turn))[0]
+    if (nearest) props.onCursor?.(nearest.turn)
+  }
+  const step = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') props.onCursor?.(null)
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+    event.preventDefault()
+    const points = known()
+    const index = marked() ? points.indexOf(marked()!) : points.length - 1
+    const next = points[Math.max(0, Math.min(points.length - 1, index + (event.key === 'ArrowLeft' ? -1 : 1)))]
+    if (next) props.onCursor?.(next.turn)
+  }
   const id = `adv-${createUniqueId()}`
   return (
-    <figure class="cu-chart" data-axis role="img" aria-label={props.label}>
-      <div class="cu-chart-plot" style={{ height: `${H()}px` }}>
-        <For each={props.yTicks}>
+    <figure class="cu-chart" data-axis role={props.onCursor ? 'group' : 'img'} aria-label={props.label}>
+      <div
+        class="cu-chart-plot"
+        style={{ height: `${H()}px` }}
+        tabindex={props.onCursor ? '0' : undefined}
+        onPointerMove={event => props.onCursor && pick(event)}
+        onPointerLeave={() => props.onCursor?.(null)}
+        onBlur={() => props.onCursor?.(null)}
+        onKeyDown={event => props.onCursor && step(event)}
+      >
+        <For each={yTicks()}>
           {tick => (
-            <span class="cu-chart-grid" style={{ top: `${(y(tick.value) / H()) * 100}%` }}>
+            <span
+              class="cu-chart-grid"
+              data-team={tick.value > 0 ? '1' : tick.value < 0 ? '2' : undefined}
+              style={{ top: `${(y(tick.value) / H()) * 100}%` }}
+            >
               <span class="cu-num">{tick.label}</span>
             </span>
           )}
         </For>
-        <span class="cu-chart-grid" data-zero style={{ top: '50%' }} />
+        <span class="cu-chart-grid" data-zero style={{ top: '50%' }}>
+          <Show when={!props.yTicks}>
+            <span class="cu-num">0</span>
+          </Show>
+        </span>
         <svg viewBox={`0 0 ${W} ${H()}`} preserveAspectRatio="none" aria-hidden="true">
           <defs>
             <clipPath id={`${id}-up`}>
@@ -280,6 +321,18 @@ export function AdvantageChart(props: {
             vector-effect="non-scaling-stroke"
           />
         </svg>
+        <Show when={marked()}>
+          {point => (
+            <>
+              <span class="cu-chart-cursor" style={{ left: `${(x(point().turn) / W) * 100}%` }} />
+              <span
+                class="cu-chart-dot"
+                data-tone={point().value < 0 ? 'team-2' : 'team-1'}
+                style={{ left: `${(x(point().turn) / W) * 100}%`, top: `${(y(point().value) / H()) * 100}%` }}
+              />
+            </>
+          )}
+        </Show>
       </div>
       <Show when={props.markers?.length}>
         <div class="cu-chart-markers">

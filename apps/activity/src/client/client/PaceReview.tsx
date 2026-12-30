@@ -4,13 +4,15 @@ import type { BenchmarkData, PaceChartMetric, PaceKeyword, TimingLane } from './
 import type { BenchmarkCohort, CivupPacePlayer } from '@civup/analyzer/pace'
 import type { CivupAnalysisMetric } from '@civup/analyzer/postgame'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
-import { ALL_LEADERS } from '@civup/analyzer/pace/benchmarks'
+import { ALL_LEADERS, isTeamMode } from '@civup/analyzer/pace/benchmarks'
 import { CIV_ICON_FILES } from '../components/icons/civ-icon-manifest'
 import { Skeleton } from '../components/stats/Figures'
+import { teamName } from '../components/stats/format'
 import { districtType } from '../components/stats/game-types'
-import { LeaderPortrait } from '../components/stats/Identity'
+import { LeaderPortrait, PlayerName } from '../components/stats/Identity'
 import { RankEmblem } from '../components/stats/Rank'
 import { Dropdown } from '../components/ui/Dropdown'
+import { Tooltip } from '../components/ui/Tooltip'
 import {
   AdvantageChart,
   BandChart,
@@ -20,10 +22,10 @@ import {
   KeywordPill,
   RefBar,
   signedText,
-  SplitBar,
   StatCell,
   TurnTimeline,
 } from '../components/viz'
+import { isEmbedded } from '../platform/desktop-platform'
 import { benchmarkReferences, loadBenchmarks } from './benchmarks'
 import { createGoalResults, GoalChip } from './Habits'
 import { t } from './i18n'
@@ -32,8 +34,11 @@ import {
   citySettled,
   compareValue,
   createCohortFinder,
+  DISTRICT_TIMINGS,
+  districtFamily,
   findingKeyword,
   findingLine,
+  isTiming,
   leaderTypeName,
   enough,
   MIN_GAMES,
@@ -52,6 +57,7 @@ import {
 } from './pace-review'
 import { searchValue } from './public-data'
 import { Starts } from './StartFacts'
+import { metricLabel } from './statistics-labels'
 import { formatStatistic } from './StatisticsChart'
 import './pace-review.css'
 
@@ -106,6 +112,8 @@ function timingLabel(id: string) {
     firstSettler: () => t('stats_timing_first_settler'),
     secondCity: () => t('stats_timing_second_city'),
     thirdCity: () => t('stats_timing_third_city'),
+    fourthCity: () => t('stats_timing_fourth_city'),
+    feudalism: () => t('stats_timing_feudalism'),
     firstBuilder: () => t('stats_timing_first_builder'),
     firstDistrict: () => t('stats_timing_first_district'),
     firstHut: () => t('stats_timing_first_hut'),
@@ -122,7 +130,8 @@ function timingLabel(id: string) {
     eraChange3: () => t('stats_timing_renaissance'),
     eraChange4: () => t('stats_timing_industrial'),
   }
-  return labels[id]?.() ?? null
+  if (labels[id]) return labels[id]()
+  return isTiming(id) ? (districtType(TIMING_ART[id].icon.slice(5))?.name ?? null) : null
 }
 
 const LANES: TimingLane[] = ['expansion', 'districts', 'science', 'government']
@@ -192,6 +201,20 @@ export function reviewEntries(view: AnalysisView): Entry[] {
   })
 }
 
+export function selectedSubject(view: AnalysisView, search: Search, viewerId?: string | null) {
+  const requested = searchValue(search, 'pacePlayer')
+  const entries = reviewEntries(view)
+  const subjects = isEmbedded() ? entries.map(entry => entry.subject) : view.subjects
+  return (
+    subjects.find(subject => String(subject.slot ?? subject.key) === requested) ??
+    subjects.find(subject => subject.key === viewerId) ??
+    entries.find(entry => entry.player.isHuman !== false)?.subject ??
+    entries[0]?.subject ??
+    subjects[0] ??
+    null
+  )
+}
+
 /** A player's game against similar games: verdicts, yields, timings, and how the teams compared. */
 export function PaceReview(props: {
   view: AnalysisView
@@ -203,17 +226,8 @@ export function PaceReview(props: {
   update: (value: Record<string, string | undefined>) => void
 }) {
   const subjects = createMemo(() => reviewEntries(props.view))
-  const selected = createMemo(() => {
-    const list = subjects()
-    const requested = searchValue(props.search, 'pacePlayer')
-    return (
-      list.find(entry => String(entry.player.slot) === requested) ??
-      list.find(entry => entry.subject.key === props.viewerId) ??
-      list.find(entry => entry.player.isHuman !== false) ??
-      list[0] ??
-      null
-    )
-  })
+  const you = createMemo(() => selectedSubject(props.view, props.search, props.viewerId))
+  const selected = createMemo(() => subjects().find(entry => entry.subject === you()))
   const [data, setData] = createSignal<BenchmarkData | null | undefined>(undefined)
   createEffect(
     () => {
@@ -236,7 +250,17 @@ export function PaceReview(props: {
       const controller = new AbortController()
       setData(undefined)
       Promise.all([loadBenchmarks(query), benchmarkReferences()])
-        .then(([benchmarks, references]) => !controller.signal.aborted && setData({ benchmarks, references }))
+        .then(([benchmarks, references]) => {
+          if (controller.signal.aborted) return
+          setData(
+            !isEmbedded() && isTeamMode(query.mode)
+              ? {
+                  benchmarks: benchmarks.filter(row => row.cohort.pooled),
+                  references: references.filter(row => row.cohort.mode === 'team'),
+                }
+              : { benchmarks, references },
+          )
+        })
         .catch(error => {
           if (controller.signal.aborted) return
           console.error('Could not load pace benchmarks', error)
@@ -246,7 +270,7 @@ export function PaceReview(props: {
     },
   )
   return (
-    <div class="pace-review">
+    <div class="pace-review" data-game-review={!isEmbedded() || undefined}>
       <Show when={props.part !== 'teams' && selected()} keyed>
         {entry => (
           <PlayerPace
@@ -257,25 +281,94 @@ export function PaceReview(props: {
             search={props.search}
             update={props.update}
             view={props.view}
+            named={props.part === 'player'}
           />
         )}
       </Show>
       <Show when={props.part !== 'player'}>
-        <TeamBlocks view={props.view} you={selected()?.subject ?? null} totals={!props.part} />
+        <TeamBlocks view={props.view} you={you()} />
+        <Districts view={props.view} you={you()} />
         <Show when={!props.part}>
-          <Board view={props.view} entries={subjects()} you={selected()?.subject ?? null} data={data()} />
+          <Board view={props.view} entries={subjects()} you={you()} data={data()} />
         </Show>
-        <Starts view={props.view} you={selected()?.subject ?? null} />
+        <Starts view={props.view} you={you()} />
       </Show>
     </div>
   )
+}
+
+function districtIcon(type: number | string | null | undefined) {
+  const icon = `ICON_${districtType(type)?.type}`
+  return icon in CIV_ICON_FILES ? icon : 'ICON_DISTRICT'
+}
+
+/** Gives the first district its own icon and the eras their age, and leaves out steps that repeat those. */
+function shownTimings(rows: ReturnType<typeof timingRows>, player: CivupPacePlayer, view: AnalysisView) {
+  const { firstDistrict, goldenAge1 } = player.timings
+  const first = player.districts?.find(district => district.built != null && district.built === firstDistrict)
+  const repeated = first && districtFamily(first.type)
+  const own = view.subjects.find(subject => subject.slot === player.slot)?.key
+  const ages = view.events
+    .filter(event => event.type === 'ageChanged' && event.subjectKey === own)
+    .toSorted((a, b) => a.turn - b.turn)
+  const golden = (turn: number) =>
+    turn === goldenAge1 || ages.findLast(event => event.turn <= turn)?.details.currentHasGoldenAge === true
+  const eras = new Set(rows.filter(row => row.id.startsWith('eraChange') && row.turn != null).map(row => row.turn))
+  return rows
+    .filter(row => {
+      if (row.id === 'goldenAge1') return row.turn == null || !eras.has(row.turn)
+      const family = row.id in DISTRICT_TIMINGS && DISTRICT_TIMINGS[row.id as keyof typeof DISTRICT_TIMINGS]
+      return !(repeated && row.turn === firstDistrict && family === repeated)
+    })
+    .map(row => ({
+      ...row,
+      icon:
+        row.id === 'firstDistrict' && first
+          ? districtIcon(first.type)
+          : row.id.startsWith('eraChange') && row.turn != null && golden(row.turn)
+            ? TIMING_ART.goldenAge1.icon
+            : TIMING_ART[row.id].icon,
+    }))
 }
 
 function leaderOf(entry: Entry) {
   return entry.subject.leaderId ?? leaderIdForType(entry.player.leader)
 }
 
+/** Drops the finder's fallback to the players of the same match, which the page can't name. */
+function findOtherGames(find: ReturnType<typeof referenceFinder>): ReturnType<typeof referenceFinder> {
+  if (isEmbedded()) return find
+  return (metric, turn) => {
+    const reference = find(metric, turn)
+    return reference?.cohort ? reference : null
+  }
+}
+
+/** The selected player, whether they won, and their rating change. */
+export function PlayerResult(props: { subject: AnalysisSubject }) {
+  const won = () => props.subject.placement === 1
+  return (
+    <span class="pg-player-result">
+      <span class="pg-player-name">
+        <Show when={props.subject.player} fallback={props.subject.label}>
+          {player => <PlayerName player={player()} avatar={false} />}
+        </Show>
+      </span>
+      <Show when={props.subject.placement != null}>
+        <strong data-result={won() ? 'win' : 'loss'}>{won() ? t('stats_victory') : t('stats_defeat')}</strong>
+      </Show>
+      <Show when={props.subject.ratingDelta != null}>
+        <span class="pg-player-rp cu-num" data-tone={props.subject.ratingDelta! >= 0 ? 'good' : 'bad'}>
+          {signedText(props.subject.ratingDelta!)} {t('stats_pace_rp')}
+        </span>
+      </Show>
+    </span>
+  )
+}
+
 function PlayerPace(props: {
+  /** Names the player and their result, for a page whose header has neither. */
+  named?: boolean
   view: AnalysisView
   entry: Entry
   entries: Entry[]
@@ -302,6 +395,14 @@ function PlayerPace(props: {
   const finder = createMemo(() => createCohortFinder(props.data?.benchmarks ?? []))
   const lastTurn = () => player().turns.at(-1)?.turn ?? props.cursor
   const settled = createMemo(() => citySettled(player(), subject().turns))
+  /** Long games outlast the similar ones, so this looks back to the last turn both have. */
+  const similarUntil = (metric: PaceChartMetric, end: number) => {
+    for (let turn = end; turn > 0; turn--) {
+      const found = finder()(target(), metric, turn)
+      if (found) return found
+    }
+    return null
+  }
   const charts = createMemo(() =>
     PACE_CHARTS.map(chart => {
       const values = paceValues(player(), subject().turns, basis(), chart.metric)
@@ -315,18 +416,40 @@ function PlayerPace(props: {
         values,
         turn,
         value,
-        cohort,
+        similar: cohort ?? similarUntil(chart.metric, turn),
         typical,
         delta: typical == null ? undefined : Math.round(value!) - typical,
         color: comparison?.color,
       }
     }).filter(chart => chart.values.some(point => point.value != null)),
   )
-  const cohort = createMemo(() => charts().find(chart => chart.cohort)?.cohort ?? null)
+  const cohort = createMemo(() => charts().find(chart => chart.similar)?.similar ?? null)
   const references = createMemo(() =>
-    referenceFinder(props.data?.references ?? [], section(), props.data?.benchmarks ?? [], target()),
+    findOtherGames(referenceFinder(props.data?.references ?? [], section(), props.data?.benchmarks ?? [], target())),
   )
-  const timings = createMemo(() => timingRows(player(), references(), lastTurn()))
+  const comparedWith = (entry: PaceKeyword) => {
+    const found =
+      entry.kind === 'chart'
+        ? finder()(target(), entry.metric as PaceChartMetric, entry.turn)
+        : references()(entry.metric, entry.kind === 'timing' ? null : entry.turn)
+    if (!found?.cohort) return null
+    return { cohort: found.cohort, n: 'point' in found ? found.point.n : found.n }
+  }
+  const timings = createMemo(() => shownTimings(timingRows(player(), references(), lastTurn()), player(), props.view))
+  const timingGames = () => {
+    const games: { cohort: BenchmarkCohort; n: number }[] = []
+    for (const { reference } of timings()) {
+      if (!reference?.cohort || games.some(entry => sameGames(entry.cohort, reference.cohort!))) continue
+      games.push({ cohort: reference.cohort, n: reference.n })
+      if (isEmbedded()) break
+    }
+    return games
+  }
+  const timelineEnd = () => {
+    if (isEmbedded()) return Math.ceil(Math.max(lastTurn(), ...timings().map(row => row.reference?.p50 ?? 0)) / 10) * 10
+    const shown = timings().flatMap(row => (row.turn == null ? [] : [row.turn, row.reference?.p50 ?? 0]))
+    return Math.ceil(Math.max(10, ...shown) * 1.05) + 1
+  }
   /** Only references from enough games may colour a verdict. */
   const judged = createMemo(() => enough(references()))
   const keywords = createMemo(() => reviewKeywords(player(), subject().turns, target(), finder(), judged()))
@@ -344,7 +467,11 @@ function PlayerPace(props: {
   const keyword = () => {
     const id = chosen()
     if (id === null) return null
-    return keywords().find(entry => entry.id === id) ?? keywords().find(entry => entry.tone === 'bad') ?? null
+    return (
+      keywords().find(entry => entry.id === id) ??
+      (isEmbedded() ? keywords().find(entry => entry.tone === 'bad') : null) ??
+      null
+    )
   }
   const sides = createMemo(() => sidesOf(props.view, subject()))
   const result = () =>
@@ -353,88 +480,113 @@ function PlayerPace(props: {
     const pair = sides()
     return pair ? `${pair.own.length}v${pair.other.length}` : modeLabel(section().mode)
   }
+  const comparison = () => (
+    <>
+      <Show when={sources().length > 1}>
+        <Dropdown
+          ariaLabel={t('stats_pace_compare')}
+          value={source() ?? ''}
+          options={sources().map(value => ({ value, label: sourceLabel(value) }))}
+          onChange={value => props.update({ paceSource: value })}
+        />
+      </Show>
+      <Show
+        when={cohort()}
+        fallback={
+          <Show when={props.data === undefined} fallback={<span class="pg-muted">{t('stats_pace_no_games')}</span>}>
+            <Skeleton width="140px" height={16} />
+          </Show>
+        }
+      >
+        {value => <Cohort cohort={value().cohort} n={value().point.n} single={sources().length < 2} />}
+      </Show>
+    </>
+  )
+  const verdictList = () => (
+    <Show when={verdicts().length}>
+      <dl class="pg-verdicts">
+        <For each={verdicts()}>
+          {row => (
+            <>
+              <dt>{row.label}</dt>
+              <dd class="cu-kws">
+                <For each={row.goals}>
+                  {({ goal, game }) => <GoalChip goal={goal} value={game.value} hit={game.hit} />}
+                </For>
+                <For each={row.keywords}>
+                  {entry => (
+                    <KeywordPill
+                      icon={entry.icon}
+                      label={keywordLabel(entry)}
+                      tone={entry.tone}
+                      selected={keyword()?.id === entry.id}
+                      onSelect={() => setChosen(keyword()?.id === entry.id ? null : entry.id)}
+                    />
+                  )}
+                </For>
+              </dd>
+            </>
+          )}
+        </For>
+      </dl>
+    </Show>
+  )
   return (
     <>
-      <div class="pg-bar">
-        <Show when={props.entries.length > 1}>
-          <Dropdown
-            ariaLabel={t('stats_pace_player')}
-            value={String(player().slot)}
-            options={props.entries.map(({ subject: entry, player: pace }) => ({
-              value: String(pace.slot),
-              label: entry.player ? entry.label : [entry.label, leaderTypeName(pace.leader)].filter(Boolean).join(', '),
-            }))}
-            onChange={value => props.update({ pacePlayer: value })}
-          />
-        </Show>
-        <Show when={sources().length > 1}>
-          <Dropdown
-            ariaLabel={t('stats_pace_compare')}
-            value={source() ?? ''}
-            options={sources().map(value => ({ value, label: sourceLabel(value) }))}
-            onChange={value => props.update({ paceSource: value })}
-          />
-        </Show>
-        <Show
-          when={cohort()}
-          fallback={
-            <Show when={props.data === undefined} fallback={<span class="pg-muted">{t('stats_pace_no_games')}</span>}>
-              <Skeleton width="140px" height={16} />
-            </Show>
-          }
-        >
-          {value => <Cohort cohort={value().cohort} n={value().point.n} single={sources().length < 2} />}
-        </Show>
-      </div>
-
-      <header class="pg-head" data-result={result() ?? undefined}>
-        <LeaderPortrait leaderId={leaderOf(props.entry)} size={64} plain />
-        <div class="pg-title">
-          <h3 class="pg-result">
-            {result() === 'win' ? t('stats_victory') : result() === 'loss' ? t('stats_defeat') : subject().label}
-          </h3>
-          <span class="pg-meta cu-num">
-            {t('stats_turn')} {lastTurn()}
-            <Show when={mode()}>{value => <span class="ml-2">{value()}</span>}</Show>
-            <Show when={result()}>
-              <span class="ml-2">{subject().label}</span>
-            </Show>
-          </span>
-        </div>
-        <Show when={subject().ratingDelta != null}>
-          <div class="pg-rp cu-num" data-tone={subject().ratingDelta! >= 0 ? 'good' : 'bad'}>
-            {signedText(subject().ratingDelta!)}
-            <small>{t('stats_pace_rp')}</small>
+      <Show
+        when={isEmbedded()}
+        fallback={
+          <div class="pg-strip">
+            <div class="pg-bar">
+              <Show when={props.named}>
+                <PlayerResult subject={subject()} />
+              </Show>
+              {comparison()}
+            </div>
+            {verdictList()}
           </div>
-        </Show>
-        <Show when={verdicts().length}>
-          <dl class="pg-verdicts">
-            <For each={verdicts()}>
-              {row => (
-                <>
-                  <dt>{row.label}</dt>
-                  <dd class="cu-kws">
-                    <For each={row.goals}>
-                      {({ goal, game }) => <GoalChip goal={goal} value={game.value} hit={game.hit} />}
-                    </For>
-                    <For each={row.keywords}>
-                      {entry => (
-                        <KeywordPill
-                          icon={entry.icon}
-                          label={keywordLabel(entry)}
-                          tone={entry.tone}
-                          selected={keyword()?.id === entry.id}
-                          onSelect={() => setChosen(keyword()?.id === entry.id ? null : entry.id)}
-                        />
-                      )}
-                    </For>
-                  </dd>
-                </>
-              )}
-            </For>
-          </dl>
-        </Show>
-      </header>
+        }
+      >
+        <div class="pg-bar">
+          <Show when={props.entries.length > 1}>
+            <Dropdown
+              ariaLabel={t('stats_pace_player')}
+              value={String(player().slot)}
+              options={props.entries.map(({ subject: entry, player: pace }) => ({
+                value: String(pace.slot),
+                label: entry.player
+                  ? entry.label
+                  : [entry.label, leaderTypeName(pace.leader)].filter(Boolean).join(', '),
+              }))}
+              onChange={value => props.update({ pacePlayer: value })}
+            />
+          </Show>
+          {comparison()}
+        </div>
+
+        <header class="pg-head" data-result={result() ?? undefined}>
+          <LeaderPortrait leaderId={leaderOf(props.entry)} size={64} plain />
+          <div class="pg-title">
+            <h3 class="pg-result">
+              {result() === 'win' ? t('stats_victory') : result() === 'loss' ? t('stats_defeat') : subject().label}
+            </h3>
+            <span class="pg-meta cu-num">
+              {t('stats_turn')} {lastTurn()}
+              <Show when={mode()}>{value => <span class="ml-2">{value()}</span>}</Show>
+              <Show when={result()}>
+                <span class="ml-2">{subject().label}</span>
+              </Show>
+            </span>
+          </div>
+          <Show when={subject().ratingDelta != null}>
+            <div class="pg-rp cu-num" data-tone={subject().ratingDelta! >= 0 ? 'good' : 'bad'}>
+              {signedText(subject().ratingDelta!)}
+              <small>{t('stats_pace_rp')}</small>
+            </div>
+          </Show>
+          {verdictList()}
+        </header>
+      </Show>
 
       <Show when={keyword()} keyed>
         {entry => (
@@ -444,6 +596,7 @@ function PlayerPace(props: {
             subject={subject()}
             basis={basis()}
             lastTurn={lastTurn()}
+            compared={isEmbedded() ? null : comparedWith(entry)}
             band={
               PACE_CHARTS.some(chart => chart.metric === entry.metric)
                 ? (finder()(target(), entry.metric as PaceChartMetric, entry.turn)?.points ?? [])
@@ -483,12 +636,15 @@ function PlayerPace(props: {
                     label: t('stats_pace_you'),
                   },
                 ]}
-                band={chart.cohort?.points.filter(point => point.turn <= lastTurn())}
+                band={chart.similar?.points.filter(point => point.turn <= lastTurn())}
                 height={64}
                 cursor={chart.turn}
                 ticks={3}
                 label={t('stats_pace_curve_label', { metric: chartLabel(chart.metric) })}
               />
+              <Show when={!isEmbedded() && chart.similar && !sameGames(chart.similar.cohort, cohort()?.cohort)}>
+                <GamesChip cohort={chart.similar!.cohort} n={chart.similar!.point.n} />
+              </Show>
             </section>
           )}
         </For>
@@ -498,17 +654,7 @@ function PlayerPace(props: {
         <section class="pg-card pg-timings">
           <div class="pg-card-head">
             <h4>{t('stats_pace_timings')}</h4>
-            <Show when={timings().find(row => row.reference?.cohort)?.reference}>
-              {reference => (
-                <CohortChip
-                  leaderId={
-                    reference().cohort!.leader === ALL_LEADERS ? null : leaderIdForType(reference().cohort!.leader)
-                  }
-                  mode={cohortMode(reference().cohort!) ?? undefined}
-                  games={reference().n}
-                />
-              )}
-            </Show>
+            <For each={timingGames()}>{games => <GamesChip cohort={games.cohort} n={games.n} />}</For>
           </div>
           <TurnTimeline
             items={timings().flatMap(row =>
@@ -517,7 +663,7 @@ function PlayerPace(props: {
                 : [
                     {
                       turn: row.turn,
-                      icon: TIMING_ART[row.id].icon,
+                      icon: row.icon,
                       label: timingLabel(row.id) ?? row.id,
                       reference: row.reference?.p50,
                       lane: TIMING_ART[row.id].lane,
@@ -528,7 +674,7 @@ function PlayerPace(props: {
             lanes={LANES.filter(lane =>
               timings().some(row => row.turn != null && TIMING_ART[row.id].lane === lane),
             ).map(lane => ({ id: lane, icon: LANE_ICONS[lane], label: laneLabel(lane) }))}
-            to={Math.ceil(Math.max(lastTurn(), ...timings().map(row => row.reference?.p50 ?? 0)) / 10) * 10}
+            to={timelineEnd()}
             names
             legend={timelineKey()}
             label={t('stats_pace_timeline_label')}
@@ -539,7 +685,7 @@ function PlayerPace(props: {
               <For each={timings().filter(row => row.turn == null)}>
                 {row => (
                   <span class="pg-missed-item">
-                    <CivIcon id={TIMING_ART[row.id].icon} size={18} />
+                    <CivIcon id={row.icon} size={18} />
                     {timingLabel(row.id)}
                     <Show when={row.reference}>
                       {reference => (
@@ -565,6 +711,7 @@ function KeywordDetail(props: {
   subject: AnalysisSubject
   basis: ReturnType<typeof paceBasis>
   lastTurn: number
+  compared: { cohort: BenchmarkCohort; n: number } | null
   band: { turn: number; n: number; p25: number; p50: number; p75: number }[]
 }) {
   const label = () => keywordLabel(props.keyword)
@@ -601,6 +748,7 @@ function KeywordDetail(props: {
           <i aria-hidden="true" />
           {t('stats_pace_typical')} {value(round(props.keyword.reference))}
         </span>
+        <Show when={props.compared}>{found => <GamesChip cohort={found().cohort} n={found().n} />}</Show>
       </div>
       <Show
         when={!timing()}
@@ -650,6 +798,9 @@ const TEAM_METRICS = [
   { metric: 'culture', icon: 'ICON_CULTURE', label: () => t('stats_col_culture') },
   { metric: 'production', icon: 'ICON_PRODUCTION', label: () => t('stats_col_production') },
   { metric: 'goldIncome', icon: 'ICON_GOLD', label: () => t('stats_col_gold') },
+  { metric: 'cities', icon: 'ICON_CAPITAL', label: () => t('stats_col_cities') },
+  { metric: 'population', icon: 'ICON_CITIZEN', label: () => t('stats_col_population') },
+  { metric: 'militaryStrength', icon: 'ICON_STRENGTH', label: () => metricLabel('militaryStrength') },
 ] as const satisfies readonly { metric: CivupAnalysisMetric; icon: string; label: () => string }[]
 
 interface Sides {
@@ -691,14 +842,14 @@ function sideTotals(view: AnalysisView): Totals {
   }
 }
 
-function TeamBlocks(props: { view: AnalysisView; you: AnalysisSubject | null; totals: boolean }) {
+function TeamBlocks(props: { view: AnalysisView; you: AnalysisSubject | null }) {
   const sides = createMemo(() => sidesOf(props.view, props.you))
   return (
     <Show when={sides()}>
       {value => (
         <>
           <WinChance view={props.view} own={value().own[0]!.team} />
-          <TeamSection view={props.view} sides={value()} totals={props.totals} />
+          <TeamSection view={props.view} sides={value()} />
         </>
       )}
     </Show>
@@ -743,14 +894,22 @@ function WinChance(props: { view: AnalysisView; own: number | null }) {
   )
 }
 
-const TOTALS = [
-  { metric: 'science', icon: 'ICON_SCIENCE', label: () => t('stats_col_science') },
-  { metric: 'culture', icon: 'ICON_CULTURE', label: () => t('stats_col_culture') },
-  { metric: 'production', icon: 'ICON_PRODUCTION', label: () => t('stats_col_production') },
-  { metric: 'cities', icon: 'ICON_CAPITAL', label: () => t('stats_col_cities') },
-] as const satisfies readonly { metric: CivupAnalysisMetric; icon: string; label: () => string }[]
+function SideValue(props: { side: AnalysisSubject[]; value: number | null; color: string }) {
+  const name = () => (props.side.length > 1 ? teamName(props.side[0]!.team ?? 0) : props.side[0]!.label)
+  return (
+    <span class="pg-side">
+      <span class="pg-side-leaders" aria-hidden="true">
+        <For each={props.side}>{subject => <LeaderPortrait leaderId={subject.leaderId ?? null} size={20} plain />}</For>
+      </span>
+      <span class="pg-side-name">{name()}</span>
+      <strong class="cu-num" style={{ color: props.color }}>
+        {props.value == null ? '—' : whole(props.value)}
+      </strong>
+    </span>
+  )
+}
 
-function TeamSection(props: { view: AnalysisView; sides: Sides; totals: boolean }) {
+function TeamSection(props: { view: AnalysisView; sides: Sides }) {
   const totals = createMemo(() => sideTotals(props.view))
   const lead = (metric: CivupAnalysisMetric, turn: number) => {
     const own = totals()(props.sides.own, metric, turn)
@@ -769,78 +928,166 @@ function TeamSection(props: { view: AnalysisView; sides: Sides; totals: boolean 
     })).filter(entry => entry.points.filter(point => point.value != null).length > 1),
   )
   const [metric, setMetric] = createSignal<CivupAnalysisMetric>('science')
+  const [hover, setHover] = createSignal<number | null>(null)
   const current = () => series().find(entry => entry.metric === metric()) ?? series()[0]
-  /** The last turn recorded for everyone. */
-  const last = createMemo(() => turns().findLast(turn => TOTALS.some(entry => lead(entry.metric, turn) != null)))
   const duel = () => props.sides.own.length === 1 && props.sides.other.length === 1
+  const title = () => (duel() ? t('stats_pace_lead') : t('stats_pace_team_lead'))
   return (
-    <Show when={last() != null && (props.totals || current())}>
-      <div class="pg-teams" data-single={!current() || !props.totals || undefined}>
-        <Show when={current()}>
-          {entry => (
-            <section class="pg-card">
-              <div class="pg-card-head">
-                <h4>{duel() ? t('stats_pace_lead') : t('stats_pace_team_lead')}</h4>
-                <div
-                  class="pg-segmented"
-                  role="group"
-                  aria-label={duel() ? t('stats_pace_lead') : t('stats_pace_team_lead')}
-                >
-                  <For each={series()}>
-                    {option => (
-                      <button
-                        type="button"
-                        aria-pressed={entry().metric === option.metric ? 'true' : 'false'}
-                        aria-label={option.label()}
-                        onClick={() => setMetric(option.metric)}
-                      >
-                        <CivIcon id={option.icon} size={16} />
-                      </button>
-                    )}
-                  </For>
-                </div>
-              </div>
-              <AdvantageChart
-                points={entry().points}
-                height={120}
-                label={
-                  duel()
-                    ? t('stats_pace_lead_label', { metric: entry().label() })
-                    : t('stats_pace_team_lead_label', { metric: entry().label() })
-                }
-              />
-            </section>
-          )}
-        </Show>
-        <Show when={props.totals}>
+    <Show when={current()}>
+      {entry => {
+        const turn = () => hover() ?? entry().points.findLast(point => point.value != null)!.turn
+        return (
           <section class="pg-card">
             <div class="pg-card-head">
-              <h4>{duel() ? t('stats_pace_totals') : t('stats_pace_team_totals')}</h4>
-              <Show when={last() !== turns().at(-1)}>
-                <span class="pg-muted cu-num">T{last()}</span>
-              </Show>
+              <h4>{title()}</h4>
+              <div class="pg-segmented" role="group" aria-label={title()}>
+                <For each={series()}>
+                  {option => (
+                    <Tooltip content={option.label()}>
+                      {trigger => (
+                        <button
+                          {...trigger}
+                          type="button"
+                          aria-pressed={entry().metric === option.metric ? 'true' : 'false'}
+                          aria-label={option.label()}
+                          onClick={() => setMetric(option.metric)}
+                        >
+                          <CivIcon id={option.icon} size={16} />
+                        </button>
+                      )}
+                    </Tooltip>
+                  )}
+                </For>
+              </div>
             </div>
-            <div class="pg-stack">
-              <For each={TOTALS.filter(entry => lead(entry.metric, last()!) != null)}>
-                {entry => (
-                  <SplitBar
-                    left={totals()(props.sides.own, entry.metric, last()!)}
-                    right={totals()(props.sides.other, entry.metric, last()!)}
-                    icon={entry.icon}
-                    label={entry.label()}
-                    format={whole}
-                  />
-                )}
-              </For>
+            <div class="pg-sides">
+              <SideValue
+                side={props.sides.own}
+                value={totals()(props.sides.own, entry().metric, turn())}
+                color="var(--team-1)"
+              />
+              <SideValue
+                side={props.sides.other}
+                value={totals()(props.sides.other, entry().metric, turn())}
+                color="var(--team-2)"
+              />
+              <span class="pg-muted cu-num">
+                {t('stats_turn')} {turn()}
+              </span>
             </div>
+            <AdvantageChart
+              points={entry().points}
+              height={120}
+              cursor={hover()}
+              onCursor={setHover}
+              label={
+                duel()
+                  ? t('stats_pace_lead_label', { metric: entry().label() })
+                  : t('stats_pace_team_lead_label', { metric: entry().label() })
+              }
+            />
           </section>
-        </Show>
-      </div>
+        )
+      }}
     </Show>
   )
 }
 
 const whole = (value: number) => formatStatistic(Math.round(value))
+
+/** Everything a player built, by district, and how many they placed at the discounted price. */
+function districtSummary(view: AnalysisView, subject: AnalysisSubject) {
+  const recorded = view.pace?.players.find(player => player.slot === subject.slot)?.districts
+  const placed =
+    recorded ??
+    view.events
+      .filter(event => event.subjectKey === subject.key && event.type === 'districtBuilt')
+      .toSorted((a, b) => a.turn - b.turn)
+      .flatMap(event => {
+        const type = event.details.districtType
+        return typeof type === 'number' && districtType(type)
+          ? [{ type, placed: event.turn, built: event.turn, discounted: null }]
+          : []
+      })
+  const types = new Map<number, { type: number; discounted: boolean | null }[]>()
+  const completed = placed.filter(district => district.built != null)
+  for (const district of completed) types.set(district.type, [...(types.get(district.type) ?? []), district])
+  return {
+    subject,
+    total: completed.length,
+    discounted: completed.filter(district => district.discounted === true).length,
+    full: completed.filter(district => district.discounted === false).length,
+    types: [...types].map(([type, built]) => ({
+      icon: districtIcon(type),
+      name: districtType(type)?.name ?? metricLabel('districtsBuilt'),
+      count: built.length,
+      discounted: built.filter(district => district.discounted === true).length,
+    })),
+  }
+}
+
+function Districts(props: { view: AnalysisView; you: AnalysisSubject | null }) {
+  const rows = createMemo(() =>
+    props.view.subjects
+      .toSorted((a, b) => (a.team ?? -1) - (b.team ?? -1) || (a.slot ?? 0) - (b.slot ?? 0))
+      .map(subject => districtSummary(props.view, subject)),
+  )
+  const priced = () => rows().some(row => row.discounted || row.full)
+  return (
+    <Show when={rows().some(row => row.total)}>
+      <section class="pg-card pg-districts" aria-label={metricLabel('districtsBuilt')}>
+        <div class="pg-district-row pg-district-header" data-priced={priced() || undefined}>
+          <h4>{metricLabel('districtsBuilt')}</h4>
+          <span>{t('stats_districts_total')}</span>
+          <Show when={priced()}>
+            <span>{t('stats_districts_discounted')}</span>
+            <span>{t('stats_districts_full_price')}</span>
+          </Show>
+          <span />
+        </div>
+        <For each={rows()}>
+          {row => (
+            <div
+              class="pg-district-row"
+              data-you={row.subject.key === props.you?.key || undefined}
+              data-priced={priced() || undefined}
+            >
+              <span class="pg-board-who">
+                <LeaderPortrait leaderId={row.subject.leaderId ?? null} size={32} plain />
+                <span class="pg-board-name">
+                  <Show when={row.subject.player} fallback={row.subject.label}>
+                    {player => <PlayerName player={player()} avatar={false} />}
+                  </Show>
+                </span>
+              </span>
+              <strong class="cu-num">{formatStatistic(row.total)}</strong>
+              <Show when={priced()}>
+                <span class="cu-num">{row.discounted || row.full ? formatStatistic(row.discounted) : '—'}</span>
+                <span class="cu-num">{row.discounted || row.full ? formatStatistic(row.full) : '—'}</span>
+              </Show>
+              <span class="pg-district-types">
+                <For each={row.types}>
+                  {type => (
+                    <span class="pg-district-type cu-num">
+                      <CivIcon id={type.icon} size={24} label={type.name} tip />
+                      {formatStatistic(type.count)}
+                      <Show when={type.discounted}>
+                        <span class="pg-discount">
+                          <span class="i-ph:tag-fill" role="img" aria-label={t('stats_districts_discounted')} />
+                          {formatStatistic(type.discounted)}
+                        </span>
+                      </Show>
+                    </span>
+                  )}
+                </For>
+              </span>
+            </div>
+          )}
+        </For>
+      </section>
+    </Show>
+  )
+}
 
 const BOARD_METRICS = ['science', 'culture', 'production'] as const
 
@@ -879,23 +1126,13 @@ function Board(props: {
     }
     return [{ team: null, subjects: sorted(props.view.subjects) }]
   })
-  const build = (subject: AnalysisSubject) =>
-    props.view.events
-      .filter(event => event.subjectKey === subject.key && event.type === 'districtBuilt')
-      .sort((a, b) => a.turn - b.turn)
-      .flatMap(event => {
-        const type = districtType((event.details as { districtType?: number | string }).districtType)
-        const icon = type && `ICON_${type.type}`
-        return type && icon && icon in CIV_ICON_FILES ? [{ icon, name: type.name }] : []
-      })
-      .slice(0, 6)
   /** Each player against their own leader's games. Too few games, or an AI, gives no verdict. */
   const verdict = (subject: AnalysisSubject) => {
     const player = paceOf(subject)?.player
     const section = props.view.pace
     if (!player || !section || !props.data || player.isHuman === false) return null
     const target = paceTarget(section, player, paceBasis(player), 'civup', subject.rankBand ?? null)
-    const find = enough(referenceFinder(props.data.references, section, props.data.benchmarks, target))
+    const find = enough(findOtherGames(referenceFinder(props.data.references, section, props.data.benchmarks, target)))
     const [best] = pickKeywords(paceFindings(player, subject.turns, find, 40).map(findingKeyword), 1, 1).sort(
       (a, b) => b.score - a.score,
     )
@@ -920,7 +1157,6 @@ function Board(props: {
                       ? t('stats_players')
                       : `${t('stats_team')} ${group.team + 1}`}
               </span>
-              <span />
               <span>
                 <CivIcon id="ICON_CAPITAL" size={16} label={t('stats_col_cities')} tip />
               </span>
@@ -951,17 +1187,16 @@ function Board(props: {
                       size={32}
                       plain
                     />
-                    <span class="pg-board-name">{subject.label}</span>
+                    <span class="pg-board-name">
+                      <Show when={subject.player} fallback={subject.label}>
+                        {player => <PlayerName player={player()} avatar={false} />}
+                      </Show>
+                    </span>
                     <Show when={subject.rankBand}>
                       {band => (
                         <RankEmblem tier={RANK_TIERS[band()]} label={t(`stats_pace_rank_${band()}`)} size={14} />
                       )}
                     </Show>
-                  </span>
-                  <span class="pg-board-build">
-                    <For each={build(subject)}>
-                      {item => <CivIcon id={item.icon} size={22} label={item.name} tip />}
-                    </For>
                   </span>
                   <span class="pg-board-num cu-num">{formatStatistic(last(subject, 'cities'))}</span>
                   <For each={BOARD_METRICS}>{metric => <NumBar value={last(subject, metric)} max={max(metric)} />}</For>
@@ -997,36 +1232,41 @@ function NumBar(props: { value: number | null; max: number }) {
   )
 }
 
-function Cohort(props: { cohort: BenchmarkCohort; n: number; single: boolean }) {
+const sameGames = (a: BenchmarkCohort, b: BenchmarkCohort | undefined) =>
+  a.leader === b?.leader && a.mode === b.mode && a.rankBand === b.rankBand && a.source === b.source
+
+/** Whose games typical values come from. */
+function GamesChip(props: { cohort: BenchmarkCohort; n: number; source?: boolean }) {
   const all = () => props.cohort.leader === ALL_LEADERS
   const band = () => props.cohort.rankBand
-  const label = () =>
-    [
-      all() ? t('stats_all_leaders') : leaderTypeName(props.cohort.leader),
-      cohortMode(props.cohort),
-      band() ? t(`stats_pace_rank_${band()!}`) : null,
-      props.single ? sourceLabel(props.cohort.source) : null,
-      t('stats_pace_games_count', { count: formatStatistic(props.n) }),
-      props.cohort.estimate ? t('stats_pace_estimate') : null,
-    ]
-      .filter(Boolean)
-      .join(', ')
+  const text = (parts: (string | null)[]) => parts.filter(Boolean).join(', ')
+  return (
+    <CohortChip
+      leaderId={all() ? null : leaderIdForType(props.cohort.leader)}
+      tier={band() ? RANK_TIERS[band()!] : null}
+      rankLabel={band() ? t(`stats_pace_rank_${band()!}`) : undefined}
+      mode={text([
+        all() ? t('stats_all_leaders') : null,
+        cohortMode(props.cohort),
+        props.source ? sourceLabel(props.cohort.source) : null,
+      ])}
+      games={props.n}
+      label={text([
+        all() ? t('stats_all_leaders') : leaderTypeName(props.cohort.leader),
+        cohortMode(props.cohort),
+        band() ? t(`stats_pace_rank_${band()!}`) : null,
+        props.source ? sourceLabel(props.cohort.source) : null,
+        t('stats_pace_games_count', { count: formatStatistic(props.n) }),
+        props.cohort.estimate ? t('stats_pace_estimate') : null,
+      ])}
+    />
+  )
+}
+
+function Cohort(props: { cohort: BenchmarkCohort; n: number; single: boolean }) {
   return (
     <span class="pg-cohort">
-      <CohortChip
-        leaderId={all() ? null : leaderIdForType(props.cohort.leader)}
-        tier={band() ? RANK_TIERS[band()!] : null}
-        rankLabel={band() ? t(`stats_pace_rank_${band()!}`) : undefined}
-        mode={[
-          all() ? t('stats_all_leaders') : null,
-          cohortMode(props.cohort),
-          props.single ? sourceLabel(props.cohort.source) : null,
-        ]
-          .filter(Boolean)
-          .join(', ')}
-        games={props.n}
-        label={label()}
-      />
+      <GamesChip cohort={props.cohort} n={props.n} source={props.single && isEmbedded()} />
       <span class="pg-legend">
         <span>
           <i class="pg-swatch-band" aria-hidden="true" />
@@ -1034,7 +1274,7 @@ function Cohort(props: { cohort: BenchmarkCohort; n: number; single: boolean }) 
         </span>
         <span>
           <i class="pg-swatch-median" aria-hidden="true" />
-          {t('stats_pace_median')}
+          {t('stats_pace_typical')}
         </span>
       </span>
     </span>

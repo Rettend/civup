@@ -827,6 +827,97 @@ impl Game {
         self.reconcile_report_pins()?;
         Ok(saved.state)
     }
+    /// How each recorded game ended, including games outside CivUp.
+    pub fn endings(&self) -> Vec<Value> {
+        self.evidence.records().filter_map(ending).collect()
+    }
+    /// What this computer saw of the match's latest attempt, by any of the match's IDs.
+    pub fn match_recording(&self, sessions: &[String]) -> Option<Value> {
+        let attempt = |r: &BridgeRecord| {
+            r.association
+                .as_ref()
+                .filter(|p| sessions.contains(&p.session))
+                .map(|p| p.attempt.clone())
+        };
+        let mut records: Vec<_> = self
+            .evidence
+            .records()
+            .filter(|r| matches!(r.phase, Phase::Game | Phase::Unavailable))
+            .filter(|r| attempt(r).is_some())
+            .collect();
+        records.sort_by_key(|r| r.observed_at_ms);
+        let last = *records.last()?;
+        let latest = attempt(last);
+        records.retain(|r| attempt(r) == latest);
+        let (mut turn, mut lost): (Option<i32>, bool) = (None, false);
+        for record in &records {
+            if let BridgeEvent::Observation { observation } = &record.event {
+                turn = turn.max(observation.snapshot.as_ref().and_then(|s| s.turn));
+                lost |= observation.event == LifecycleEvent::Unavailable;
+            }
+        }
+        let endings: Vec<_> = records.iter().filter_map(|r| ending(r)).collect();
+        let shown = endings
+            .iter()
+            .rfind(|e| e["concession"] == false)
+            .or(endings.last());
+        Some(json!({
+            "ending": shown,
+            "at": last.observed_at_ms,
+            "turn": turn,
+            "complete": !lost && self.complete(&last.stream),
+        }))
+    }
+    /// `science-0-2` for a victory by slots 0 and 2. `concession` when followed to the end without one.
+    pub fn match_ending(&self, session: &str, attempt: &str, last_turn: i64) -> Option<String> {
+        let observed: Vec<_> = self
+            .evidence
+            .records()
+            .filter(|r| {
+                matches!(r.phase, Phase::Game | Phase::Unavailable)
+                    && r.association
+                        .as_ref()
+                        .is_some_and(|p| p.session == session && p.attempt == attempt)
+            })
+            .filter_map(|r| match &r.event {
+                BridgeEvent::Observation { observation } => Some((r, observation)),
+                _ => None,
+            })
+            .collect();
+        if let Some((_, victory)) = observed
+            .iter()
+            .filter(|(_, o)| o.event == LifecycleEvent::Victory)
+            .max_by_key(|(r, _)| r.observed_at_ms)
+        {
+            let kind = super::automatic_request::VictoryType::from_engine(
+                victory.victory_type.as_deref()?,
+            )?;
+            let mut ending = serde_json::to_value(kind).ok()?.as_str()?.to_owned();
+            let slots = victory.snapshot.iter().flat_map(|s| &s.slots);
+            for slot in slots.filter(|s| s.team.is_some_and(|t| t >= 0) && s.team == victory.team) {
+                ending.push_str(&format!("-{}", slot.slot));
+            }
+            return Some(ending);
+        }
+        let conceded = observed
+            .iter()
+            .any(|(_, o)| o.event == LifecycleEvent::MphConcede);
+        let followed = observed.iter().any(|(r, o)| {
+            o.snapshot
+                .as_ref()
+                .and_then(|s| s.turn)
+                .is_some_and(|turn| i64::from(turn) >= last_turn)
+                && self.complete(&r.stream)
+        }) && !observed
+            .iter()
+            .any(|(_, o)| o.event == LifecycleEvent::Unavailable);
+        (conceded || followed).then(|| "concession".into())
+    }
+    /// Whether everything the game reported in this stream was read.
+    fn complete(&self, stream: &str) -> bool {
+        let quality = self.client.quality(stream).ok();
+        quality.as_ref().or(self.evidence.quality(stream)) == Some(&Default::default())
+    }
     pub fn export_history(&self, id: &str) -> Result<super::evidence::EvidenceExport> {
         self.evidence.export(id)
     }
@@ -922,6 +1013,34 @@ impl Game {
 }
 fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
+}
+fn ending(record: &BridgeRecord) -> Option<Value> {
+    let BridgeEvent::Observation { observation } = &record.event else {
+        return None;
+    };
+    if !matches!(
+        observation.event,
+        LifecycleEvent::Victory | LifecycleEvent::MphConcede
+    ) {
+        return None;
+    }
+    let snapshot = observation.snapshot.as_ref()?;
+    let slots: Vec<_> = snapshot
+        .slots
+        .iter()
+        .map(|s| json!({"slot": s.slot, "team": s.team, "leader": s.leader}))
+        .collect();
+    Some(json!({
+        "at": record.observed_at_ms,
+        "turn": snapshot.turn,
+        "concession": observation.event == LifecycleEvent::MphConcede,
+        "victoryType": observation.victory_type,
+        "player": observation.player,
+        "team": observation.team,
+        "losingTeam": observation.losing_team,
+        "winningTeam": observation.winning_team,
+        "slots": slots,
+    }))
 }
 fn field(parameter: &str) -> Option<&'static str> {
     Some(match parameter {

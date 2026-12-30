@@ -1711,9 +1711,9 @@ test('local reports are private until completion, deduplicated and checked again
       id.observedSteamId = null
     }
   }
-  const submit = (actor: string, science = 4, size = 0) =>
+  const submit = (actor: string, science = 4, size = 0, ending = '') =>
     h.request(
-      `/api/games/session/attempts/${attempt.id}/analysis`,
+      `/api/games/session/attempts/${attempt.id}/analysis${ending}`,
       {
         method: 'POST',
         headers: { 'Content-Length': String(size) },
@@ -1737,6 +1737,21 @@ test('local reports are private until completion, deduplicated and checked again
   delete report.starts
   expect(await (await submit('guest')).json()).toEqual({ artifactId: attempt.id, status: 'confirmed' })
   expect(await (await submit('guest', 9)).json()).toMatchObject({ status: 'mismatch' })
+  const outcome = () =>
+    JSON.parse(
+      h.sqlite
+        .query<{ value: string }, []>("SELECT coalesce(draft_data,'{}') value FROM matches WHERE id='match'")
+        .get()!.value,
+    ).outcome
+  await submit('guest', 4, 0, '?ending=other')
+  expect(outcome()).toBeUndefined()
+  await submit('guest', 4, 0, '?ending=concession')
+  expect(outcome()).toEqual({ type: 'concession' })
+  await submit('host', 4, 0, '?ending=science-0')
+  const science = { type: 'victory', victoryType: 'science', winners: [expect.any(String)] }
+  expect(outcome()).toEqual(science)
+  await submit('guest', 4, 0, '?ending=concession')
+  expect(outcome()).toEqual(science)
   expect(h.count('local_game_analysis')).toBe(1)
   expect(h.bucket.objects.size).toBe(2)
   expect(h.sqlite.query('SELECT mismatch FROM analysis_confirmations').get()).toEqual({ mismatch: 1 })

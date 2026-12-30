@@ -63,7 +63,7 @@ export function NotificationSettings() {
       <h2>{t('social_notifications')}</h2>
       <Show when={social.identity()} fallback={<p>{t('social_sign_in')}</p>}>
         <SocialActionError keys={['preferences']} onRetry={() => void social.loadPreferences(true)} />
-        <Show when={draft()} fallback={<SkeletonRows count={8} height={40} />}>
+        <Show when={draft()} fallback={<SkeletonRows count={12} height={39} />}>
           {value => (
             <form onSubmit={event => void save(event)}>
               <Show when={localDelivery.sound() === 'locked' || localDelivery.sound() === 'failed'}>

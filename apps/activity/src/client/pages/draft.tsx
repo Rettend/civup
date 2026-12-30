@@ -1,9 +1,10 @@
 import type { GameSettingsAgreement } from '@civup/game'
 import type { JSX } from '@solidjs/web'
-import { createEffect, createSignal, Match, Show, Switch } from 'solid-js'
+import { createEffect, createSignal, For, Match, Show, Switch } from 'solid-js'
 import { t } from '~/client/client/i18n'
 import { DraftView } from '~/client/components/draft'
 import { DraftCornerActions } from '~/client/components/draft/DraftCornerActions'
+import { Skeleton } from '~/client/components/stats/Figures'
 import { StatusScreen } from '~/client/components/StatusScreen'
 import { Button } from '~/client/components/ui/Button'
 import { FloatingUiScaleMenu } from '~/client/components/ui/UiScaleMenu'
@@ -156,16 +157,7 @@ export function DraftPage(props: DraftPageProps) {
   return (
     <Switch>
       <Match when={connectionStatus() === 'connecting' && !hasDraftState()}>
-        <DraftStatusShell presentation={props.presentation}>
-          <div class="text-center">
-            <Show when={props.presentation !== 'workspace'}>
-              <div class="text-2xl text-accent font-bold mb-2">CivUp</div>
-            </Show>
-            <div class={props.presentation === 'workspace' ? 'sr-only' : 'text-sm text-fg-muted'}>
-              {props.presentation === 'workspace' ? t('match_workspace_joining') : 'Joining draft room...'}
-            </div>
-          </div>
-        </DraftStatusShell>
+        <JoiningDraftRoomScreen presentation={props.presentation} />
       </Match>
 
       <Match when={props.reported && !hasDraftState()}>
@@ -300,16 +292,43 @@ export function ReportedMatchScreen(props: {
 
 function JoiningDraftRoomScreen(props: { presentation?: 'activity' | 'workspace' }) {
   return (
-    <DraftStatusShell presentation={props.presentation}>
-      <div class="text-center">
-        <Show when={props.presentation !== 'workspace'}>
-          <div class="text-2xl text-accent font-bold mb-2">CivUp</div>
-        </Show>
-        <div class={props.presentation === 'workspace' ? 'sr-only' : 'text-sm text-fg-muted'}>
-          {props.presentation === 'workspace' ? t('match_workspace_joining') : 'Joining draft room...'}
+    <Show
+      when={props.presentation === 'workspace'}
+      fallback={
+        <DraftStatusShell presentation={props.presentation}>
+          <div class="text-center">
+            <div class="text-2xl text-accent font-bold mb-2">CivUp</div>
+            <div class="text-sm text-fg-muted">Joining draft room...</div>
+          </div>
+        </DraftStatusShell>
+      }
+    >
+      <div class="flex flex-1 flex-col gap-2 min-h-0" role="status" aria-label={t('match_workspace_joining')}>
+        <Skeleton height={64} />
+        <div class="mx-auto w-1/2">
+          <Skeleton height={16} />
+        </div>
+        <div class="flex-1 gap-12 grid grid-cols-2 min-h-0">
+          <For each={[0, 1]}>
+            {() => (
+              <div class="gap-1 grid grid-cols-2 grid-rows-2">
+                <For each={[0, 1, 2, 3]}>
+                  {() => (
+                    <div class="p-3 rounded-md bg-bg-subtle flex flex-col gap-2 justify-end">
+                      <Skeleton width="45%" height={16} />
+                      <Skeleton width="65%" height={12} />
+                    </div>
+                  )}
+                </For>
+              </div>
+            )}
+          </For>
+        </div>
+        <div class="mx-auto py-2 w-1/3">
+          <Skeleton height={36} />
         </div>
       </div>
-    </DraftStatusShell>
+    </Show>
   )
 }
 

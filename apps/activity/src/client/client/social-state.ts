@@ -24,6 +24,8 @@ export interface SocialServices {
   get: <T>(path: string, signal?: AbortSignal) => Promise<T>
   write: <T>(path: string, method: 'POST' | 'PUT' | 'DELETE', body?: unknown) => Promise<T>
 }
+/** The server marks at most this many items as read at a time. */
+const READ_BATCH = 50
 const emptyPage = <T>(): SocialPage<T> => ({ items: [], nextCursor: null })
 const countsEmpty = (): InboxCounts => ({ unread: 0, actionable: 0, moreUnread: false, moreActionable: false })
 export const socialServices: SocialServices = {
@@ -55,6 +57,8 @@ export function createSocialState(services: SocialServices) {
     unread: emptyPage(),
     actionable: emptyPage(),
   })
+  const [friendsLoaded, setFriendsLoaded] = createSignal(false)
+  const [inboxLoaded, setInboxLoaded] = createSignal<readonly InboxFilter[]>([])
   const [counts, setCounts] = createSignal<InboxCounts>(countsEmpty())
   const [controls, setControls] = createSignal<SocialControl[]>([])
   const [presence, setPresence] = createSignal<PlayerPresence[]>([])
@@ -67,6 +71,11 @@ export function createSocialState(services: SocialServices) {
   const requests = new Map<string, AbortController>()
   const timestamps = new Map<string, number>()
   const inviteKeys = new Map<string, string>()
+  // Items marked as read here, so a slower inbox read cannot show them as unread again.
+  const marked = new Map<string, number>()
+  // Items read while the inbox is open stay in the Unread list until it closes.
+  const viewed = new Set<string>()
+  let marking = 0
   const inboxObservers = new Set<(items: readonly InboxItem[], playerId: string, generation: number) => void>()
   const identityResetObservers = new Set<() => void>()
   let generation = 0
@@ -157,6 +166,11 @@ export function createSocialState(services: SocialServices) {
     busy.clear()
     timestamps.clear()
     inviteKeys.clear()
+    marked.clear()
+    viewed.clear()
+    marking = 0
+    setInboxLoaded([])
+    setFriendsLoaded(false)
     setFriends({ accepted: emptyPage(), incoming: emptyPage(), outgoing: emptyPage() })
     setInbox({ all: emptyPage(), unread: emptyPage(), actionable: emptyPage() })
     setControls([])
@@ -239,6 +253,7 @@ export function createSocialState(services: SocialServices) {
         setPresence([])
         clearTimeout(presenceExpiry)
       }
+      if (isCurrent(version) && !busy.has('friends:accepted') && !busy.has('presence')) setFriendsLoaded(true)
     }
   }
   async function loadInbox(filter: InboxFilter, more = false, fresh = false) {
@@ -257,21 +272,33 @@ export function createSocialState(services: SocialServices) {
             console.error('Inbox observer failed', error)
           }
         }
-        setInbox(previous => ({
-          ...previous,
-          [filter]: {
-            ...value,
-            items: (more ? unique([...previous[filter].items, ...value.items]) : value.items).filter(item =>
-              belongsInInbox(filter, item),
-            ),
-          },
-        }))
+        const received = value.items.map(item =>
+          item.readAt === null && marked.has(item.id) ? { ...item, readAt: marked.get(item.id)! } : item,
+        )
+        setInbox(previous => {
+          const viewedItems = () =>
+            unique([...previous.unread.items, ...previous.all.items]).filter(item => viewed.has(item.id))
+          const kept = more ? previous[filter].items : filter === 'unread' ? viewedItems() : []
+          return {
+            ...previous,
+            [filter]: {
+              ...value,
+              items: unique([...kept, ...received])
+                .filter(item => inFilter(filter, item))
+                .sort((a, b) => b.createdAt - a.createdAt),
+            },
+          }
+        })
+        setInboxLoaded(previous => (previous.includes(filter) ? previous : [...previous, filter]))
       },
       fresh || more,
     )
     if (isCurrent(version)) await loadCounts(fresh)
   }
-  const loadCounts = (fresh = false) => read<InboxCounts>('counts', '/api/social/inbox/counts', setCounts, fresh)
+  // A count read while items are being marked could still include them; markRead reads it again at the end.
+  const loadCounts = async (fresh = false) => {
+    if (!marking) await read<InboxCounts>('counts', '/api/social/inbox/counts', setCounts, fresh)
+  }
   const loadControls = (fresh = false) =>
     read<{ items: SocialControl[] }>('controls', '/api/social/controls', value => setControls(value.items), fresh)
   const loadPreferences = (fresh = false) =>
@@ -285,8 +312,13 @@ export function createSocialState(services: SocialServices) {
       loadCounts(true),
     ])
   }
+  const inFilter = (filter: InboxFilter, item: InboxItem) =>
+    belongsInInbox(filter, item) || (filter === 'unread' && viewed.has(item.id))
   function invalidateInbox(update: (item: InboxItem) => InboxItem) {
     for (const filter of ['all', 'unread', 'actionable']) cancelRead(`inbox:${filter}`)
+    updateInbox(update)
+  }
+  function updateInbox(update: (item: InboxItem) => InboxItem) {
     setInbox(
       previous =>
         Object.fromEntries(
@@ -294,7 +326,7 @@ export function createSocialState(services: SocialServices) {
             filter,
             {
               ...page,
-              items: page.items.map(update).filter(item => belongsInInbox(filter as InboxFilter, item)),
+              items: page.items.map(update).filter(item => inFilter(filter as InboxFilter, item)),
             },
           ]),
         ) as Record<InboxFilter, SocialPage<InboxItem>>,
@@ -362,14 +394,43 @@ export function createSocialState(services: SocialServices) {
       true,
     )
   }
-  async function markRead(id: string) {
+  /** Shows unread items as read at once, and as unread again if that cannot be saved. */
+  async function markRead(ids: readonly string[]) {
     const version = generation
-    if (!(await action(`read:${id}`, '/api/social/inbox/read', 'POST', { ids: [id] }))) return false
-    if (!isCurrent(version)) return false
+    const fresh = [...new Set(ids)].filter(id => !marked.has(id))
+    if (!currentId || !fresh.length) return isCurrent(version)
     const now = Date.now()
-    invalidateInbox(item => (item.id === id ? { ...item, readAt: now } : item))
+    for (const id of fresh) marked.set(id, now)
+    updateInbox(item => (item.readAt === null && marked.has(item.id) ? { ...item, readAt: now } : item))
+    setCounts(previous => ({ ...previous, unread: Math.max(0, previous.unread - fresh.length) }))
+    marking++
+    cancelRead('counts')
+    const failedIds: string[] = []
+    for (let offset = 0; offset < fresh.length; offset += READ_BATCH) {
+      const batch = fresh.slice(offset, offset + READ_BATCH)
+      if (!(await action(`read:${batch[0]}`, '/api/social/inbox/read', 'POST', { ids: batch })))
+        failedIds.push(...batch)
+      if (!isCurrent(version)) return false
+    }
+    marking--
+    if (failedIds.length) {
+      for (const id of failedIds) marked.delete(id)
+      updateInbox(item => (failedIds.includes(item.id) ? { ...item, readAt: null } : item))
+      setCounts(previous => ({ ...previous, unread: previous.unread + failedIds.length }))
+      timestamps.delete('inbox:unread')
+    }
     await loadCounts(true)
-    return isCurrent(version)
+    return isCurrent(version) && !failedIds.length
+  }
+  /** Marks items the player has on screen as read, and keeps them listed until `closeInbox`. */
+  function viewInbox(ids: readonly string[]) {
+    for (const id of ids) viewed.add(id)
+    return markRead(ids)
+  }
+  function closeInbox() {
+    if (!viewed.size) return
+    viewed.clear()
+    updateInbox(item => item)
   }
   async function respond(item: InboxItem, response: 'accept' | 'decline'): Promise<MatchInvite | true | null> {
     const version = generation
@@ -442,7 +503,10 @@ export function createSocialState(services: SocialServices) {
       setSessionPhase(phase)
     },
     friends,
+    /** Accepted friends and who is online were read, or could not be. */
+    friendsLoaded,
     inbox,
+    inboxLoaded,
     observeInbox: (observer: (items: readonly InboxItem[], playerId: string, generation: number) => void) => {
       inboxObservers.add(observer)
       return () => {
@@ -472,6 +536,8 @@ export function createSocialState(services: SocialServices) {
     control,
     search,
     markRead,
+    viewInbox,
+    closeInbox,
     respond,
     invite,
     saveVisibility,

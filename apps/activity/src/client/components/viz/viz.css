@@ -328,8 +328,14 @@
   font-size: 10px;
   color: var(--fg-subtle);
 }
+.cu-chart-grid[data-team='1'] > span {
+  color: var(--team-1);
+}
+.cu-chart-grid[data-team='2'] > span {
+  color: var(--team-2);
+}
 .cu-chart-band {
-  fill: rgba(255, 255, 255, 0.11);
+  fill: rgba(255, 255, 255, 0.17);
 }
 .cu-chart-median {
   fill: none;

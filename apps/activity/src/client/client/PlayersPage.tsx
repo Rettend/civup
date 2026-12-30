@@ -1,7 +1,7 @@
 import type { MatchPage, PlayerIdentity, PublicRead } from './public-data'
 import { useSearchParams } from '@solidjs/router'
 import { createMemo, For, Show } from 'solid-js'
-import { Panel } from '../components/stats/Figures'
+import { Panel, Skeleton } from '../components/stats/Figures'
 import { PlayerName } from '../components/stats/Identity'
 import { SearchField } from '../components/ui/SearchField'
 import { t } from './i18n'
@@ -56,7 +56,23 @@ export function PlayersView(props: { state: PublicRead<MatchPage> }) {
           onInput={event => setSearch({ q: event.currentTarget.value || undefined })}
         />
       </header>
-      <ReadState state={props.state}>
+      <ReadState
+        state={props.state}
+        loading={
+          <Panel>
+            <div class="cu-player-grid" role="status" aria-label={t('loading')}>
+              <For each={Array.from({ length: 25 })}>
+                {() => (
+                  <div class="cu-player">
+                    <Skeleton width="32px" height={32} round />
+                    <Skeleton width="100px" height={14} />
+                  </div>
+                )}
+              </For>
+            </div>
+          </Panel>
+        }
+      >
         <Panel>
           <RecentPlayers players={players()} query={searchValue(search, 'q')} />
         </Panel>

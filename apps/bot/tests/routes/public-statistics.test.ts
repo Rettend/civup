@@ -44,6 +44,7 @@ import { leaderboardModeSnapshotKey } from '../../src/services/leaderboard/snaps
 import { getStoredGameModeContext } from '../../src/services/match/draft-data.ts'
 import { drainPlayerSummaryQueue } from '../../src/services/player-summary/projection.ts'
 import { loadPlayerSummaryRows } from '../../src/services/player-summary/read.ts'
+import { publicMatchContext } from '../../src/services/public-statistics/context.ts'
 import { getPublicPlayerLeader } from '../../src/services/public-statistics/leaders.ts'
 import { buildPublicMatchListQuery } from '../../src/services/public-statistics/matches.ts'
 import { storedLeaderboardMode, storedPlayType } from '../../src/services/public-statistics/rating-mode.ts'
@@ -779,7 +780,7 @@ test('scouting cards cover one ladder for up to ten players in the same number o
     ] as const) {
       const response = await request(path)
       expect(response.status).toBe(400)
-      expect(await response.json()).toEqual({ error: error })
+      expect(await response.json()).toEqual({ error })
     }
   } finally {
     sqlite.close()
@@ -1914,4 +1915,18 @@ test('lineup filters need a player and at most five different other players', as
   } finally {
     sqlite.close()
   }
+})
+
+test('a match shows how it ended only while the winners are still the reported ones', () => {
+  const outcome = (value: unknown, winners: string[]) =>
+    publicMatchContext(JSON.stringify({ outcome: value }), ['1', '2'], winners).outcome
+  const culture = { type: 'victory', victoryType: 'culture', winners: ['1'] }
+  expect(outcome(culture, ['1'])).toEqual({ type: 'victory', victoryType: 'culture' })
+  expect(outcome({ type: 'concession', winners: ['1'] }, ['1'])).toEqual({ type: 'concession' })
+  expect(outcome({ type: 'concession' }, ['2'])).toEqual({ type: 'concession' })
+  expect(outcome({ type: 'concession' }, [])).toBeUndefined()
+  expect(outcome(culture, ['2'])).toBeUndefined()
+  expect(outcome(culture, ['1', '2'])).toBeUndefined()
+  expect(outcome({ ...culture, victoryType: 'other' }, ['1'])).toBeUndefined()
+  expect(publicMatchContext(null, ['1', '2'], ['1'])).not.toHaveProperty('outcome')
 })

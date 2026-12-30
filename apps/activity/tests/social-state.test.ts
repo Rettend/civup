@@ -12,7 +12,10 @@ import { afterEach, expect, test, vi } from 'vite-plus/test'
 import { createChatState } from '../src/client/client/chat-state'
 import { createSocialState, startSocialPresence } from '../src/client/client/social-state'
 
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
 const item: InboxItem = {
   id: 'note-1',
   event: 'friend_request',
@@ -57,7 +60,7 @@ test('reading a durable inbox action never accepts or resolves it; filters retai
   await state.loadInbox('actionable')
   await state.loadInbox('unread')
   flush()
-  expect(await state.markRead(item.id)).toBe(true)
+  expect(await state.markRead([item.id])).toBe(true)
   flush()
   expect(state.inbox().all.items[0]?.readAt).not.toBeNull()
   expect(state.inbox().actionable.items[0]?.actionable).toBe(true)
@@ -159,10 +162,68 @@ test('a pending unread snapshot cannot restore an item after its read is saved',
   flush()
   hold = true
   const reading = state.loadInbox('unread', false, true)
-  await state.markRead(item.id)
+  await state.markRead([item.id])
   flush()
   snapshot.resolve({ items: [{ ...item }], nextCursor: 'page-2' })
   await reading
+  flush()
+  expect(state.inbox().unread.items).toEqual([])
+  state.dispose()
+  state.disposeRoot()
+})
+
+test('marking as read updates the list and count at once, sends batches of 50, and undoes only a failed batch', async () => {
+  const items = Array.from({ length: 60 }, (_, index) => ({ ...item, id: `note-${index}`, createdAt: 100 - index }))
+  const sent: string[][] = []
+  const saving = deferred<void>()
+  let unread = 60
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const { state } = socialHarness({
+    get: async <T>(path: string) => {
+      if (path === '/api/social/me') return { privacy: { presence: 'friends' } } as T
+      if (path.endsWith('/counts')) return { unread, actionable: 0, moreUnread: false, moreActionable: false } as T
+      return { items: structuredClone(items), nextCursor: null } as T
+    },
+    write: async <T>(_path: string, _method: string, body?: unknown) => {
+      const { ids } = body as { ids: string[] }
+      sent.push(ids)
+      if (sent.length === 1) {
+        await saving.promise
+        unread -= ids.length
+        return { ok: true } as T
+      }
+      throw new Error('offline')
+    },
+  })
+  await state.loadInbox('all')
+  flush()
+  const marking = state.markRead(items.map(value => value.id))
+  flush()
+  expect(state.counts().unread).toBe(0)
+  expect(state.inbox().all.items.every(value => value.readAt !== null)).toBe(true)
+  saving.resolve()
+  expect(await marking).toBe(false)
+  flush()
+  expect(sent.map(ids => ids.length)).toEqual([50, 10])
+  expect(state.counts().unread).toBe(10)
+  expect(
+    state
+      .inbox()
+      .all.items.filter(value => value.readAt === null)
+      .map(value => value.id),
+  ).toEqual(sent[1])
+  state.dispose()
+  state.disposeRoot()
+})
+
+test('notifications seen in the Unread list stay there until the panel closes', async () => {
+  const { state } = socialHarness()
+  await state.loadInbox('unread')
+  flush()
+  await state.viewInbox([item.id])
+  flush()
+  expect(state.inbox().unread.items[0]?.readAt).not.toBeNull()
+  state.closeInbox()
   flush()
   expect(state.inbox().unread.items).toEqual([])
   state.dispose()
@@ -185,7 +246,7 @@ test.each(['accept', 'decline'] as const)(
     await state.loadInbox('unread')
     await state.loadInbox('actionable')
     flush()
-    await state.markRead(invite.id)
+    await state.markRead([invite.id])
     flush()
     expect(state.inbox().unread.items).toEqual([])
     expect(state.inbox().actionable.items[0]?.actionable).toBe(true)

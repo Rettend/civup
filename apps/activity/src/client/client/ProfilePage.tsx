@@ -13,7 +13,7 @@ import type { LeaderRecord, PlayerProfile, PublicRead } from './public-data'
 import type { PublicExpectedRecord, PublicMatchSummary, PublicPlayerMatchups } from '@civup/session/public-statistics'
 import type { JSX } from '@solidjs/web'
 import { useLocation, useParams, useSearchParams } from '@solidjs/router'
-import { createMemo, createSignal, For, Show, untrack } from 'solid-js'
+import { createMemo, createSignal, For, Match, Show, Switch, untrack } from 'solid-js'
 import { TagBadges } from '../components/stats/Badge'
 import { Banner } from '../components/stats/Banner'
 import { Panel, RecordText, Skeleton, SkeletonRows, WinRateBar, WinRateRing } from '../components/stats/Figures'
@@ -21,7 +21,14 @@ import { FilterBar } from '../components/stats/FilterBar'
 import { leaderInfo, ordinal, signed, timeAgo, winRate } from '../components/stats/format'
 import { LeaderPortrait, PlayerAvatar, PlayerName, profileHref } from '../components/stats/Identity'
 import { MatchList } from '../components/stats/MatchList'
-import { ExpectedChip, MatchupPanels, RateCell, SortHeader, strongest } from '../components/stats/Matchups'
+import {
+  ExpectedChip,
+  MatchupPanels,
+  MatchupsSkeleton,
+  RateCell,
+  SortHeader,
+  strongest,
+} from '../components/stats/Matchups'
 import { PlaystyleRadar } from '../components/stats/PlaystyleRadar'
 import { RankCrest, RankEmblem } from '../components/stats/Rank'
 import { ladderName } from '../components/stats/rank-map'
@@ -142,8 +149,8 @@ export default function ProfilePage() {
       extras={extras}
       matchSummary={matchSummary()}
       actions={
-        <Show when={account() && !self()}>
-          <ProfileActions playerId={params.playerId!} />
+        <Show when={account() && !self() && params.playerId} keyed>
+          {playerId => <ProfileActions playerId={playerId} />}
         </Show>
       }
       retry={() => setReload(value => value + 1)}
@@ -189,12 +196,12 @@ export function ProfileView(props: ProfileViewProps) {
   // Public reads are cached briefly, so a moderator's change is applied here until the profile loads again.
   const [trophyEdit, setTrophyEdit] = createSignal<{ base: unknown; list: PublicTrophy[] } | null>(null)
   const trophies = (): PublicTrophy[] => {
-    const base = data()?.trophies
+    const base = data()
     const edit = trophyEdit()
-    return edit && edit.base === base ? edit.list : (base ?? [])
+    return edit && edit.base === base ? edit.list : (base?.trophies ?? [])
   }
   const editTrophies = (change: (list: PublicTrophy[]) => PublicTrophy[]) =>
-    setTrophyEdit({ base: data()?.trophies, list: change(trophies()) })
+    setTrophyEdit({ base: data(), list: change(trophies()) })
   const tabHref = (tab: ProfileTab) => {
     const query = new URLSearchParams(location.search)
     query.delete('cursor')
@@ -214,13 +221,13 @@ export function ProfileView(props: ProfileViewProps) {
   return (
     <div class="cu-page cu-profile">
       <Show
-        when={data()}
-        fallback={
-          <Show
-            when={props.profile.status === 'loading' || props.profile.status === 'idle'}
-            fallback={<ProfileProblem {...props} />}
-          >
-            <Banner busy>
+        when={data() || props.profile.status === 'loading' || props.profile.status === 'idle'}
+        fallback={<ProfileProblem {...props} />}
+      >
+        <Show
+          when={data()}
+          fallback={
+            <Banner busy class="cu-profile-banner">
               <div class="cu-profile-identity">
                 <Skeleton width="72px" height={72} round />
                 <div class="cu-profile-name">
@@ -229,58 +236,106 @@ export function ProfileView(props: ProfileViewProps) {
                 </div>
               </div>
             </Banner>
-            <SkeletonRows count={4} height={88} />
-          </Show>
-        }
-      >
-        {profile => (
-          <>
+          }
+        >
+          {profile => (
             <ProfileHeader profile={profile()} trophies={trophies()} extras={props.extras} actions={props.actions} />
-            <nav class="cu-tabs" aria-label={t('profile')}>
-              <For each={offeredTabs()}>
-                {tab => (
-                  <A class="cu-tab" href={tabHref(tab)} aria-current={props.tab === tab ? 'page' : undefined}>
-                    {tabLabel(tab)}
-                  </A>
-                )}
-              </For>
-            </nav>
-            <FilterBar
-              leader={props.tab === 'matches'}
-              more={props.tab === 'matches'}
-              lineup={props.tab === 'matches' ? props.playerId : undefined}
-            />
-            <Show when={props.tab === 'overview'}>
-              <ProfileOverview
-                {...props}
-                profile={profile()}
-                trophies={trophies()}
-                onTrophyAdded={trophy => editTrophies(list => [...list, trophy])}
-                onTrophyRemoved={id => editTrophies(list => list.filter(value => value.id !== id))}
-              />
-            </Show>
-            <Show when={props.tab === 'matches'}>
-              <Show when={props.matchSummary}>{read => <MatchSummary read={read()} />}</Show>
-              <MatchList
-                feed={props.feed}
-                ownerId={props.playerId}
-                empty={emptyMatches(props.self, location.search)}
-                restoreScroll
-              />
-            </Show>
-            <Show when={props.tab === 'leaders'}>
-              <Show when={matchupData(props.extras)}>
-                {matchups => <LeaderMatchups playerId={props.playerId} matchups={matchups()} />}
+          )}
+        </Show>
+        <nav class="cu-tabs" aria-label={t('profile')}>
+          <For each={offeredTabs()}>
+            {tab => (
+              <A class="cu-tab" href={tabHref(tab)} aria-current={props.tab === tab ? 'page' : undefined}>
+                {tabLabel(tab)}
+              </A>
+            )}
+          </For>
+        </nav>
+        <FilterBar
+          leader={props.tab === 'matches'}
+          more={props.tab === 'matches'}
+          lineup={props.tab === 'matches' ? props.playerId : undefined}
+        />
+        <Show when={data()} fallback={<ProfileSkeleton tab={props.tab} />}>
+          {profile => (
+            <>
+              <Show when={props.tab === 'overview'}>
+                <ProfileOverview
+                  {...props}
+                  profile={profile()}
+                  trophies={trophies()}
+                  onTrophyAdded={trophy => editTrophies(list => [...list, trophy])}
+                  onTrophyRemoved={id => editTrophies(list => list.filter(value => value.id !== id))}
+                />
               </Show>
-              <LeadersTable profile={profile()} />
-            </Show>
-            <Show when={props.tab === 'players'}>
-              <ProfilePlayers read={props.extras?.matchups} retry={props.retry} />
-            </Show>
-          </>
-        )}
+              <Show when={props.tab === 'matches'}>
+                <Show when={props.matchSummary}>{read => <MatchSummary read={read()} />}</Show>
+                <MatchList
+                  feed={props.feed}
+                  ownerId={props.playerId}
+                  empty={emptyMatches(props.self, location.search)}
+                  restoreScroll
+                />
+              </Show>
+              <Show when={props.tab === 'leaders'}>
+                <Show
+                  when={matchupData(props.extras)}
+                  fallback={
+                    <Show when={props.extras?.matchups?.status === 'loading'}>
+                      <MatchupsSkeleton />
+                    </Show>
+                  }
+                >
+                  {matchups => <LeaderMatchups playerId={props.playerId} matchups={matchups()} />}
+                </Show>
+                <LeadersTable profile={profile()} />
+              </Show>
+              <Show when={props.tab === 'players'}>
+                <ProfilePlayers read={props.extras?.matchups} retry={props.retry} />
+              </Show>
+            </>
+          )}
+        </Show>
       </Show>
     </div>
+  )
+}
+
+function ProfileSkeleton(props: { tab: ProfileTab }) {
+  return (
+    <Switch>
+      <Match when={props.tab === 'overview'}>
+        <div class="cu-profile-columns">
+          <div class="cu-profile-main">
+            <Panel title={<Skeleton width="110px" height={16} />}>
+              <Skeleton height={69} />
+            </Panel>
+            <Panel title={<Skeleton width="110px" height={16} />}>
+              <Skeleton height={245} />
+            </Panel>
+            <Panel title={<Skeleton width="110px" height={16} />}>
+              <div class="cu-match-list">
+                <SkeletonRows count={6} height={84} />
+              </div>
+            </Panel>
+          </div>
+          <aside class="cu-profile-summary">
+            <Panel title={<Skeleton width="120px" height={16} />}>
+              <SkeletonRows count={MOST_PLAYED} height={42} />
+            </Panel>
+          </aside>
+        </div>
+      </Match>
+      <Match when={props.tab === 'matches'}>
+        <div class="cu-match-list">
+          <SkeletonRows count={6} height={84} />
+        </div>
+      </Match>
+      <Match when={props.tab === 'leaders' || props.tab === 'players'}>
+        <MatchupsSkeleton />
+        <SkeletonRows count={6} height={34} />
+      </Match>
+    </Switch>
   )
 }
 
@@ -497,14 +552,6 @@ function ProfileOverview(
       </div>
       <Show when={summaryColumn()}>
         <aside class="cu-profile-summary">
-          <Show when={trophyPanel()}>
-            <TrophiesPanel
-              playerId={props.playerId}
-              trophies={props.trophies}
-              onAdded={props.onTrophyAdded}
-              onRemoved={props.onTrophyRemoved}
-            />
-          </Show>
           <Show when={leaders().length}>
             <Panel
               title={t('stats_most_played')}
@@ -534,6 +581,14 @@ function ProfileOverview(
                 </For>
               </ul>
             </Panel>
+          </Show>
+          <Show when={trophyPanel()}>
+            <TrophiesPanel
+              playerId={props.playerId}
+              trophies={props.trophies}
+              onAdded={props.onTrophyAdded}
+              onRemoved={props.onTrophyRemoved}
+            />
           </Show>
           <Show when={props.profile.playStyle}>
             {style => (
@@ -980,7 +1035,12 @@ function ProfilePlayers(props: { read: ProfileExtras['matchups']; retry?: () => 
       fallback={
         <Show
           when={props.read && props.read.status !== 'loading' && props.read.status !== 'idle'}
-          fallback={<SkeletonRows count={6} height={40} />}
+          fallback={
+            <>
+              <MatchupsSkeleton />
+              <SkeletonRows count={6} height={34} />
+            </>
+          }
         >
           <div class="cu-list-message" role="alert">
             <p>{t(props.read!.status === 'unconfigured' ? 'stats_service_unavailable' : 'load_failed')}</p>

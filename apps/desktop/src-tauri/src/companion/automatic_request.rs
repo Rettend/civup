@@ -91,7 +91,7 @@ pub(super) enum VictoryType {
     Score,
 }
 impl VictoryType {
-    fn from_engine(value: &str) -> Option<Self> {
+    pub(super) fn from_engine(value: &str) -> Option<Self> {
         Some(match value {
             "VICTORY_TECHNOLOGY" => Self::Science,
             "VICTORY_CULTURE" => Self::Culture,

@@ -6,7 +6,7 @@ import { t } from '../../client/i18n'
 import { A } from '../../client/Link'
 import { formatPercent, formatStatistic } from '../../client/StatisticsChart'
 import { DeltaChip, deltaTone, RefBar } from '../viz/Figures'
-import { MIN_COLOURED_SAMPLE, Panel } from './Figures'
+import { MIN_COLOURED_SAMPLE, Panel, Skeleton, SkeletonRows } from './Figures'
 import { leaderInfo, winRate } from './format'
 import { LeaderPortrait, PlayerAvatar, profileHref } from './Identity'
 import './stats.css'
@@ -92,6 +92,20 @@ export function MatchupPanels(props: { panels: { title: string; rows: MatchupRow
         </For>
       </div>
     </Show>
+  )
+}
+
+export function MatchupsSkeleton() {
+  return (
+    <div class="cu-matchups">
+      <For each={[0, 1, 2]}>
+        {() => (
+          <Panel title={<Skeleton width="110px" height={16} />}>
+            <SkeletonRows count={5} height={47} />
+          </Panel>
+        )}
+      </For>
+    </div>
   )
 }
 

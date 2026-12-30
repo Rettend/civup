@@ -8,12 +8,12 @@ import { useNavigate, useParams } from '@solidjs/router'
 import { createMemo, createSignal, createUniqueId, For, onSettled, Show } from 'solid-js'
 import { createDefaultGameSettingsAgreement, parseGameMode } from '@civup/game'
 import { Banner } from '../components/stats/Banner'
-import { Panel, Skeleton, SkeletonRows } from '../components/stats/Figures'
+import { Panel, Skeleton } from '../components/stats/Figures'
 import { exactDate, matchMapName, matchResult, matchTime, playTypeName, signed } from '../components/stats/format'
 import { KeyMomentCards } from '../components/stats/MatchOverview'
 import { RankCrest } from '../components/stats/Rank'
 import { rankCrestUrl } from '../components/stats/rank-map'
-import { Scoreboard } from '../components/stats/Scoreboard'
+import { Scoreboard, ScoreboardSkeleton } from '../components/stats/Scoreboard'
 import { Button, buttonClass } from '../components/ui/Button'
 import { resolveAssetUrl } from '../lib/asset-url'
 import { account } from './account'
@@ -175,12 +175,20 @@ export function ResultsView(props: {
             }
           >
             <Banner busy>
-              <div class="cu-match-title">
-                <Skeleton width="200px" height={30} />
-                <Skeleton width="360px" height={16} />
+              <div class="cu-results-header">
+                <div class="cu-results-title">
+                  <div class="cu-match-title">
+                    <Skeleton width="min(200px,100%)" height={46} />
+                    <Skeleton width="min(360px,100%)" height={18} />
+                  </div>
+                  <Skeleton width="180px" height={36} />
+                </div>
+                <div class="cu-results-rating">
+                  <Skeleton height={86} />
+                </div>
               </div>
             </Banner>
-            <SkeletonRows count={4} height={60} />
+            <ScoreboardSkeleton />
           </Show>
         }
       >
@@ -306,13 +314,14 @@ function ResultsRating(props: { rating: PublicMatch['participants'][number]['rat
       return
     }
     const bar = progress()
-    if (fill && bar)
+    if (fill && bar) {
       animateWithMotion(fill, [{ transform: `scaleX(${bar.from})` }, { transform: `scaleX(${bar.to})` }], {
         duration: 700,
         delay: 150,
         easing: 'cubic-bezier(0.25, 0.6, 0.3, 1)',
         fill: 'backwards',
       })
+    }
     const start = performance.now() + 150
     let frame = requestAnimationFrame(function step(now) {
       const time = Math.min(1, Math.max(0, (now - start) / 700))

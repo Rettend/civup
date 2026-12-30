@@ -1,6 +1,7 @@
 import type { ServerFeature } from './server-features'
 import type { PublicLeaderPage } from '@civup/session/public-statistics'
-import { createEffect, createSignal } from 'solid-js'
+import { createEffect, createMemo, createRoot, createSignal, untrack } from 'solid-js'
+import { account } from './account'
 import { rememberServer, serverHas } from './server-features'
 export type {
   PublicPlayerIdentity as PlayerIdentity,
@@ -77,39 +78,91 @@ export async function readPublic<T>(path: string, signal: AbortSignal, prefix = 
   }
 }
 
+/** Read pages, dropped when the account changes. The first sign-in after the start keeps the ones already shown. */
+const sessionCache = createRoot(() => {
+  const session = createMemo<{ owner: string | null; pages: Map<string, unknown> }>(previous => {
+    const user = account()
+    const owner = user ? JSON.stringify([user.accountId, user.playerId]) : previous?.owner == null ? null : ''
+    if (previous && previous.owner === owner) return previous
+    return { owner, pages: previous && previous.owner === null ? previous.pages : new Map() }
+  })
+  return createMemo(() => session().pages)
+})
+
+export const forgetPublicPages = () => untrack(sessionCache).clear()
+
+export function readSubject(path: string) {
+  const [route, query] = path.split('?')
+  const params = new URLSearchParams(query)
+  for (const key of ['version', 'scope', 'mode', 'season', 'sort', 'playType', 'games']) params.delete(key)
+  const resource = route?.startsWith('/leaderboards/') ? '/leaderboards' : route
+  return `${resource}?${params}`
+}
+
+interface Snapshot<T> {
+  cache: Map<string, unknown>
+  path: string | null
+  result: PublicRead<T>
+}
+
 export function createPublicRead<T>(
-  path: () => string | null,
+  getPath: () => string | null,
   prefix = STATISTICS,
   refresh: () => unknown = () => null,
   read: (path: string, signal: AbortSignal, prefix: string) => Promise<PublicRead<T>> = readPublic,
 ) {
-  const [state, setState] = createSignal<PublicRead<T>>({ status: 'loading' })
-  let requested: string | null = null
-  createEffect(
-    () => ({ path: path(), refresh: refresh() }),
-    ({ path: value }) => {
-      const again = value === requested
-      requested = value
-      if (value === null) {
-        setState({ status: 'idle' })
-        return
+  const request = createMemo(() => ({ path: getPath(), refresh: refresh(), cache: sessionCache() }))
+  const [shown, setShown] = createSignal<Snapshot<T>>(previous => {
+    const { path, cache } = request()
+    if (path === null) return { cache, path, result: { status: 'idle' } }
+    const feature = newerFeature(path, prefix)
+    if (feature && untrack(() => serverHas(feature)) === false) return { cache, path, result: UNSUPPORTED }
+    const key = prefix + path
+    if (cache.has(key)) return { cache, path, result: { status: 'ready', data: cache.get(key) as T } }
+    if (
+      previous?.cache === cache &&
+      previous.result.status === 'ready' &&
+      previous.path &&
+      readSubject(previous.path) === readSubject(path)
+    )
+      return previous
+    return { cache, path, result: { status: 'loading' } }
+  })
+  let lastRefresh = untrack(refresh)
+  createEffect(request, ({ path, refresh: asked, cache }) => {
+    const reopened = asked === lastRefresh
+    lastRefresh = asked
+    if (path === null) return
+    const feature = newerFeature(path, prefix)
+    if (feature && serverHas(feature) === false) return
+    const controller = new AbortController()
+    void read(path, controller.signal, prefix).then(result => {
+      if (controller.signal.aborted) return
+      const key = prefix + path
+      if (result.status === 'ready') {
+        const before = cache.get(key) as T | undefined
+        // Reopening an unchanged page keeps its object, so open menus and forms on it stay as they are.
+        if (reopened && before !== undefined && JSON.stringify(before) === JSON.stringify(result.data))
+          result = { ...result, data: before }
+        cache.delete(key)
+        cache.set(key, result.data)
+        if (cache.size > 30) cache.delete(cache.keys().next().value!)
+      } else if (result.status !== 'error') {
+        cache.delete(key)
       }
-      const feature = newerFeature(value, prefix)
-      if (feature && serverHas(feature) === false) {
-        setState(UNSUPPORTED)
-        return
-      }
-      const controller = new AbortController()
-      // A refresh keeps what is shown, so the page is not rebuilt around the same content.
-      setState(shown => (again && shown.status === 'ready' ? shown : { status: 'loading' }))
-      void read(value, controller.signal, prefix).then(result => {
-        if (controller.signal.aborted) return
-        // A failed refresh leaves the loaded page.
-        setState(shown => (again && shown.status === 'ready' && result.status === 'error' ? shown : result))
-      })
-      return () => controller.abort()
-    },
-  )
+      setShown(previous =>
+        previous.path === path &&
+        previous.result.status === 'ready' &&
+        (result.status === 'error' ||
+          (previous.cache === cache && result.status === 'ready' && previous.result.data === result.data))
+          ? previous
+          : { cache, path, result },
+      )
+    })
+    return () => controller.abort()
+  })
+  const state = () => shown().result
+  state.shownPath = createMemo(() => shown().path)
   return state
 }
 

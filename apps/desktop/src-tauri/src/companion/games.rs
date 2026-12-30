@@ -675,6 +675,15 @@ impl Recorder {
         self.allow_facts(&stored_facts(&self.root, id)?)
     }
 
+    /// The CivUp matches an analysed game was linked to.
+    pub(super) fn matches_of_analysis(&self, id: &str) -> Vec<String> {
+        self.store
+            .as_ref()
+            .and_then(|store| store.game(store.game_of_analysis(id).ok()??).ok()?)
+            .map(|game| game.match_ids)
+            .unwrap_or_default()
+    }
+
     pub(super) fn saves_of(&mut self, game: i64) -> Result<Vec<civup_native::GameSave>> {
         let saves = self.store()?.game_saves(game)?;
         if saves.is_empty() {

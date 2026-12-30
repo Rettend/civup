@@ -13,6 +13,8 @@ export interface ChartSeries {
   id: string
   label: string
   color?: string
+  leaderId?: string | null
+  team?: number | null
   points: ChartPoint[]
 }
 

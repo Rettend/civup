@@ -150,7 +150,6 @@ export function TurnTimeline(props: {
   legend?: TimelineKey
   /** Smallest distance between two icons in a row, as a share of the axis. */
   spacing?: number
-  /** Writes each step's name under its icon. */
   names?: boolean
 }) {
   const from = () => props.from ?? 0

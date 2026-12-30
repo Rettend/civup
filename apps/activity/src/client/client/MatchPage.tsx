@@ -1,24 +1,29 @@
 import type { MatchExtras } from '../components/stats/context'
+import type { MatchRecording } from './game-outcome'
 import type { PublicMatch, PublicRead } from './public-data'
 import type { PublicGameAnalysis } from '@civup/session/game-archive'
 import type { JSX } from '@solidjs/web'
 import { useParams } from '@solidjs/router'
-import { createSignal, For, onSettled, Show } from 'solid-js'
+import { invoke } from '@tauri-apps/api/core'
+import { createEffect, createSignal, For, onSettled, Show } from 'solid-js'
 import { Banner } from '../components/stats/Banner'
 import { useStatsData } from '../components/stats/context'
-import { Panel, Skeleton, SkeletonRows } from '../components/stats/Figures'
+import { Panel, Skeleton } from '../components/stats/Figures'
 import { exactDate, leaderInfo, matchMapName, matchResult, matchTime, playTypeName } from '../components/stats/format'
 import { LeaderPortrait, PlayerName } from '../components/stats/Identity'
 import { MatchOverview } from '../components/stats/MatchOverview'
 import { duration } from '../components/stats/MatchRow'
-import { Scoreboard } from '../components/stats/Scoreboard'
+import { Scoreboard, ScoreboardSkeleton } from '../components/stats/Scoreboard'
 import { ScoutingPlayersPanel } from '../components/stats/Scouting'
 import { Button } from '../components/ui/Button'
 import { copyTextToClipboard } from '../lib/clipboard'
+import { isDesktop } from '../platform/desktop-platform'
 import { account } from './account'
+import { confirmedWinners, outcomeLabel, recordedOutcome } from './game-outcome'
 import { displaySetting } from './GameSettingsPanel'
 import { t } from './i18n'
-import { createMatchAnalysis, MatchFiles, MatchReview, MatchStatistics } from './MatchAnalysis'
+import { leaderTypeForId } from './leader-types'
+import { createMatchAnalysis, MatchFiles, MatchPlayers, MatchReview, MatchStatistics } from './MatchAnalysis'
 import { createPublicRead, publicServiceOrigin } from './public-data'
 import { scoutingLadder, useScouting } from './scouting'
 import { ScoutingProvider } from './ScoutingProvider'
@@ -35,6 +40,32 @@ export interface MatchResultContext {
   header: (parts: MatchHeaderParts) => JSX.Element
 }
 export type MatchResultActions = (matchId: string, context: MatchResultContext) => JSX.Element
+
+/** This computer's recording of a match whose server doesn't say how it ended. */
+function createMatchRecording(match: () => PublicMatch | null, sessionId: () => string | undefined) {
+  const [recording, setRecording] = createSignal<MatchRecording | null>(null)
+  createEffect(
+    () => {
+      const value = match()
+      if (!isDesktop() || !value || value.outcome || !confirmedWinners(value).length) return ''
+      return JSON.stringify([...new Set([value.id, sessionId() ?? value.id])])
+    },
+    sessions => {
+      setRecording(null)
+      if (!sessions) return
+      let current = true
+      void invoke<MatchRecording | null>('companion_match_recording', { sessions: JSON.parse(sessions) })
+        .then(value => {
+          if (current) setRecording(value)
+        })
+        .catch(error => console.error('The recording of this match could not be read', error))
+      return () => {
+        current = false
+      }
+    },
+  )
+  return recording
+}
 
 export function MatchPageView(
   props: {
@@ -62,6 +93,7 @@ export function MatchPageView(
       >
         <MatchView
           state={state()}
+          sessionId={params.sessionId}
           viewerId={account()?.playerId}
           resultActions={props.resultActions}
           refresh={refresh}
@@ -74,6 +106,8 @@ export function MatchPageView(
 
 export function MatchView(props: {
   state: PublicRead<PublicMatch>
+  /** The match's ID in the address, which this computer's recording may use. */
+  sessionId?: string
   viewerId?: string | null
   resultActions?: MatchResultActions
   refresh?: () => void
@@ -84,6 +118,12 @@ export function MatchView(props: {
   const data = () => (props.state.status === 'ready' ? props.state.data : null)
   const read = createMatchAnalysis(data, () => !!props.analysis)
   const report = () => (props.analysis ? read.report() : (props.report ?? null))
+  const recording = createMatchRecording(
+    () => (props.analysis ? data() : null),
+    () => props.sessionId,
+  )
+  const outcome = (match: PublicMatch) =>
+    match.outcome ?? recordedOutcome(match, recording(), report()?.coverage.turns.at(-1) ?? null, leaderTypeForId)
   const stats = useStatsData()
   const scouting = useScouting()
   return (
@@ -113,18 +153,20 @@ export function MatchView(props: {
             }
           >
             <Banner busy>
-              <div class="cu-match-title">
-                <Skeleton width="200px" height={30} />
-                <Skeleton width="360px" height={16} />
+              <div class="cu-match-header">
+                <div class="cu-match-title">
+                  <Skeleton width="min(200px,100%)" height={39} />
+                  <Skeleton width="min(360px,100%)" height={18} />
+                </div>
               </div>
             </Banner>
-            <SkeletonRows count={4} height={60} />
+            <ScoreboardSkeleton />
           </Show>
         }
       >
         {match => {
           const header = (parts: MatchHeaderParts) => (
-            <MatchHeader match={match()} viewerId={props.viewerId} parts={parts} />
+            <MatchHeader match={match()} outcome={outcome(match())} viewerId={props.viewerId} parts={parts} />
           )
           return (
             <>
@@ -135,6 +177,9 @@ export function MatchView(props: {
                     header,
                   })
                 : header({})}
+              <Show when={props.analysis}>
+                <MatchPlayers read={read} viewerId={props.viewerId} />
+              </Show>
               <Scoreboard match={match()} ownerId={props.viewerId} report={report()} />
               <Show when={props.analysis}>
                 <MatchReview match={match()} read={read} viewerId={props.viewerId} />
@@ -178,7 +223,12 @@ function bannerLeader(match: PublicMatch, viewerId?: string | null) {
   )
 }
 
-function MatchHeader(props: { match: PublicMatch; viewerId?: string | null; parts: MatchHeaderParts }) {
+function MatchHeader(props: {
+  match: PublicMatch
+  outcome: PublicMatch['outcome'] | null
+  viewerId?: string | null
+  parts: MatchHeaderParts
+}) {
   const data = useStatsData()
   const extras = (): MatchExtras | null => data.matchExtras?.(props.match.id) ?? null
   const result = () => matchResult(props.match, props.viewerId)
@@ -204,7 +254,15 @@ function MatchHeader(props: { match: PublicMatch; viewerId?: string | null; part
       <Banner leaderId={bannerLeader(props.match, props.viewerId)} version={props.match.leaderDataVersion}>
         <div class="cu-match-header" data-result={result().kind}>
           <div class="cu-match-title">
-            <h1>{result().label || t('stats_completed_match')}</h1>
+            <div class="cu-match-outcome">
+              <h1>{result().label || t('stats_completed_match')}</h1>
+              <Show when={props.outcome}>
+                {outcome => <span class="cu-match-ending">{outcomeLabel(outcome())}</span>}
+              </Show>
+              <Show when={result().kind === 'loss' || result().kind === 'place'}>
+                <span class="cu-match-winner">{matchResult(props.match).label}</span>
+              </Show>
+            </div>
             <p class="cu-match-meta">
               <For each={facts()}>{fact => <span>{fact}</span>}</For>
               <time datetime={new Date(matchTime(props.match)).toISOString()}>{exactDate(matchTime(props.match))}</time>

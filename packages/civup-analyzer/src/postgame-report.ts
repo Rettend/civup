@@ -18,6 +18,7 @@ import { inflateRawSync } from 'node:zlib'
 import { MAX_CIV6_SAVE_UNCOMPRESSED_BYTES, parseZipEntries, readZipEntryData } from '@civup/civ6-save-metadata'
 import { attachCivReplaySnapshotEvents } from './civreplay/events.ts'
 import { analyzeCivReplaySnapshotsBytes } from './civreplay/snapshot.ts'
+import { militaryStrengths } from './civreplay/strength.ts'
 import { combatDamage, parseCombatLog } from './combat-log.ts'
 import { goldPerTurnAt, parseDealsLog } from './deals-log.ts'
 import { civHash } from './hash.ts'
@@ -287,6 +288,7 @@ class PostgameProjection {
     }
     this.rememberCombatUnits(snapshot, turn)
     const observations = this.observePlayers(snapshot)
+    const strengths = militaryStrengths(snapshot.players.players)
     const settings = snapshot.observedSettings
     const context = {
       gameRandomSeed: snapshot.gameRandomSeed,
@@ -313,7 +315,7 @@ class PostgameProjection {
       const parsed = observation?.parsed
       const excluded = player.classification === 'city-state' || player.classification === 'special'
       const eliminated = this.eliminated.has(slot)
-      const values = !parsed || excluded || eliminated ? emptyValues() : playerValues(parsed)
+      const values = !parsed || excluded || eliminated ? emptyValues() : playerValues(parsed, strengths.get(slot))
       player.turns.push({
         turn,
         sourceIndex: snapshot.index,
@@ -756,7 +758,7 @@ export function zipGameLogs(bytes: Uint8Array): CivupGameLogTexts {
   return logs
 }
 
-function playerValues(player: CivReplayPlayerSnapshot): CivupAnalysisValues {
+function playerValues(player: CivReplayPlayerSnapshot, strength: number | null | undefined): CivupAnalysisValues {
   const values = emptyValues()
   const cityListComplete = player.cityCount === player.cities.length
   if (cityListComplete) {
@@ -782,6 +784,7 @@ function playerValues(player: CivReplayPlayerSnapshot): CivupAnalysisValues {
   values.faithBalance = finite(player.faith)
   values.maintenance = finite(player.maintenance)
   values.units = player.units.length
+  values.militaryStrength = strength ?? null
   values.districts = player.districtCount === player.districts.length ? player.districts.length : null
   values.districtsBuilt =
     values.districts == null ? null : player.districts.filter(district => district.built !== 0).length

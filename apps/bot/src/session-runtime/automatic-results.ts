@@ -246,6 +246,20 @@ export async function markAutomaticResultEffectsComplete(
   await storage.put(AUTOMATIC_RESULT_KEY, { ...state, pending })
 }
 
+/** Keeps how the match ended, with its winners so a corrected result no longer shows it. */
+async function saveMatchOutcome(db: Database, pending: PendingAutomaticResult): Promise<void> {
+  const { outcome } = pending.input.evidence
+  const value = JSON.stringify({
+    ...(outcome.type === 'victory' ? { type: 'victory', victoryType: outcome.victoryType } : { type: 'concession' }),
+    winners: Object.keys(pending.placements).filter(playerId => pending.placements[playerId] === 1),
+  })
+  const draftData = sql`coalesce(${matches.draftData}, '{}')`
+  await db
+    .update(matches)
+    .set({ draftData: sql`json_set(${draftData}, '$.outcome', json(${value}))` })
+    .where(and(eq(matches.id, pending.matchId), sql`json_valid(${draftData})`))
+}
+
 export async function repairAutomaticResult(runtime: AutomaticResultRecoveryRuntime): Promise<Response> {
   await recoverAutomaticResultAdmission(runtime)
   const state = await runtime.storage.get<AutomaticResultState>(AUTOMATIC_RESULT_KEY)
@@ -278,6 +292,7 @@ export async function repairAutomaticResult(runtime: AutomaticResultRecoveryRunt
       pending.effectsComplete = true
       await runtime.storage.put(AUTOMATIC_RESULT_KEY, { ...state, pending })
     }
+    await saveMatchOutcome(runtime.db, pending)
     // Failure here only retries terminal/audit/notification work, never reportMatch or ratings.
     await runtime.finish(pending)
     await releaseRatingMutation(runtime.db, pending.leaseId)

@@ -4,6 +4,7 @@ import type { CivupPacePlayer, CivupPaceSection, RankBand } from '@civup/analyze
 import type { CivupPostgameReport, StartFacts } from '@civup/analyzer/postgame'
 import { winProbability } from '@civup/analyzer/postgame'
 import { canonicalAnalysisView, localAnalysisView } from '../client/analysis-view'
+import { civHash } from '../components/stats/game-types'
 import { leaderGuideBenchmarks } from './fixtures-leader-guide'
 
 interface GamePlayer {
@@ -36,7 +37,14 @@ function samplePlayer([leader, civilization]: (typeof seats)[number], slot: numb
   const cities = turnsList.map(turn => 1 + Math.floor(turn / (11 + slot)))
   const population = turnsList.map(turn => 1 + Math.floor((turn * scale) / 2))
   const production = curve(4, 1.5)
-  const values = { cities, population, production, science: curve(2, 0.6), culture: curve(1, 0.5), food: curve(5, 1) }
+  const values = {
+    cities,
+    population,
+    production,
+    science: curve(2, 0.6).map((value, i) => Math.round(value * (1 + 0.2 * Math.sin(i / 14 + slot)))),
+    culture: curve(1, 0.5),
+    food: curve(5, 1),
+  }
   const gold = curve(5, 0.7)
   const faith = curve(0, 0.2)
   return {
@@ -124,7 +132,21 @@ function pacePlayer(player: GamePlayer): CivupPacePlayer {
       productionSource: player.rows.productionPerCitizen[index] == null ? null : 'log',
     })),
     timings: player.timings,
+    districts: districts(player),
   } as CivupPacePlayer
+}
+
+/** Made-up districts: five finished ones and a sixth still being built. */
+function districts({ slot, timings }: GamePlayer): CivupPacePlayer['districts'] {
+  const first = timings.firstDistrict!
+  return [
+    [slot % 2 ? 'DISTRICT_HOLY_SITE' : 'DISTRICT_GOVERNMENT', first - 5, first, false] as const,
+    ['DISTRICT_CAMPUS', 24, timings.campus!, false] as const,
+    ['DISTRICT_COMMERCIAL_HUB', 38, 44 + slot, true] as const,
+    ['DISTRICT_CAMPUS', 46, 52, false] as const,
+    ['DISTRICT_INDUSTRIAL_ZONE', 58, 66, false] as const,
+    ['DISTRICT_THEATER', 78, null, true] as const,
+  ].map(([type, placed, built, discounted]) => ({ type: civHash(type), placed, built, discounted }))
 }
 
 function turns(player: GamePlayer) {
@@ -134,6 +156,27 @@ function turns(player: GamePlayer) {
     values: {
       ...Object.fromEntries(Object.entries(player.values).map(([key, column]) => [key, column[index] ?? null])),
       maintenance: Math.round(turn ** 2 / 80),
+      treasury: Math.round(
+        (turn * (4 + (player.slot % 4)) + 32) * (0.79 + 0.18 * Math.sin(turn / 4 + player.slot)) -
+          (turn % (13 + player.slot)) * 1.6,
+      ),
+      units: 2 + Math.floor(turn / (3 + player.slot)),
+      militaryStrength: 20 + Math.floor((turn * (30 + ((player.slot * 7) % 11))) / 6),
+      technologies: Math.floor(turn / (2.2 + player.slot / 8)),
+      civics: Math.floor(turn / (2.5 + player.slot / 5)),
+      districtsBuilt: Math.floor(turn / (3 + player.slot / 2)),
+      tradeRoutes: Math.floor(turn / (13 + player.slot)),
+      improvements: Math.floor(turn / (2 + player.slot / 3)),
+      wonders: Number(turn >= 48 + player.slot),
+      kills: Math.max(0, Math.floor((turn - 35) / (4 + player.slot))),
+      damageDealt: Math.max(0, (turn - 35) * (9 + player.slot)),
+      damageTaken: Math.max(0, (turn - 35) * (12 - player.slot)),
+      unitsLost: Math.max(0, Math.floor((turn - 35) / (7 - (player.slot % 4)))),
+      citiesConquered: 0,
+      citiesLost: 0,
+      pillagedImprovements: 0,
+      pillagedBuildings: 0,
+      pillagedDistricts: 0,
     },
   }))
 }
@@ -168,6 +211,137 @@ export function localGameView(): AnalysisView {
   return localAnalysisView(report, slot => `Player ${slot + 1}`)
 }
 
+/** A few players of the same game, named, with who won and how. Slots in `won` won. */
+function recordedGameView(
+  slots: number[],
+  { won, outcome, captures = [] }: Pick<AnalysisView, 'outcome'> & { won: number[]; captures?: Capture[] },
+): AnalysisView {
+  const players = GAME.players
+    .filter(player => slots.includes(player.slot))
+    .map(player => (slots.length === 2 ? { ...player, team: null } : player))
+  const taken = (count: 'by' | 'from', slot: number, turn: number) =>
+    captures.filter(capture => capture[count] === slot && capture.turn <= turn).length
+  const report = {
+    coverage: { turns: GAME.turns, gaps: [], failed: [] },
+    players: players.map(player => ({
+      slot: player.slot,
+      classification: 'major',
+      identities: [{ team: player.team, leader: player.leader, playerName: NAMES[player.slot] }],
+      turns: turns(player).map(({ values, ...point }) => ({
+        ...point,
+        values: {
+          ...values,
+          citiesConquered: taken('by', player.slot, point.turn),
+          citiesLost: taken('from', player.slot, point.turn),
+        },
+      })),
+    })),
+    events: [
+      ...GAME.events.filter(([, slot]) => slots.includes(slot)).map(event),
+      ...captures.map(({ turn, by, from, city }) => ({
+        turn,
+        previousTurn: turn - 1,
+        evidence: 'snapshot-difference',
+        slot: by,
+        type: 'cityOwnerChanged',
+        details: { previousOwner: from, currentOwner: by, name: city },
+      })),
+    ],
+    goldTransfers: null,
+    pace: {
+      ...pace,
+      mode: slots.length === 2 ? 'duel' : 'squad',
+      players: pace.players.filter(player => slots.includes(player.slot)),
+    },
+    starts: STARTS.filter(start => slots.includes(start.seat)),
+  } as unknown as CivupPostgameReport
+  const view = localAnalysisView(report, slot => `Player ${slot + 1}`)
+  if (won.length) for (const subject of view.subjects) subject.placement = won.includes(subject.slot!) ? 1 : 2
+  return { ...view, ...(outcome && { outcome }) }
+}
+
+interface Capture {
+  turn: number
+  by: number
+  from: number
+  city: string
+}
+
+export const concededView = () =>
+  recordedGameView([0, 1, 2, 4, 5, 6], { won: [0, 1, 2], outcome: { type: 'concession' } })
+export const unknownWinnerView = () => recordedGameView([0, 1, 2, 4, 5, 6], { won: [] })
+export const wonDuelView = () =>
+  recordedGameView([1, 4], { won: [1], outcome: { type: 'victory', victoryType: 'science' } })
+export const capturesView = () =>
+  recordedGameView([0, 1, 4, 5], {
+    won: [4, 5],
+    outcome: { type: 'victory', victoryType: 'domination' },
+    captures: [
+      { turn: 47, by: 4, from: 1, city: 'LOC_CITY_NAME_SURABAYA' },
+      { turn: 58, by: 1, from: 4, city: 'LOC_CITY_NAME_SURABAYA' },
+      { turn: 66, by: 5, from: 1, city: 'LOC_CITY_NAME_BANDUNG' },
+    ],
+  })
+
+export function comparisonView(): AnalysisView {
+  const players = GAME.players.slice(0, 4).map((player, slot) => ({
+    ...player,
+    team: slot < 2 ? 0 : 1,
+    leader: slot === 0 ? 'LEADER_LIME_PHOE_AHIRAM' : player.leader,
+  }))
+  const events = players.flatMap(({ slot }) =>
+    [
+      { type: 'pantheonChanged', turn: 12 + slot, details: { currentPantheon: civHash('BELIEF_GOD_OF_THE_SEA') } },
+      { type: 'governorAssigned', turn: 20 + slot, details: { governorType: civHash('GOVERNOR_THE_EDUCATOR') } },
+      {
+        type: 'governmentChanged',
+        turn: 30 + slot,
+        details: { currentGovernment: civHash('GOVERNMENT_CLASSICAL_REPUBLIC') },
+      },
+      { type: 'ageChanged', turn: 39, details: { currentHasGoldenAge: true, previousHasGoldenAge: false } },
+      {
+        type: 'cityBuiltItemCompleted',
+        turn: 48 + slot,
+        details: { itemHash: civHash(`BUILDING_${['PYRAMIDS', 'ORACLE', 'COLOSSEUM', 'PETRA'][slot]}`) },
+      },
+      {
+        type: 'governorAssigned',
+        turn: 59 + slot,
+        details: { governorType: civHash('GOVERNOR_THE_RESOURCE_MANAGER') },
+      },
+      {
+        type: 'governmentChanged',
+        turn: 73 + slot,
+        details: { currentGovernment: civHash('GOVERNMENT_MERCHANT_REPUBLIC') },
+      },
+    ].map(event => ({ ...event, slot, previousTurn: event.turn - 1, evidence: 'snapshot-difference' })),
+  )
+  return localAnalysisView(
+    {
+      coverage: { turns: GAME.turns, gaps: [], failed: [] },
+      players: players.map(player => ({
+        slot: player.slot,
+        classification: 'major',
+        identities: [
+          {
+            team: player.team,
+            leader: player.leader,
+            playerName: player.slot ? ['', 'Mariner', 'River', 'Finch'][player.slot] : null,
+          },
+        ],
+        turns: turns(player),
+      })),
+      events,
+      pace: { ...pace, mode: 'duo', players: players.map(pacePlayer) },
+      starts: STARTS.slice(0, 4),
+      goldTransfers: [
+        { turn: 25, from: 0, to: 1, amount: 90, duration: 0 },
+        { turn: 55, from: 2, to: 3, amount: 5, duration: 30 },
+      ],
+    } as unknown as CivupPostgameReport,
+    slot => `Player ${slot + 1}`,
+  )
+}
 const RANKS: RankBand[] = ['gladiator', 'legion', 'gladiator', 'squire', 'elite', 'gladiator', 'legion', 'squire']
 const RATING = [14, 18, 11, 9, -16, -12, -19, -8]
 
@@ -274,7 +448,8 @@ export function duelView(): AnalysisView {
   const view = uploadedGameView()
   const you = view.subjects.find(subject => subject.slot === YOU)!
   const other = view.subjects.find(subject => subject.team !== you.team)!
-  const subjects = [you, other].map(subject => ({ ...subject, team: null }))
+  const subjects = [you, other]
+  for (const subject of subjects) subject.team = null
   const keys = new Set(subjects.map(subject => subject.key))
   return {
     ...view,

@@ -45,6 +45,24 @@ describe('DraftPage UI', () => {
     expect(queryUiScaleControl()).toBeTruthy()
   })
 
+  test.each(['connecting', 'connected'] as const)('shows a board while the workspace is %s without a draft', status => {
+    uiMockState.connectionStatus = status
+    uiMockState.draftState = null
+    const { container } = render(() => (
+      <DraftPage
+        presentation="workspace"
+        matchId="match-1"
+        autoStart={false}
+        steamLobbyLink={null}
+        lobbyId="lobby-1"
+        lobbyMode="4v4"
+      />
+    ))
+    expect(container.querySelector('[role=status] .cu-skeleton')).toBeTruthy()
+    expect(screen.queryByText('Joining draft room...')).toBeNull()
+    expect(queryUiScaleControl()).toBeNull()
+  })
+
   test('keeps the joining shell after socket connect until draft state hydrates', () => {
     uiMockState.connectionStatus = 'connected'
     uiMockState.draftState = null

@@ -13,12 +13,20 @@ import {
 } from '@civup/game'
 import { LeaderDetailPanel } from '../components/draft/LeaderDetailPanel'
 import { LeaderGuidePanel } from '../components/leader-guide'
-import { InfoTip, Panel, RecordText, SkeletonRows, StatBar } from '../components/stats/Figures'
+import { InfoTip, Panel, RecordText, Skeleton, SkeletonRows, StatBar } from '../components/stats/Figures'
 import { FilterBar } from '../components/stats/FilterBar'
 import { winRate } from '../components/stats/format'
 import { LeaderPortrait, PlayerName } from '../components/stats/Identity'
 import { MatchList } from '../components/stats/MatchList'
-import { ExpectedChip, MatchupPanels, RateCell, SortHeader, strongest, TierBadge } from '../components/stats/Matchups'
+import {
+  ExpectedChip,
+  MatchupPanels,
+  MatchupsSkeleton,
+  RateCell,
+  SortHeader,
+  strongest,
+  TierBadge,
+} from '../components/stats/Matchups'
 import { Button } from '../components/ui/Button'
 import { SearchField } from '../components/ui/SearchField'
 import { Tabs } from '../components/ui/Tabs'
@@ -51,42 +59,58 @@ function betaVersion(version: unknown) {
   return hasBetaLeaderData && version === 'beta' ? ('beta' as const) : undefined
 }
 
+function availableVersion(leaderId: string | undefined, requested: unknown) {
+  const version = betaVersion(requested) ?? 'live'
+  if (!leaderId || publicLeader(leaderId, version)) return version
+  return version === 'live' && hasBetaLeaderData && publicLeader(leaderId, 'beta') ? 'beta' : 'live'
+}
+
 export default function LeadersPage() {
   const params = useParams()
   const [search] = useSearchParams()
-  const scope = () => searchValue(search, 'scope', 'all')
+  const scope = createMemo(() => searchValue(search, 'scope', 'all'))
+  const version = createMemo(() => availableVersion(params.leaderId, search.version))
   const [reload, setReload] = createSignal(0)
   const statistics = createPublicRead<LeaderPage>(
-    () =>
-      search.view === 'abilities' && !params.leaderId
+    createMemo(() =>
+      (search.view === 'abilities' && !params.leaderId) || (params.leaderId && scope() === 'ffa')
         ? null
-        : `/leaders${statisticsQuery({ version: betaVersion(search.version), scope: scope() === 'ffa' ? 'all' : scope(), sort: 'tier', limit: '200' })}`,
+        : `/leaders${statisticsQuery({ version: betaVersion(version()), scope: scope() === 'ffa' ? 'all' : scope(), sort: 'tier', limit: '200' })}`,
+    ),
     undefined,
     reload,
     readLeaders,
   )
-  // Players, matchups and history span BBG versions, so keep them off the beta page.
-  const historyLeader = () => (betaVersion(search.version) ? undefined : params.leaderId)
   const detail = createPublicRead<LeaderDetail>(
-    () =>
-      historyLeader() && !historyLeader()!.startsWith('rd-')
-        ? `/leaders/${encodeURIComponent(historyLeader()!)}${statisticsQuery({ scope: scope(), season: searchValue(search, 'season', 'current') })}`
+    createMemo(() =>
+      params.leaderId && !params.leaderId.startsWith('rd-')
+        ? `/leaders/${encodeURIComponent(params.leaderId)}${statisticsQuery({ scope: scope(), season: searchValue(search, 'season', 'current') })}`
         : null,
+    ),
     undefined,
     reload,
   )
-  const feed = createMatchFeed(() =>
-    historyLeader()
-      ? `/matches${statisticsQuery({ ...matchFilters(search, { leaderId: historyLeader() }), cursor: undefined })}`
-      : null,
+  const feed = createMatchFeed(
+    createMemo(() =>
+      params.leaderId
+        ? `/matches${statisticsQuery({ ...matchFilters(search, { leaderId: params.leaderId }), cursor: undefined })}`
+        : null,
+    ),
   )
   return (
-    <LeadersView statistics={statistics()} detail={detail()} feed={feed} retry={() => setReload(value => value + 1)} />
+    <LeadersView
+      statistics={statistics()}
+      statisticsVersion={statistics.shownPath()?.includes('version=beta') ? 'beta' : 'live'}
+      detail={detail()}
+      feed={feed}
+      retry={() => setReload(value => value + 1)}
+    />
   )
 }
 
 export function LeadersView(props: {
   statistics: PublicRead<LeaderPage>
+  statisticsVersion?: LeaderDataVersion
   detail: PublicRead<LeaderDetail>
   feed: MatchFeed
   retry?: () => void
@@ -94,9 +118,9 @@ export function LeadersView(props: {
   const params = useParams()
   const navigate = useNavigate()
   const [search, setSearch] = useSearchParams()
-  const version = () => betaVersion(search.version) ?? ('live' as const)
+  const version = () => availableVersion(params.leaderId, search.version)
   const abilities = () => search.view === 'abilities'
-  const scope = () => searchValue(search, 'scope', 'all')
+  const scope = createMemo(() => searchValue(search, 'scope', 'all'))
   const matchesSearch = (name: string) =>
     name.toLocaleLowerCase().includes(searchValue(search, 'q').toLocaleLowerCase())
   const leaders = () => [...getLeaders(version()), ...redDeathLeaders].filter(leader => matchesSearch(leader.name))
@@ -105,10 +129,21 @@ export function LeadersView(props: {
       scope: scope(),
       sort: searchValue(search, 'sort') || undefined,
       view: searchValue(search, 'view') || undefined,
-      version: betaVersion(search.version),
+      version: betaVersion(version()),
       ...extra,
     })
-  const summary = () => (params.leaderId && scope() !== 'ffa' ? leaderRow(props.statistics, params.leaderId) : null)
+  const statsVersion = () => props.statisticsVersion ?? version()
+  const failed = (read: PublicRead<unknown>) => !['idle', 'loading', 'ready'].includes(read.status)
+  const statisticsFailed = () => scope() !== 'ffa' && failed(props.statistics)
+  /** Only once everything was read, and nothing on the page shows a game. */
+  const noGames = (leaderId: string) =>
+    props.feed.status() === 'ready' &&
+    !props.feed.items().length &&
+    (scope() === 'ffa' ||
+      (props.statistics.status === 'ready' &&
+        !props.statistics.data.items.some(item => item.leaderId === leaderId && item.picks > 0))) &&
+    props.detail.status === 'ready' &&
+    !props.detail.data.players.length
   const listQuery = () => query(scope() === 'ffa' ? { scope: 'all' } : {})
   createEffect(
     () => (params.leaderId && publicLeader(params.leaderId, version()) ? params.leaderId : null),
@@ -128,27 +163,32 @@ export function LeadersView(props: {
             { value: 'statistics', label: t('statistics') },
             { value: 'abilities', label: t('abilities') },
           ]}
-          onChange={value => navigate(`/leaders${query({ view: value === 'abilities' ? 'abilities' : undefined })}`)}
+          onChange={value =>
+            navigate(
+              `/leaders${query({ scope: scope() === 'ffa' ? 'all' : scope(), view: value === 'abilities' ? 'abilities' : undefined })}`,
+            )
+          }
         />
+        <Show when={hasBetaLeaderData}>
+          <Tabs
+            ariaLabel={t('draft_setup_bbg')}
+            value={version()}
+            options={[
+              {
+                value: 'live',
+                disabled: !!params.leaderId && !publicLeader(params.leaderId, 'live'),
+                label: `${t('draft_setup_live')} ${liveLeaderDataVersionLabel}`,
+              },
+              {
+                value: 'beta',
+                disabled: !!params.leaderId && !publicLeader(params.leaderId, 'beta'),
+                label: `${t('draft_setup_beta')} ${betaLeaderDataVersionLabel}`,
+              },
+            ]}
+            onChange={value => setSearch({ version: betaVersion(value) })}
+          />
+        </Show>
         <div class="cu-page-heading-tools">
-          <Show when={hasBetaLeaderData}>
-            <Tabs
-              ariaLabel={t('draft_setup_bbg')}
-              value={version()}
-              options={[
-                { value: 'live', label: `${t('draft_setup_live')} ${liveLeaderDataVersionLabel}` },
-                { value: 'beta', label: `${t('draft_setup_beta')} ${betaLeaderDataVersionLabel}` },
-              ]}
-              onChange={value => {
-                if (value !== version())
-                  setSearch({
-                    version: betaVersion(value),
-                    scope:
-                      value === 'beta' && scope() === 'ffa' ? undefined : searchValue(search, 'scope') || undefined,
-                  })
-              }}
-            />
-          </Show>
           <Show when={params.leaderId || !abilities()}>
             <Tabs
               ariaLabel={t('mode')}
@@ -158,7 +198,7 @@ export function LeadersView(props: {
                 { value: 'duel', label: t('stats_duel') },
                 { value: 'duo', label: t('stats_duo') },
                 { value: 'squad', label: t('stats_squad') },
-                ...(params.leaderId && version() === 'live' ? [{ value: 'ffa', label: 'FFA' }] : []),
+                ...(params.leaderId ? [{ value: 'ffa', label: 'FFA' }] : []),
               ]}
               onChange={value => setSearch({ scope: value === 'all' ? undefined : value })}
             />
@@ -181,8 +221,8 @@ export function LeadersView(props: {
             fallback={
               <TierList
                 statistics={props.statistics}
-                version={version()}
-                query={query()}
+                version={statsVersion()}
+                query={query({ version: betaVersion(statsVersion()) })}
                 matches={matchesSearch}
                 retry={props.retry}
               />
@@ -206,23 +246,54 @@ export function LeadersView(props: {
         }
       >
         {leaderId => (
-          <section class={version() === 'live' || summary() ? 'cu-leader-details' : undefined}>
+          <section class="cu-leader-details">
             <Panel>
               <LeaderDetailPanel leaderDataVersion={version()} onClose={() => navigate(`/leaders${listQuery()}`)} />
             </Panel>
             <div class="cu-leader-sample">
-              <Show when={summary()}>{value => <LeaderSummary row={value().row} page={value().page} />}</Show>
-              <Show when={version() === 'live' && !leaderId().startsWith('rd-')}>
-                <Panel title={t('leader_guide')}>
-                  <LeaderGuidePanel
-                    leaders={[{ leaderId: leaderId() }]}
-                    header={false}
-                    mode={(['duel', 'duo', 'squad', 'ffa'] as const).find(mode => mode === scope()) ?? null}
+              <Show when={!statisticsFailed()} fallback={<ReadState state={props.statistics} retry={props.retry} />}>
+                <Show
+                  when={scope() === 'ffa' || props.statistics.status !== 'loading'}
+                  fallback={
+                    <Panel title={<Skeleton width="112px" height={16} />}>
+                      <Skeleton height={48} />
+                    </Panel>
+                  }
+                >
+                  <LeaderSummary
+                    leaderId={leaderId()}
+                    version={scope() === 'ffa' ? version() : statsVersion()}
+                    page={
+                      scope() !== 'ffa' && props.statistics.status === 'ready' && props.statistics.data.ready
+                        ? props.statistics.data
+                        : null
+                    }
                   />
-                </Panel>
+                </Show>
               </Show>
-              <Show when={props.detail.status !== 'idle' && !isUnsupported(props.detail)}>
-                <Show when={props.detail.status !== 'loading'} fallback={<SkeletonRows count={6} height={40} />}>
+              <Show when={!leaderId().startsWith('rd-')}>
+                <LeaderGuidePanel
+                  leaders={[{ leaderId: leaderId() }]}
+                  header={false}
+                  noGames={noGames(leaderId())}
+                  mode={(['duel', 'duo', 'squad', 'ffa'] as const).find(mode => mode === scope()) ?? null}
+                />
+              </Show>
+              <Show
+                when={
+                  props.detail.status !== 'idle' &&
+                  !isUnsupported(props.detail) &&
+                  !(statisticsFailed() && failed(props.detail))
+                }
+              >
+                <Show
+                  when={props.detail.status !== 'loading'}
+                  fallback={
+                    <Panel title={<Skeleton width="100px" height={16} />}>
+                      <SkeletonRows count={FIRST_PLAYERS + 1} height={36} />
+                    </Panel>
+                  }
+                >
                   <ReadState state={props.detail} retry={props.retry}>
                     <Show when={props.detail.status === 'ready' ? props.detail.data : null}>
                       {detail => <BestPlayers leaderId={leaderId()} detail={detail()} />}
@@ -231,27 +302,27 @@ export function LeadersView(props: {
                 </Show>
               </Show>
             </div>
-            <Show when={version() === 'live'}>
-              <div class="cu-leader-sample cu-leader-wide">
-                <Show when={props.detail.status === 'ready' ? props.detail.data : null}>
-                  {detail => <MatchupPanels panels={leaderMatchups(detail())} />}
-                </Show>
-                <FilterBar more />
-                <Panel title={t('history')}>
-                  <MatchList feed={props.feed} empty={t('no_history')} />
-                </Panel>
-              </div>
-            </Show>
+            <div class="cu-leader-sample cu-leader-wide">
+              <Show
+                when={props.detail.status === 'ready' ? props.detail.data : null}
+                fallback={
+                  <Show when={props.detail.status === 'loading'}>
+                    <MatchupsSkeleton />
+                  </Show>
+                }
+              >
+                {detail => <MatchupPanels panels={leaderMatchups(detail())} />}
+              </Show>
+              <FilterBar more />
+              <Panel title={t('history')}>
+                <MatchList feed={props.feed} empty={t('no_history')} />
+              </Panel>
+            </div>
           </section>
         )}
       </Show>
     </div>
   )
-}
-
-function leaderRow(read: PublicRead<LeaderPage>, leaderId: string) {
-  const row = read.status === 'ready' ? read.data.items.find(item => item.leaderId === leaderId) : null
-  return row && read.status === 'ready' ? { row, page: read.data } : null
 }
 
 function TierList(props: {
@@ -286,7 +357,14 @@ function TierList(props: {
     </SortHeader>
   )
   return (
-    <Show when={props.statistics.status !== 'loading'} fallback={<SkeletonRows count={12} height={44} />}>
+    <Show
+      when={props.statistics.status !== 'loading'}
+      fallback={
+        <Panel title={<Skeleton width="112px" height={16} />}>
+          <SkeletonRows count={18} height={34} />
+        </Panel>
+      }
+    >
       <ReadState state={props.statistics} retry={props.retry}>
         <Show
           when={data()?.ready}
@@ -313,40 +391,44 @@ function TierList(props: {
                     </tr>
                   </thead>
                   <tbody>
-                    <For each={rows()}>
+                    <For each={rows()} keyed={row => row.leaderId}>
                       {row => (
                         <tr>
                           <Show when={tiered()}>
                             <td>
-                              <TierBadge tier={row.tier} />
+                              <TierBadge tier={row().tier} />
                             </td>
                           </Show>
                           <th scope="row">
                             <A
                               class="cu-table-leader"
-                              href={`/leaders/${encodeURIComponent(row.leaderId)}${props.query}`}
+                              href={`/leaders/${encodeURIComponent(row().leaderId)}${props.query}`}
                             >
-                              <LeaderPortrait version={props.version} leaderId={row.leaderId} size={32} plain />
-                              <span>{publicLeader(row.leaderId, props.version)?.name ?? row.leaderName}</span>
+                              <LeaderPortrait version={props.version} leaderId={row().leaderId} size={32} plain />
+                              <span>{publicLeader(row().leaderId, props.version)?.name ?? row().leaderName}</span>
                             </A>
                           </th>
                           <td class="cu-num">
-                            <Show when={row.picks}>
+                            <Show when={row().picks}>
                               <RateCell
-                                wins={row.wins}
-                                games={row.picks}
+                                wins={row().wins}
+                                games={row().picks}
                                 expected={data()?.averageFirstPlaceRate}
-                                delta={row.delta}
+                                delta={row().delta}
                               />
                             </Show>
                           </td>
                           <td class="cu-num">
-                            <StatBar value={row.pickRate ?? 0} max={top('pickRate')} label={percent(row.pickRate)} />
+                            <StatBar
+                              value={row().pickRate ?? 0}
+                              max={top('pickRate')}
+                              label={percent(row().pickRate)}
+                            />
                           </td>
                           <td class="cu-num">
-                            <StatBar value={row.banRate ?? 0} max={top('banRate')} label={percent(row.banRate)} />
+                            <StatBar value={row().banRate ?? 0} max={top('banRate')} label={percent(row().banRate)} />
                           </td>
-                          <td class="cu-num">{number(row.picks)}</td>
+                          <td class="cu-num">{number(row().picks)}</td>
                         </tr>
                       )}
                     </For>
@@ -381,7 +463,9 @@ function Period(props: { page: LeaderPage }) {
 }
 
 /** The leader's line from the tier list. */
-function LeaderSummary(props: { row: LeaderRow; page: LeaderPage }) {
+function LeaderSummary(props: { leaderId: string; page: LeaderPage | null; version: LeaderDataVersion }) {
+  const row = createMemo(() => props.page?.items.find(item => item.leaderId === props.leaderId))
+  const picks = () => (row()?.picks ? row() : null)
   const figure = (label: string, value: JSX.Element) => (
     <div>
       <dt>{label}</dt>
@@ -389,21 +473,35 @@ function LeaderSummary(props: { row: LeaderRow; page: LeaderPage }) {
     </div>
   )
   return (
-    <Panel title={props.page.period.label} actions={<Period page={props.page} />}>
+    <Panel
+      title={
+        props.page?.period.label ||
+        `BBG ${props.version === 'beta' ? betaLeaderDataVersionLabel : liveLeaderDataVersionLabel}`
+      }
+      actions={
+        <Show when={props.page?.completedMatchCount ? props.page : null}>{page => <Period page={page()} />}</Show>
+      }
+    >
       <dl class="cu-figures cu-leader-summary">
-        <Show when={props.row.tier !== undefined}>{figure(t('stats_tier'), <TierBadge tier={props.row.tier} />)}</Show>
+        <Show when={!row() || row()?.tier !== undefined}>
+          {figure(t('stats_tier'), <TierBadge tier={row()?.tier ?? null} />)}
+        </Show>
         {figure(
           t('win_rate'),
-          <RateCell
-            wins={props.row.wins}
-            games={props.row.picks}
-            expected={props.page.averageFirstPlaceRate}
-            delta={props.row.delta}
-          />,
+          <Show when={picks()} fallback="–">
+            {picked => (
+              <RateCell
+                wins={picked().wins}
+                games={picked().picks}
+                expected={props.page?.averageFirstPlaceRate}
+                delta={picked().delta}
+              />
+            )}
+          </Show>,
         )}
-        {figure(t('stats_pick_rate'), percent(props.row.pickRate))}
-        {figure(t('stats_ban_rate'), percent(props.row.banRate))}
-        {figure(t('games'), number(props.row.picks))}
+        {figure(t('stats_pick_rate'), percent(row()?.pickRate ?? null))}
+        {figure(t('stats_ban_rate'), percent(row()?.banRate ?? null))}
+        {figure(t('games'), number(picks()?.picks))}
       </dl>
     </Panel>
   )
@@ -427,12 +525,11 @@ function BestPlayers(props: { leaderId: string; detail: LeaderDetail }) {
   const expected = () => props.detail.players.some(row => row.aboveExpected != null)
   const ranked = createMemo(() => props.detail.players.map((row, index) => ({ ...row, rank: index + 1 })))
   const rows = createMemo(() => {
-    const key = sort() === 'expected' && !expected() ? 'rank' : sort()
-    if (key === 'rank') return ranked()
+    if (sort() === 'rank' || (sort() === 'expected' && !expected())) return ranked()
     const value = (row: LeaderDetail['players'][number]) =>
-      key === 'games'
+      sort() === 'games'
         ? row.games
-        : key === 'winRate'
+        : sort() === 'winRate'
           ? (winRate(row.wins, row.games) ?? 0)
           : (row.aboveExpected ?? -1000)
     return [...ranked()].sort((a, b) => value(b) - value(a) || a.rank - b.rank)

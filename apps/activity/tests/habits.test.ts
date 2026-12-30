@@ -14,8 +14,8 @@ import {
 import { recordedGame } from '../src/client/client/habit-store'
 
 const speed = 'GAMESPEED_ONLINE'
-const reference = (metric: string, turn: number | null, p50: number, n = 20, mode: 'squad' | 'duel' = 'squad') => ({
-  cohort: { leader: '*', mode, rankBand: null, speed, source: 'archive' as const },
+const reference = (metric: string, turn: number | null, p50: number, n = 20, leader = 'LEADER_SAMPLE') => ({
+  cohort: { leader, mode: 'squad' as const, rankBand: null, speed, source: 'archive' as const },
   metric,
   turn,
   n,
@@ -42,6 +42,11 @@ const data: BenchmarkData = {
     reference('mines', 50, 10),
     reference('mines', 60, 20),
     reference('library', null, 50, 9),
+    reference('university', null, 50, 20, '*'),
+    {
+      ...reference('feudalism', null, 42),
+      cohort: { leader: 'LEADER_SAMPLE', mode: 'team', rankBand: null, speed, source: 'civgg' },
+    },
   ],
 }
 const game = (index: number, values: OwnGame['values'], extra: Partial<OwnGame> = {}): OwnGame => ({
@@ -82,10 +87,15 @@ describe('habits', () => {
     ])
   })
 
-  test('judges each game against its own leader when there are enough games', () => {
+  test('judges team games only against the same leader', () => {
     const value: OwnGame['values'] = [['production', 50, 80]]
     expect(judgeGame(game(0, value, { leader: 'LEADER_FAST' }), data).marks.get('production:50')!.tone).toBe('bad')
-    expect(judgeGame(game(0, value), data).marks.get('production:50')!.tone).toBe('good')
+    expect(judgeGame(game(0, value), data).marks.size).toBe(0)
+    expect(judgeGame(game(0, [['university', null, 90]]), data).marks.size).toBe(0)
+    const feudalism: OwnGame['values'] = [['feudalism', null, 50]]
+    for (const mode of ['duo', 'squad'] as const)
+      expect(judgeGame(game(0, feudalism, { mode }), data).marks.get('feudalism')!.tone).toBe('bad')
+    expect(judgeGame(game(0, feudalism, { mode: 'duel' }), data).marks.size).toBe(0)
   })
 
   test('does not judge against fewer than ten games', () => {

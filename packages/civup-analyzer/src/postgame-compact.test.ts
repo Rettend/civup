@@ -230,6 +230,18 @@ function withPace(base = report()): CivupPostgameReport & { pace: CivupPaceSecti
   }
 }
 
+test('military strength stays out of the values that older servers check', () => {
+  const original = withPace()
+  original.players[0]!.turns.forEach(point => (point.values.militaryStrength = point.turn * 20))
+  original.teams = buildAnalysisTeams(original)
+  const compact = compactPostgameReport(original)
+  expect(compact.players[0]!.values).not.toHaveProperty('militaryStrength')
+  expect(reread(compact).players[0]!.turns.map(point => point.values.militaryStrength)).toEqual(TURNS.map(t => t * 20))
+  const broken = JSON.parse(JSON.stringify(compact))
+  broken.pace.players[0].strength = 'high'
+  expect(() => reread(broken)).toThrow()
+})
+
 test('the pace section survives the compact form and is checked', () => {
   const original = withPace()
   const compact = compactPostgameReport(original)

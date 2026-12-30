@@ -1,14 +1,17 @@
 import type { PlayerProfile, PublicMatch } from '../src/client/client/public-data'
 import type { RatingRow } from '../src/client/components/stats/Rank'
 import type { PublicGameAnalysis } from '@civup/session/game-archive'
+import type { JSX } from '@solidjs/web'
 import { createRouter } from '@solidjs/router'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
-import { describe, expect, test, vi } from 'vite-plus/test'
+import { beforeEach, describe, expect, test, vi } from 'vite-plus/test'
 import { CIVUP_ANALYSIS_METRICS } from '@civup/analyzer/postgame'
 import { redDeathLeaders } from '@civup/game'
 import { compactPublicGameAnalysis } from '@civup/session/game-archive'
 import { canonicalAnalysisView, viewSeries } from '../src/client/client/analysis-view'
+import { CompareChart } from '../src/client/client/CompareChart'
+import { keyEvents } from '../src/client/client/key-events'
 import { AnalysisExplorer } from '../src/client/client/MatchAnalysis'
 import { chooseLanguage } from '../src/client/client/preferences'
 import ProfilePage from '../src/client/client/ProfilePage'
@@ -18,8 +21,11 @@ import { playerLeaderHref } from '../src/client/client/statistics-links'
 import { boundAnalysis, chartSegments, samplePoints } from '../src/client/client/statistics-model'
 import { formatStatistic, StatisticsChart } from '../src/client/client/StatisticsChart'
 import { FilterBar } from '../src/client/components/stats/FilterBar'
+import { civHash } from '../src/client/components/stats/game-types'
 import { RankCard } from '../src/client/components/stats/Rank'
 import { Scoreboard } from '../src/client/components/stats/Scoreboard'
+import { comparisonView } from '../src/client/gallery/fixtures-game'
+import * as platform from '../src/client/platform/desktop-platform'
 
 const match = (): PublicMatch => ({
   id: 'sample-match',
@@ -339,34 +345,188 @@ test('a Champion shows as Champion, not as the Elite tier they hold', () => {
   expect(elite.container.querySelector('.i-ph\\:crown-simple-duotone')).not.toBeNull()
 })
 
-test('analysis selection changes exact values and keeps its player across categories without treating missing team values as zero', async () => {
-  chooseLanguage('en')
-  flush()
-  window.history.replaceState(null, '', '/analysis')
-  function Explorer() {
-    const [search, setSearch] = createSignal<Record<string, string | undefined>>({ analysis: 'research', turn: '2' })
-    return (
-      <AnalysisExplorer
-        view={canonicalAnalysisView(report(), match().participants)}
-        teamMode
-        search={search()}
-        update={patch => setSearch(previous => Object.assign({}, previous, patch))}
-      />
-    )
-  }
-  const Router = createRouter({ routes: [{ path: '/analysis', component: Explorer }] })
-  render(() => <Router />)
-  await chooseOption('Compare', 'Team totals')
-  expect(screen.getByRole('cell', { name: '—' })).toBeTruthy()
-  expect(screen.getByRole('cell', { name: 'Unavailable' })).toBeTruthy()
-  await chooseOption('Compare', 'Player 101')
-  expect(screen.getByRole('cell', { name: '12' })).toBeTruthy()
-  expect(screen.getByRole('cell', { name: 'Partial' })).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Military' }))
-  flush()
-  expect(screen.getByRole('combobox', { name: 'Compare' }).textContent).toContain('Player 101')
-})
+describe('Discord Activity analysis', () => {
+  beforeEach(() => {
+    const embedded = vi.spyOn(platform, 'isEmbedded').mockReturnValue(true)
+    return () => {
+      embedded.mockRestore()
+    }
+  })
 
+  test('analysis selection changes exact values and keeps its player across categories without treating missing team values as zero', async () => {
+    chooseLanguage('en')
+    flush()
+    window.history.replaceState(null, '', '/analysis')
+    function Explorer() {
+      const [search, setSearch] = createSignal<Record<string, string | undefined>>({ analysis: 'research', turn: '2' })
+      return (
+        <AnalysisExplorer
+          view={canonicalAnalysisView(report(), match().participants)}
+          teamMode
+          search={search()}
+          update={patch => setSearch(previous => Object.assign({}, previous, patch))}
+        />
+      )
+    }
+    const Router = createRouter({ routes: [{ path: '/analysis', component: Explorer }] })
+    render(() => <Router />)
+    await chooseOption('Compare', 'Team totals')
+    expect(screen.getByRole('cell', { name: '—' })).toBeTruthy()
+    expect(screen.getByRole('cell', { name: 'Unavailable' })).toBeTruthy()
+    await chooseOption('Compare', 'Player 101')
+    expect(screen.getByRole('cell', { name: '12' })).toBeTruthy()
+    expect(screen.getByRole('cell', { name: 'Partial' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Military' }))
+    flush()
+    expect(screen.getByRole('combobox', { name: 'Compare' }).textContent).toContain('Player 101')
+  })
+
+  test('changing analysis language relabels metrics, units and numbers without changing curves, and unavailable metrics are not choices', async () => {
+    chooseLanguage('en')
+    flush()
+    const source = report()
+    source.players[0]!.turns[1]!.values.science = 12.5
+    window.history.replaceState(null, '', '/analysis')
+    function Explorer() {
+      const [search, setSearch] = createSignal<Record<string, string | undefined>>({
+        analysis: 'research',
+        subject: '101',
+        turn: '2',
+      })
+      return (
+        <AnalysisExplorer
+          view={canonicalAnalysisView(source, match().participants)}
+          teamMode
+          search={search()}
+          update={patch => setSearch(previous => Object.assign({}, previous, patch))}
+        />
+      )
+    }
+    const Router = createRouter({ routes: [{ path: '/analysis', component: Explorer }] })
+    const view = render(() => <Router />)
+    const paths = () => [...view.container.querySelectorAll('svg path')].map(path => path.getAttribute('d'))
+    const original = paths()
+    try {
+      await chooseLanguage('de')
+      flush()
+      expect(screen.getByLabelText('Messwert').textContent).toContain('Wissenschaft der Städte')
+      expect(view.container.querySelector('figcaption')?.textContent).toContain('Wissenschaft/Runde')
+      expect(screen.getByRole('cell', { name: '12,5' })).toBeTruthy()
+      expect(paths()).toEqual(original)
+      expect(formatStatistic(1234.5)).toBe(new Intl.NumberFormat('de', { maximumFractionDigits: 1 }).format(1234.5))
+      await chooseLanguage('ja')
+      flush()
+      expect(screen.getByLabelText('項目').textContent).toContain('都市の科学力')
+      expect(view.container.querySelector('figcaption')?.textContent).toContain('科学力/ターン')
+      expect(paths()).toEqual(original)
+      fireEvent.click(screen.getByRole('button', { name: '軍事' }))
+      flush()
+      const metric = screen.getByRole('combobox', { name: '項目' })
+      vi.spyOn(metric, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 20, 200, 34))
+      fireEvent.click(metric)
+      flush()
+      await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(supportedMetrics('military').length))
+      expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual(
+        supportedMetrics('military').map(metricLabel),
+      )
+    } finally {
+      chooseLanguage('en')
+      flush()
+    }
+  })
+
+  test('military and economy summaries count damage, kills and gold in deals over the chosen turns, and say when a log is missing', () => {
+    chooseLanguage('en')
+    flush()
+    const source = report()
+    const [first, second] = source.players
+    for (const [index, point] of first!.turns.entries()) {
+      Object.assign(point.values, {
+        damageDealt: [10, 30, 70][index],
+        damageTaken: [0, 5, 5][index],
+        kills: [0, 1, 3][index],
+        unitsLost: 0,
+        citiesConquered: [0, 0, 1][index],
+        citiesLost: 0,
+        pillagedImprovements: 0,
+        pillagedBuildings: 0,
+        pillagedDistricts: 0,
+      })
+    }
+    for (const point of second!.turns) {
+      Object.assign(point.values, {
+        damageDealt: 0,
+        damageTaken: 40,
+        kills: 0,
+        unitsLost: 2,
+        citiesConquered: 0,
+        citiesLost: 1,
+        pillagedImprovements: 2,
+        pillagedBuildings: 1,
+        pillagedDistricts: 0,
+      })
+    }
+    source.goldTransfers = [
+      { turn: 1, fromPlayerId: '102', toPlayerId: '101', amount: 30, duration: 0 },
+      { turn: 2, fromPlayerId: '101', toPlayerId: '102', amount: 50, duration: 0 },
+      { turn: 4, fromPlayerId: '102', toPlayerId: '101', amount: 5, duration: 30 },
+    ]
+    const [search, setSearch] = createSignal<Record<string, string | undefined>>({
+      analysis: 'military',
+      turnFrom: '2',
+    })
+    const [shown, setShown] = createSignal(source)
+    window.history.replaceState(null, '', '/analysis')
+    const Router = createRouter({
+      routes: [
+        {
+          path: '/analysis',
+          component: () => (
+            <AnalysisExplorer
+              view={canonicalAnalysisView(shown(), match().participants)}
+              teamMode
+              search={search()}
+              update={patch => setSearch(previous => Object.assign({}, previous, patch))}
+            />
+          ),
+        },
+      ],
+    })
+    render(() => <Router />)
+    const cells = (table: string, player: string) =>
+      within(screen.getByRole('table', { name: table }))
+        .getAllByRole('row')
+        .find(row => row.textContent?.includes(player))!
+        .querySelectorAll('[role="cell"]')
+    const text = (list: NodeListOf<Element>) => [...list].slice(1).map(cell => cell.textContent)
+    // From turn 2, the totals before it are subtracted.
+    expect(text(cells('Damage', 'Player 101'))).toEqual(['60', '5'])
+    expect(text(cells('Units and cities', 'Player 101'))).toEqual(['3', '0', '1', '0', '0'])
+    expect(text(cells('Units and cities', 'Player 102'))).toEqual(['0', '0', '0', '0', '0'])
+
+    setSearch({ analysis: 'economy' })
+    flush()
+    expect(text(cells('Gold in deals', 'Player 101'))).toEqual(['50', '30', '0', '5'])
+    const pairs = within(screen.getByRole('table', { name: 'Gold sent between players' })).getAllByRole('row')
+    expect(pairs.map(row => [...row.querySelectorAll('[role="cell"]')].map(cell => cell.textContent))).toContainEqual([
+      expect.stringContaining('Player 102'),
+      expect.stringContaining('Player 101'),
+      '30',
+      '5 for 30 turns',
+    ])
+
+    const without = report()
+    setShown(without)
+    flush()
+    expect(screen.getByText("Gold sent between players wasn't recorded for this game.")).toBeTruthy()
+    setSearch({ analysis: 'military' })
+    flush()
+    expect(screen.getByText("Damage dealt and taken weren't recorded for this game.")).toBeTruthy()
+    expect(
+      screen.getByText("Units defeated, cities captured and pillaging weren't recorded for this game."),
+    ).toBeTruthy()
+  })
+})
 test('profile most-played factions preserve the selected history filters instead of opening an unsupported leader rank', async () => {
   chooseLanguage('en')
   flush()
@@ -414,144 +574,6 @@ test('profile most-played factions preserve the selected history filters instead
   })
 })
 
-test('changing analysis language relabels metrics, units and numbers without changing curves, and unavailable metrics are not choices', async () => {
-  chooseLanguage('en')
-  flush()
-  const source = report()
-  source.players[0]!.turns[1]!.values.science = 12.5
-  window.history.replaceState(null, '', '/analysis')
-  function Explorer() {
-    const [search, setSearch] = createSignal<Record<string, string | undefined>>({
-      analysis: 'research',
-      subject: '101',
-      turn: '2',
-    })
-    return (
-      <AnalysisExplorer
-        view={canonicalAnalysisView(source, match().participants)}
-        teamMode
-        search={search()}
-        update={patch => setSearch(previous => Object.assign({}, previous, patch))}
-      />
-    )
-  }
-  const Router = createRouter({ routes: [{ path: '/analysis', component: Explorer }] })
-  const view = render(() => <Router />)
-  const paths = () => [...view.container.querySelectorAll('svg path')].map(path => path.getAttribute('d'))
-  const original = paths()
-  try {
-    await chooseLanguage('de')
-    flush()
-    expect(screen.getByLabelText('Messwert').textContent).toContain('Wissenschaft der Städte')
-    expect(view.container.querySelector('figcaption')?.textContent).toContain('Wissenschaft/Runde')
-    expect(screen.getByRole('cell', { name: '12,5' })).toBeTruthy()
-    expect(paths()).toEqual(original)
-    expect(formatStatistic(1234.5)).toBe(new Intl.NumberFormat('de', { maximumFractionDigits: 1 }).format(1234.5))
-    await chooseLanguage('ja')
-    flush()
-    expect(screen.getByLabelText('項目').textContent).toContain('都市の科学力')
-    expect(view.container.querySelector('figcaption')?.textContent).toContain('科学力/ターン')
-    expect(paths()).toEqual(original)
-    fireEvent.click(screen.getByRole('button', { name: '軍事' }))
-    flush()
-    const metric = screen.getByRole('combobox', { name: '項目' })
-    vi.spyOn(metric, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 20, 200, 34))
-    fireEvent.click(metric)
-    flush()
-    await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(supportedMetrics('military').length))
-    expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual(
-      supportedMetrics('military').map(metricLabel),
-    )
-  } finally {
-    chooseLanguage('en')
-    flush()
-  }
-})
-
-test('military and economy summaries count damage, kills and gold in deals over the chosen turns, and say when a log is missing', () => {
-  chooseLanguage('en')
-  flush()
-  const source = report()
-  const [first, second] = source.players
-  for (const [index, point] of first!.turns.entries())
-    Object.assign(point.values, {
-      damageDealt: [10, 30, 70][index],
-      damageTaken: [0, 5, 5][index],
-      kills: [0, 1, 3][index],
-      unitsLost: 0,
-      citiesConquered: [0, 0, 1][index],
-      citiesLost: 0,
-      pillagedImprovements: 0,
-      pillagedBuildings: 0,
-      pillagedDistricts: 0,
-    })
-  for (const point of second!.turns)
-    Object.assign(point.values, {
-      damageDealt: 0,
-      damageTaken: 40,
-      kills: 0,
-      unitsLost: 2,
-      citiesConquered: 0,
-      citiesLost: 1,
-      pillagedImprovements: 2,
-      pillagedBuildings: 1,
-      pillagedDistricts: 0,
-    })
-  source.goldTransfers = [
-    { turn: 1, fromPlayerId: '102', toPlayerId: '101', amount: 30, duration: 0 },
-    { turn: 2, fromPlayerId: '101', toPlayerId: '102', amount: 50, duration: 0 },
-    { turn: 4, fromPlayerId: '102', toPlayerId: '101', amount: 5, duration: 30 },
-  ]
-  const [search, setSearch] = createSignal<Record<string, string | undefined>>({ analysis: 'military', turnFrom: '2' })
-  const [shown, setShown] = createSignal(source)
-  window.history.replaceState(null, '', '/analysis')
-  const Router = createRouter({
-    routes: [
-      {
-        path: '/analysis',
-        component: () => (
-          <AnalysisExplorer
-            view={canonicalAnalysisView(shown(), match().participants)}
-            teamMode
-            search={search()}
-            update={patch => setSearch(previous => Object.assign({}, previous, patch))}
-          />
-        ),
-      },
-    ],
-  })
-  render(() => <Router />)
-  const cells = (table: string, player: string) =>
-    within(screen.getByRole('table', { name: table }))
-      .getAllByRole('row')
-      .find(row => row.textContent?.includes(player))!
-      .querySelectorAll('[role="cell"]')
-  const text = (list: NodeListOf<Element>) => [...list].slice(1).map(cell => cell.textContent)
-  // From turn 2, the totals before it are subtracted.
-  expect(text(cells('Damage', 'Player 101'))).toEqual(['60', '5'])
-  expect(text(cells('Units and cities', 'Player 101'))).toEqual(['3', '0', '1', '0', '0'])
-  expect(text(cells('Units and cities', 'Player 102'))).toEqual(['0', '0', '0', '0', '0'])
-
-  setSearch({ analysis: 'economy' })
-  flush()
-  expect(text(cells('Gold in deals', 'Player 101'))).toEqual(['50', '30', '0', '5'])
-  const pairs = within(screen.getByRole('table', { name: 'Gold sent between players' })).getAllByRole('row')
-  expect(pairs.map(row => [...row.querySelectorAll('[role="cell"]')].map(cell => cell.textContent))).toContainEqual([
-    expect.stringContaining('Player 102'),
-    expect.stringContaining('Player 101'),
-    '30',
-    '5 for 30 turns',
-  ])
-
-  const without = report()
-  setShown(without)
-  flush()
-  expect(screen.getByText("Gold sent between players wasn't recorded for this game.")).toBeTruthy()
-  setSearch({ analysis: 'military' })
-  flush()
-  expect(screen.getByText("Damage dealt and taken weren't recorded for this game.")).toBeTruthy()
-  expect(screen.getByText("Units defeated, cities captured and pillaging weren't recorded for this game.")).toBeTruthy()
-})
 test('maximum-size synthetic chart preserves every event position and leaves missing values blank', () => {
   chooseLanguage('en')
   flush()
@@ -591,3 +613,217 @@ test('maximum-size synthetic chart preserves every event position and leaves mis
   )
   view.unmount()
 }, 30_000)
+
+/** Player names link to profiles, so the explorer needs a router. */
+function showExplorer(component: () => JSX.Element) {
+  window.history.replaceState(null, '', '/game')
+  const Router = createRouter({ routes: [{ path: '/game', component }] })
+  return render(() => <Router />)
+}
+
+test('the comparison ignores old filters, keeps all players, and offers only additional recorded metrics', async () => {
+  chooseLanguage('en')
+  flush()
+  const source = report()
+  for (const player of source.players) {
+    for (const point of player.turns)
+      Object.assign(point.values, { treasury: point.turn * 4, units: point.turn, kills: 0 })
+  }
+  const view = canonicalAnalysisView(source, match().participants)
+  const [search, setSearch] = createSignal<Record<string, string | undefined>>({
+    analysis: 'research',
+    turn: '1',
+    turnFrom: '2',
+    turnTo: '2',
+    subject: 'teams',
+    metric: 'science',
+    pacePlayer: '1',
+  })
+  const page = showExplorer(() => (
+    <AnalysisExplorer
+      view={view}
+      teamMode
+      search={search()}
+      update={patch => setSearch(previous => ({ ...previous, ...patch }))}
+    />
+  ))
+  const buttons = within(screen.getByRole('group', { name: 'Metric' })).getAllByRole('button')
+  expect(buttons.map(button => button.getAttribute('aria-label'))).toEqual(['Treasury', 'Units present'])
+  expect(page.container.querySelectorAll('g[data-series]')).toHaveLength(2)
+  expect(screen.queryByRole('slider')).toBeNull()
+  expect(screen.queryByRole('table')).toBeNull()
+  fireEvent.click(buttons[1]!)
+  flush()
+  expect(page.container.querySelector('figcaption')?.textContent).toBe('Units present')
+  expect(screen.getByRole('button', { name: 'Player 102' }).getAttribute('aria-pressed')).toBe('true')
+  const plot = page.container.querySelector<HTMLElement>('.pg-plot')!
+  fireEvent.focus(plot)
+  flush()
+  expect(screen.getByRole('status').textContent).toContain('Turn 4')
+  fireEvent.keyDown(plot, { key: 'ArrowLeft' })
+  flush()
+  expect(screen.getByRole('status').textContent).toContain('—')
+  fireEvent.click(buttons[0]!)
+  flush()
+  const paths = () => [...page.container.querySelectorAll('svg path')].map(path => path.getAttribute('d'))
+  const original = paths()
+  try {
+    await chooseLanguage('de')
+    flush()
+    expect(page.container.querySelector('figcaption')?.textContent).toBe('Goldvorrat')
+    expect(paths()).toEqual(original)
+    expect(formatStatistic(1234.5)).toBe(new Intl.NumberFormat('de', { maximumFractionDigits: 1 }).format(1234.5))
+  } finally {
+    await chooseLanguage('en')
+    flush()
+  }
+})
+
+test('coverage only reports actual gaps and unreadable saves, and keeps the empty report message', () => {
+  chooseLanguage('en')
+  flush()
+  const source = report()
+  const [coverage, update] = createSignal({ ...source.coverage, gaps: [] as typeof source.coverage.gaps })
+  const page = showExplorer(() => (
+    <AnalysisExplorer
+      view={canonicalAnalysisView({ ...source, coverage: coverage() }, match().participants)}
+      teamMode
+      search={{}}
+      update={() => {}}
+    />
+  ))
+  const notice = () => page.container.querySelector('.stats-analysis-coverage')
+  expect(notice()).toBeNull()
+  update(source.coverage)
+  flush()
+  expect(notice()?.textContent).toContain('1 recording gap')
+  expect(notice()?.textContent).not.toContain('unreadable')
+  update({ ...source.coverage, failedCaptures: 2 })
+  flush()
+  expect(notice()?.textContent).toContain('1 recording gap')
+  expect(notice()?.textContent).toContain('2 unreadable saves')
+  update({ ...source.coverage, gaps: [], failedCaptures: 1 })
+  flush()
+  expect(notice()?.textContent).not.toContain('recording gap')
+  expect(notice()?.textContent).toBe('1 unreadable save')
+  update({ ...source.coverage, state: 'unavailable' })
+  flush()
+  expect(screen.getByRole('status').textContent).toContain('No recorded values')
+})
+
+test('local players use readable leader names and the selected player’s named events', () => {
+  chooseLanguage('en')
+  flush()
+  const view = comparisonView()
+  expect(view.subjects[0]!.label).toBe('Ahiram')
+  expect(view.subjects[1]!.label).toBe('Mariner')
+  const [search, setSearch] = createSignal<Record<string, string | undefined>>({})
+  const page = showExplorer(() => <AnalysisExplorer view={view} teamMode search={search()} update={setSearch} />)
+  expect(page.container.textContent).not.toContain('LEADER_')
+  expect(screen.getByRole('button', { name: 'Ahiram' }).textContent).toBe('Ahiram')
+  const timeline = () => page.container.querySelector('.pg-events')?.textContent
+  expect(timeline()).toContain('Pyramids')
+  fireEvent.click(screen.getByRole('button', { name: 'Mariner' }))
+  flush()
+  expect(search().pacePlayer).toBe('1')
+  expect(page.container.querySelector('.pg-player-name')?.textContent).toBe('Mariner')
+  expect(page.container.querySelector('.pg-end[data-active]')?.textContent).toBe('Mariner')
+  expect(timeline()).toContain('Oracle')
+  expect(timeline()).not.toContain('Pyramids')
+})
+
+test('twelve players keep separate curves and breaks across 1500 turns', () => {
+  chooseLanguage('en')
+  flush()
+  const series = Array.from({ length: 12 }, (_entry, player) => ({
+    id: `synthetic-${player}`,
+    label: `Player ${player + 1}`,
+    points: Array.from({ length: 1500 }, (_, index) => ({
+      x: index + 1,
+      y: index === 749 ? null : (player + 1) * 100 + index,
+      status: index === 749 ? ('missing' as const) : ('observed' as const),
+    })),
+  }))
+  const view = render(() => <CompareChart title="Treasury" series={series} />)
+  flush()
+  const groups = [...view.container.querySelectorAll('svg g[data-series]')]
+  expect(groups).toHaveLength(series.length)
+  groups.forEach((group, index) => {
+    expect(group.querySelectorAll('path')).toHaveLength(chartSegments(series[index]!.points).length)
+  })
+  expect(view.container.querySelectorAll('.pg-end')).toHaveLength(12)
+  view.unmount()
+}, 30_000)
+
+test('whole-game summaries hide missing logs and ignore old turn filters', () => {
+  const game = comparisonView()
+  const page = showExplorer(() => (
+    <AnalysisExplorer view={game} teamMode search={{ turnFrom: '70' }} update={() => {}} />
+  ))
+  expect(within(screen.getByRole('table', { name: 'Gold in deals' })).getAllByText('90').length).toBeGreaterThan(0)
+  expect(screen.getByRole('table', { name: 'Damage' })).toBeTruthy()
+  page.unmount()
+  showExplorer(() => (
+    <AnalysisExplorer
+      view={canonicalAnalysisView(report(), match().participants)}
+      teamMode
+      search={{}}
+      update={() => {}}
+    />
+  ))
+  expect(screen.queryByRole('table')).toBeNull()
+})
+
+test('a solo recording needs no player picker or empty timeline', () => {
+  const view = canonicalAnalysisView(report(), match().participants.slice(0, 1))
+  view.events = []
+  const page = showExplorer(() => <AnalysisExplorer view={view} teamMode={false} search={{}} update={() => {}} />)
+  expect(page.container.querySelector('.pg-players')).toBeNull()
+  expect(page.container.querySelector('.pg-events')).toBeNull()
+})
+
+test('key events skip timings, unknown items and repeated assignments, and distinguish city losses', () => {
+  chooseLanguage('en')
+  flush()
+  const view = comparisonView()
+  const player = view.subjects[0]!
+  const other = view.subjects[1]!
+  const base = { subjectKey: player.key, previousTurn: 9, evidence: 'snapshot-difference' as const }
+  const assignment = {
+    ...base,
+    type: 'governorAssigned' as const,
+    details: { governorType: civHash('GOVERNOR_THE_EDUCATOR') },
+  }
+  const pace = view.pace!.players.find(entry => entry.slot === player.slot)!
+  pace.timings = { ...pace.timings, goldenAge1: 20, eraChange2: 45, tier2Government: 31 }
+  view.events = [
+    { ...assignment, turn: 19 },
+    { ...base, type: 'cityBuiltItemCompleted', turn: 11, details: { itemHash: -1 } },
+    { ...base, type: 'ageChanged', turn: 20, details: { currentHasGoldenAge: true } },
+    { ...base, type: 'ageChanged', turn: 45, details: { currentHasDarkAge: true } },
+    {
+      ...base,
+      type: 'governmentChanged',
+      turn: 31,
+      details: { currentGovernment: civHash('GOVERNMENT_MERCHANT_REPUBLIC') },
+    },
+    { ...assignment, turn: 10 },
+    {
+      ...base,
+      type: 'cityOwnerChanged',
+      turn: 50,
+      details: { previousOwner: other.slot!, name: 'LOC_CITY_NAME_ROME' },
+    },
+    {
+      ...base,
+      type: 'cityOwnerChanged',
+      subjectKey: other.key,
+      turn: 55,
+      details: { previousOwner: player.slot!, name: 'Rome' },
+    },
+    { ...base, type: 'cityOwnerChanged', turn: 60, details: {} },
+  ]
+  const events = keyEvents(view, player)
+  expect(events.map(item => item.turn)).toEqual([10, 50, 55])
+  expect(events.slice(1).map(item => item.label)).toEqual(['Captured Rome', 'Lost Rome'])
+})

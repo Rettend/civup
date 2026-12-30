@@ -206,9 +206,11 @@ test('Analyze runs once for that game and waits for it', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Analyze' }))
   flush()
   expect(native.invoke).toHaveBeenCalledWith('companion_analyze_game', { id: 'new' })
-  expect((screen.getByRole('button', { name: 'Analyzing…' }) as HTMLButtonElement).disabled).toBe(true)
+  const analyzing = screen.getByRole('button', { name: 'Analyze' }) as HTMLButtonElement
+  expect(analyzing.disabled).toBe(true)
+  expect(analyzing.getAttribute('aria-busy')).toBe('true')
   finish(review)
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Analyze' })).toBeTruthy())
+  await waitFor(() => expect(analyzing.disabled).toBe(false))
 })
 
 test('deleting asks first and stays open when the game is still being uploaded', async () => {

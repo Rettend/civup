@@ -248,6 +248,10 @@ impl super::upload::Transport for Lease {
     }
 }
 fn allowed(method: &reqwest::Method, path: &str) -> bool {
+    let path = match path.split_once("/analysis?ending=") {
+        Some((route, ending)) if valid_id(ending) => format!("{route}/analysis"),
+        _ => path.to_owned(),
+    };
     let p: Vec<_> = path.split('/').collect();
     if p.iter().skip(1).any(|v| !valid_id(v)) {
         return false;
@@ -284,10 +288,16 @@ mod tests {
             "/api/games/session-a/attempts/attempt-a/report"
         ));
         assert!(allowed(&reqwest::Method::GET, "/api/match/match-a/changes"));
+        assert!(allowed(
+            &reqwest::Method::POST,
+            "/api/games/session-a/attempts/attempt-a/analysis?ending=science-0-2"
+        ));
         for path in [
             "/api/match/match-a/report",
             "/api/games/session-a/attempts/attempt-a/report/extra",
             "/api/games/session-a/attempts/attempt-a/report?owner=other",
+            "/api/games/session-a/attempts/attempt-a/analysis?owner=other",
+            "/api/games/session-a/attempts/attempt-a/analysis?ending=science&owner=other",
         ] {
             assert!(!allowed(&reqwest::Method::POST, path));
         }

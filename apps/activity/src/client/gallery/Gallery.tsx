@@ -176,6 +176,7 @@ function GalleryIndex() {
         <h2>Lobbies and mini view</h2>
         <A href="/shell/lobbies">Lobbies</A>
         <A href="/shell/lobbies?state=empty">No lobbies</A>
+        <A href="/shell/inbox">Notifications</A>
         <A href="/shell/mini">All mini view states</A>
         <For each={MINI_FIXTURES}>{fixture => <A href={`/shell/mini/${fixture.id}`}>{fixture.name}</A>}</For>
         <h2>Scouting</h2>
@@ -200,6 +201,9 @@ function GalleryIndex() {
         <A href="/leaders">Leaders</A>
         <A href="/leaders/played">Leader details</A>
         <A href="/leaders?view=abilities">Leader abilities</A>
+        <A href="/leaders?state=loading">Leaders while loading</A>
+        <A href="/leaders/played?state=loading">Leader details while loading</A>
+        <A href="/leaders/played?state=error">Leader details failed</A>
         <A href="/players">Players</A>
         <A href="/p/p-ana/leaders/played">Player with one leader</A>
         <h2>Leaderboards</h2>

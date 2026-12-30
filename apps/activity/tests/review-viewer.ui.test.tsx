@@ -1,7 +1,7 @@
 import type { PublicMatch } from '../src/client/client/public-data'
 import type { PublicGameAnalysis } from '@civup/session/game-archive'
 import { createRouter } from '@solidjs/router'
-import { render, waitFor } from '@solidjs/testing-library'
+import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { flush } from 'solid-js'
 import { afterEach, expect, test, vi } from 'vite-plus/test'
 import { CIVUP_ANALYSIS_METRICS } from '@civup/analyzer/postgame'
@@ -9,6 +9,7 @@ import { getLeaders } from '@civup/game'
 import { compactPublicGameAnalysis } from '@civup/session/game-archive'
 import { MatchPageView } from '../src/client/client/MatchPage'
 import { chooseLanguage } from '../src/client/client/preferences'
+import { forgetPublicPages } from '../src/client/client/public-data'
 
 const signedIn = vi.hoisted(() => ({ playerId: '' }))
 vi.mock('../src/client/client/account', async importOriginal => ({
@@ -104,7 +105,7 @@ function open(viewer: string, search = '', analysis = report) {
 async function reviewed(viewer: string, search = '') {
   const view = open(viewer, search)
   const picker = await waitFor(() => {
-    const found = view.container.querySelector('.pg-bar [role="combobox"]')
+    const found = view.container.querySelector('.pg-players [aria-pressed="true"]')
     expect(found?.textContent).toContain('Player')
     return found!
   })
@@ -112,6 +113,7 @@ async function reviewed(viewer: string, search = '') {
 }
 
 afterEach(() => {
+  forgetPublicPages()
   vi.unstubAllGlobals()
 })
 
@@ -143,4 +145,15 @@ test('someone who did not play sees the first player, as before', async () => {
 
 test('a player named in the address wins over the viewer', async () => {
   expect(await reviewed('102', '?pacePlayer=0')).toContain('Player 101')
+})
+
+test('the match shares one player picker across the review and statistics panels', async () => {
+  const { container } = open('102')
+  await waitFor(() => expect(container.querySelector('.pg-end[data-active]')?.textContent).toBe('Player 102'))
+  expect(container.querySelectorAll('.pg-players')).toHaveLength(1)
+  fireEvent.click(container.querySelector('.pg-players button')!)
+  await waitFor(() => {
+    expect(container.querySelector('.pg-end[data-active]')?.textContent).toBe('Player 101')
+    expect(container.querySelector('.pg-player-result')?.textContent).toContain('Player 101Victory')
+  })
 })

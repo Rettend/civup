@@ -3,7 +3,7 @@ import type { CivupPostgameOptions } from '../postgame-report.ts'
 import type { CivupPostgameReport } from '../postgame-types.ts'
 import type { PaceSeries } from './findings.ts'
 import type { SavePaceTurn } from './saves.ts'
-import type { CivupPaceSection } from './section.ts'
+import type { CivupPaceDistrict, CivupPaceSection } from './section.ts'
 import { localStartsAllowed, newestSaveTime } from '../local-saves.ts'
 import { compactPostgameReport } from '../postgame-compact.ts'
 import { analyzePostgameReportBytes, zipGameLogs } from '../postgame-report.ts'
@@ -11,6 +11,7 @@ import { summarizeParticipants } from '../postgame-summary.ts'
 import { startFacts } from '../start-facts.ts'
 import { hasOpeningSave } from '../start-types.ts'
 import { inferPaceMode } from './benchmarks.ts'
+import { createDistrictTracker } from './districts.ts'
 import { playerSeries } from './findings.ts'
 import { parsePace } from './parser.ts'
 import { saveMetrics, savePaceTurn } from './saves.ts'
@@ -19,11 +20,13 @@ function collectInputs(source: string, bytes: Uint8Array, options: CivupPostgame
   const gameLogs =
     options.gameLogs === undefined && !/\.(json|Civ6Save)$/i.test(source) ? zipGameLogs(bytes) : options.gameLogs
   const saves = new Map<number, SavePaceTurn[]>()
+  const districts = createDistrictTracker()
   const report = analyzePostgameReportBytes(source, bytes, {
     ...options,
     gameLogs,
     onSnapshot(snapshot, previous, turn) {
-      for (const [slot, row] of savePaceTurn(snapshot, previous, turn)) {
+      districts.add(snapshot, previous, turn)
+      for (const [slot, row] of savePaceTurn(snapshot, previous, turn, districts)) {
         const rows = saves.get(slot) ?? []
         rows.push(row)
         saves.set(slot, rows)
@@ -42,6 +45,7 @@ function collectInputs(source: string, bytes: Uint8Array, options: CivupPostgame
         team,
         isHuman,
         saves: saves.get(slot) ?? [],
+        districts: districts.get(slot),
         points: p.turns.map(({ turn, values }) => ({ turn, ...saveMetrics(values) })),
       }
     })
@@ -138,12 +142,13 @@ export function paceSection(
     team: number | null
     isHuman: boolean | null
     series: PaceSeries
+    districts?: CivupPaceDistrict[]
   }[],
 ): CivupPaceSection {
   return {
     speed,
     mode: inferPaceMode(players.map(player => player.team)),
-    players: players.map(({ slot, leader, isHuman, series }) => ({
+    players: players.map(({ slot, leader, isHuman, series, districts }) => ({
       slot,
       leader,
       isHuman,
@@ -157,6 +162,7 @@ export function paceSection(
         productionSource: row.productionSource,
       })),
       timings: { ...series.timings },
+      ...(districts && { districts }),
     })),
   }
 }

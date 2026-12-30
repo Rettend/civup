@@ -2,7 +2,7 @@ import type { PublicRead } from './public-data'
 import type { PublicLadder, PublicLeaderboardPage, PublicLeaderboardRow } from '@civup/session/public-statistics'
 import { useParams, useSearchParams } from '@solidjs/router'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
-import { InfoTip, Panel, RecordText, SkeletonRows, WinRateBar } from '../components/stats/Figures'
+import { InfoTip, Panel, RecordText, Skeleton, SkeletonRows, WinRateBar } from '../components/stats/Figures'
 import { timeAgo } from '../components/stats/format'
 import { LeaderPortrait, PlayerName } from '../components/stats/Identity'
 import { RankEmblem } from '../components/stats/Rank'
@@ -12,7 +12,7 @@ import { Dropdown } from '../components/ui/Dropdown'
 import { account } from './account'
 import { t } from './i18n'
 import { A } from './Link'
-import { readPublic, searchValue, statisticsQuery } from './public-data'
+import { createPublicRead, readPublic, searchValue, statisticsQuery } from './public-data'
 import { playerLeaderHref } from './statistics-links'
 import { formatPercent, formatStatistic } from './StatisticsChart'
 import '../components/stats/stats.css'
@@ -42,36 +42,18 @@ const [latestSeason, setLatestSeason] = createSignal<number | null>(null)
 /** Whether each season read so far, by its selection value, has an Overall leaderboard. */
 const [overallSeasons, setOverallSeasons] = createSignal<Record<string, boolean>>({})
 
-/** Loads one path at a time; a newer path aborts the older read. */
-function createLeaderboardRead(read: LeaderboardReader, path: () => string | null, refresh: () => unknown = () => 0) {
-  const [state, setState] = createSignal<PublicRead<PublicLeaderboardPage>>({ status: 'loading' })
-  createEffect(
-    () => ({ path: path(), refresh: refresh() }),
-    ({ path: value }) => {
-      if (value === null) {
-        setState({ status: 'idle' })
-        return
-      }
-      const controller = new AbortController()
-      setState({ status: 'loading' })
-      void read(value, controller.signal).then(result => {
-        if (controller.signal.aborted) return
-        if (
-          result.status === 'ready' &&
-          result.data.season.selection === 'current' &&
-          result.data.season.number != null
-        )
-          setLatestSeason(result.data.season.number)
-        if (result.status === 'ready' && result.data.overallLeaderboard !== undefined) {
-          const key = String(result.data.season.selection)
-          if (overallSeasons()[key] !== result.data.overallLeaderboard)
-            setOverallSeasons(known => ({ ...known, [key]: result.data.overallLeaderboard! }))
-        }
-        setState(result)
-      })
-      return () => controller.abort()
-    },
-  )
+/** Keep the season and mode that belong to the visible standings until their replacement arrives. */
+function createLeaderboardRead(read: LeaderboardReader, path: () => string | null, refresh?: () => unknown) {
+  const state = createPublicRead<PublicLeaderboardPage>(path, undefined, refresh, read)
+  createEffect(state, result => {
+    if (result.status !== 'ready') return
+    const { season, overallLeaderboard } = result.data
+    if (season.selection === 'current' && season.number != null) setLatestSeason(season.number)
+    if (overallLeaderboard !== undefined) {
+      const key = String(season.selection)
+      setOverallSeasons(known => (known[key] === overallLeaderboard ? known : { ...known, [key]: overallLeaderboard }))
+    }
+  })
   return state
 }
 
@@ -190,7 +172,7 @@ export function LeaderboardsView(props: LeaderboardsViewProps) {
               <A
                 class="cu-tab"
                 href={`/leaderboards/${mode}${props.season === 'current' ? '' : `?season=${props.season}`}`}
-                aria-current={props.mode === mode ? 'page' : undefined}
+                aria-current={(data()?.mode ?? props.mode) === mode ? 'page' : undefined}
               >
                 {ladderName(mode)}
               </A>
@@ -221,12 +203,14 @@ export function LeaderboardsView(props: LeaderboardsViewProps) {
             when={props.page.status === 'loading' || props.page.status === 'idle'}
             fallback={<LeaderboardProblem page={props.page} onRetry={props.onRetry} />}
           >
-            <Panel flush>
+            <Panel title={<Skeleton width="110px" height={16} />} flush>
               <div class="cu-ladder-dist" aria-hidden="true">
-                <span class="cu-skeleton" style={{ height: '10px', width: '100%' }} />
+                <Skeleton height={10} />
+                <Skeleton width="60%" height={17} />
               </div>
               <div class="cu-ladder-skeleton">
-                <SkeletonRows count={12} height={34} />
+                <Skeleton width="60%" height={22} />
+                <SkeletonRows count={16} height={34} />
               </div>
             </Panel>
           </Show>

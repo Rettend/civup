@@ -71,8 +71,8 @@ test('external slot projection preserves sparse slot references and missing team
   expect(view.subjects.every(subject => !Object.hasOwn(subject, 'player'))).toBe(true)
   expect(view.events[0]!.subjectKey).toBe('slot:4')
   expect(JSON.stringify(view)).not.toContain('playerId')
-  expect(viewSeries(view, 'science', 'teams', 'Team')[0]!.points.map(point => [point.x, point.y])).toEqual([
-    [1, 15],
+  expect(viewSeries(view, 'science')[1]!.points.map(point => [point.x, point.y])).toEqual([
+    [1, 5],
     [2, null],
     [3, null],
   ])
@@ -118,7 +118,7 @@ test('chart domains handle 64 sparse external slots over 1500 nonconsecutive tur
   }))
   source.events = []
   const view = externalAnalysisView(source, metadata.gameId, slot => `Slot ${slot}`)!
-  const series = viewSeries(view, 'science', 'all', 'Team')
+  const series = viewSeries(view, 'science')
   expect(series).toHaveLength(64)
   expect(series.reduce((count, row) => count + row.points.length, 0)).toBe(191936)
   expect(series[0]!.points[1]!.y).toBeNull()
@@ -163,7 +163,7 @@ test('completed external analysis renders unverified slot labels without profile
   window.history.replaceState(null, '', `/games/${metadata.gameId}?analysis=timeline&subject=slot%3A4`)
   const Router = createRouter({ routes: [{ path: '/games/:gameId', component: ExternalGamePage }] })
   const view = render(() => <Router />)
-  await waitFor(() => expect(screen.getByRole('combobox', { name: 'Compare' }).textContent).toBe('Player 5'))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Player 5' })).toBeTruthy())
   expect(screen.getByRole('heading', { name: 'Uploaded game' })).toBeTruthy()
   expect(view.container.querySelectorAll('a[href^="/p/"], a[href^="/match/"]')).toHaveLength(0)
   expect(screen.queryByRole('columnheader', { name: 'RP' })).toBeNull()

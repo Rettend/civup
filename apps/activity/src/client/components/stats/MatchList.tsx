@@ -61,7 +61,9 @@ export function MatchList(props: {
             </div>
           }
         >
-          <SkeletonRows count={Math.min(props.limit ?? 5, 5)} height={88} />
+          <div class="cu-match-list">
+            <SkeletonRows count={Math.min(props.limit ?? 6, 6)} height={84} />
+          </div>
         </Show>
       }
     >
@@ -74,8 +76,13 @@ export function MatchList(props: {
             <Show when={props.feed.moreFailed()}>
               <p role="alert">{t('stats_matches_failed')}</p>
             </Show>
-            <Button variant="secondary" disabled={props.feed.loadingMore()} onClick={() => props.feed.more()}>
-              {t(props.feed.loadingMore() ? 'loading' : 'stats_show_more')}
+            <Button
+              variant="secondary"
+              disabled={props.feed.loadingMore()}
+              aria-busy={props.feed.loadingMore() ? 'true' : undefined}
+              onClick={() => props.feed.more()}
+            >
+              {t('stats_show_more')}
             </Button>
           </div>
         </Show>

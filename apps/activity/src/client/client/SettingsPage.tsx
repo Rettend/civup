@@ -4,6 +4,7 @@ import { useParams } from '@solidjs/router'
 import { invoke } from '@tauri-apps/api/core'
 import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch } from 'solid-js'
 import { ModCheckPanel } from '../components/mod-check/ModCheck'
+import { SkeletonRows } from '../components/stats/Figures'
 import { Button } from '../components/ui/Button'
 import { Dialog } from '../components/ui/Dialog'
 import { Dropdown } from '../components/ui/Dropdown'
@@ -38,14 +39,15 @@ const languageNames = {
 }
 
 function StartupSetting() {
-  const [enabled, setEnabled] = createSignal<boolean | null>(null)
+  const [enabled, setEnabled] = createSignal<boolean | null>()
   const [saving, setSaving] = createSignal(false)
   const [failed, setFailed] = createSignal(false)
   onSettled(() => {
     if (!isDesktop()) return
-    void invoke<boolean>('start_with_windows').then(setEnabled, error =>
-      console.error('Could not read Windows startup setting', error),
-    )
+    void invoke<boolean>('start_with_windows').then(setEnabled, error => {
+      console.error('Could not read Windows startup setting', error)
+      setEnabled(null)
+    })
   })
   const change = async (value: boolean) => {
     const previous = enabled()
@@ -63,7 +65,14 @@ function StartupSetting() {
     }
   }
   return (
-    <Show when={typeof enabled() === 'boolean'}>
+    <Show
+      when={typeof enabled() === 'boolean'}
+      fallback={
+        <Show when={isDesktop() && enabled() === undefined}>
+          <SkeletonRows count={1} height={38} />
+        </Show>
+      }
+    >
       <Toggle
         label={t('start_with_windows')}
         checked={enabled() === true}
@@ -112,7 +121,10 @@ export default function SettingsPage() {
         ]
       : []),
   ])
-  const active = () => sections().find(section => section.id === params.section)?.id ?? 'appearance'
+  const active = () =>
+    isDesktop() && params.section === 'updates' && updater() === null
+      ? 'updates'
+      : (sections().find(section => section.id === params.section)?.id ?? 'appearance')
   const [ai, setAi] = createSignal<AiToolsState>({ on: false, running: false, port: 0, error: null, apps: [] })
   const [confirm, setConfirm] = createSignal(false)
   const [actionFailed, setActionFailed] = createSignal(false)
@@ -242,7 +254,7 @@ export default function SettingsPage() {
                   />
                   <For each={ai().on ? ai().apps : ai().apps.filter(app => app.leftover)}>
                     {app => (
-                      <div class="client-setting-row min-h-5.5 !border-b-0 !py-0 text-xs font-medium">
+                      <div class="client-setting-row text-xs font-medium min-h-5.5 !py-0 !border-b-0">
                         <span class="text-fg-muted">{app.name}</span>
                         <span>
                           {t(

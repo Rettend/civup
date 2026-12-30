@@ -6,7 +6,7 @@ import { For, Show } from 'solid-js'
 import { GAME_MODE_CHOICES } from '@civup/game'
 import { LeaderGuideButton } from '../components/leader-guide'
 import { Banner } from '../components/stats/Banner'
-import { InfoTip, Panel } from '../components/stats/Figures'
+import { InfoTip, Panel, Skeleton, SkeletonRows } from '../components/stats/Figures'
 import { FilterBar } from '../components/stats/FilterBar'
 import { PlayerName } from '../components/stats/Identity'
 import { MatchList } from '../components/stats/MatchList'
@@ -43,7 +43,34 @@ export function PlayerLeaderView(props: {
   const data = () => (props.state.status === 'ready' ? props.state.data : null)
   return (
     <div class="cu-page stats-page">
-      <ReadState state={props.state}>
+      <ReadState
+        state={props.state}
+        loading={
+          <>
+            <Banner busy>
+              <div class="cu-page-title">
+                <Skeleton width="120px" height={32} />
+                <Skeleton width="240px" height={39} />
+                <Skeleton width="140px" height={18} />
+                <Skeleton width="110px" height={32} />
+              </div>
+            </Banner>
+            <FilterBar more />
+            <div class="cu-leader-figures">
+              <For each={[0, 1, 2]}>
+                {() => (
+                  <Panel title={<Skeleton width="100px" height={16} />}>
+                    <Skeleton height={84} />
+                  </Panel>
+                )}
+              </For>
+            </div>
+            <Panel title={<Skeleton width="120px" height={16} />}>
+              <SkeletonRows count={4} height={84} />
+            </Panel>
+          </>
+        }
+      >
         <Show when={data()}>
           {value => {
             const contribution = (amount: number | null) => (value().ratingContribution.ready ? number(amount) : '-')

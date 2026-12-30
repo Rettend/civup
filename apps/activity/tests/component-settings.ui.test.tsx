@@ -251,6 +251,24 @@ test.each(['current', 'older_release'] as const)(
   },
 )
 
+test('a configured game folder does not flash a request to choose one during inspection', async () => {
+  native.setFolder('C:/Games/Example')
+  flush()
+  let finish!: () => void
+  native.check.mockImplementationOnce(
+    () =>
+      new Promise(resolve => {
+        finish = () => resolve({ installation: selected })
+      }),
+  )
+  render(() => <ComponentSettings />)
+  await waitFor(() => expect(native.check).toHaveBeenCalledOnce())
+  expect(screen.queryByText('Find Civ or choose its installation folder.')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Find game' })).toBeNull()
+  finish()
+  await screen.findByText('C:/Games/Example')
+})
+
 test('game updates with the same folder inspect it only once', async () => {
   native.setFolder('C:/Games/Example')
   flush()

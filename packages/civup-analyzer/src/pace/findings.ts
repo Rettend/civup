@@ -28,6 +28,7 @@ export function playerSeries(
       founded += save.citiesFounded ?? 0
       if (founded >= 2) timings.secondCity ??= save.turn
       if (founded >= 3) timings.thirdCity ??= save.turn
+      if (founded >= 4) timings.fourthCity ??= save.turn
     }
     for (const id of save.milestones) {
       if (id === 'eraChange' || id === 'goldenAge') {

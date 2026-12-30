@@ -602,6 +602,7 @@ fn main() {
             companion::ai::settings::ai_tools_copy_setup,
             companion::companion_state,
             companion::analysis::companion_analysis,
+            companion::analysis::companion_match_recording,
             companion::analysis::companion_save_requests,
             companion::analysis::companion_send_save,
             companion::companion_preferences,

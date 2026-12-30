@@ -170,10 +170,14 @@ export function LobbyCardSkeleton() {
         <span class={cn(statusClass, 'cu-skeleton w-24')}>&nbsp;</span>
         <span class={cn(modeClass, 'cu-skeleton w-10')}>&nbsp;</span>
       </div>
-      <div class="lobby-seats">
-        <span class="lobby-seat-group">
-          <For each={[0, 1, 2, 3]}>{() => <Skeleton width="28px" height={28} round />}</For>
-        </span>
+      <div class="lobby-seats" data-stacked>
+        <For each={[0, 1]}>
+          {() => (
+            <span class="lobby-seat-group">
+              <For each={[0, 1, 2, 3]}>{() => <Skeleton width="28px" height={28} round />}</For>
+            </span>
+          )}
+        </For>
       </div>
       <div class="mt-auto flex gap-3 items-center justify-between">
         <span class="cu-skeleton text-xs w-20">&nbsp;</span>

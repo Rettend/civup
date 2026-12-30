@@ -18,7 +18,7 @@ import { leaderIdForType, leaderNameForType, leaderTypeForId, paceLeader } from 
 import { ALL_LEADERS, cohortSeries, MIN_COHORT, pickCohort, pointAt } from '../../client/pace/benchmarks'
 import { CARD_METRICS, PACE_METRICS, PaceCohort } from '../../client/pace/PaceCard'
 import { formatPercent, formatStatistic } from '../../client/StatisticsChart'
-import { Skeleton } from '../stats/Figures'
+import { Panel, Skeleton } from '../stats/Figures'
 import { LeaderPortrait } from '../stats/Identity'
 import { BandChart, ChoiceTile, CivIcon, CohortChip, DeltaChip, PhaseStrength, RefBar, TurnTimeline } from '../viz'
 import {
@@ -104,6 +104,8 @@ export function LeaderGuidePanel(
     onSelect?: (leaderId: string) => void
     /** Leave out the name and win rate where the page already shows them. */
     header?: boolean
+    /** False leaves an empty panel out instead of saying there are no games. */
+    noGames?: boolean
   } & LeaderGuideOverrides,
 ) {
   const [chosen, setChosen] = createSignal<string | null>(null)
@@ -183,7 +185,7 @@ export function LeaderGuidePanel(
   }
   const scopeMode = () => (leaderStatsScope(props.mode) === 'all' ? null : props.mode)
 
-  return (
+  const content = () => (
     <section class="leader-guide" aria-label={t('leader_guide')}>
       <Show when={props.leaders.length > 1}>
         <div class="leader-guide-people" role="group" aria-label={t('leaders')}>
@@ -250,6 +252,13 @@ export function LeaderGuidePanel(
         )}
       </Show>
     </section>
+  )
+  return (
+    <Show when={props.header === false} fallback={content()}>
+      <Show when={!empty() || props.noGames !== false}>
+        <Panel title={t('leader_guide')}>{content()}</Panel>
+      </Show>
+    </Show>
   )
 }
 

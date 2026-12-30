@@ -1,9 +1,11 @@
 import type { CivReplayTurnSnapshot } from '../civreplay/snapshot.ts'
+import type { createDistrictTracker } from './districts.ts'
 import type { PaceMetric } from './types.ts'
 import { civHash } from '../civ-hash.ts'
 import { createCivReplayCityAttributionContext, inferTileOwningCity } from '../civreplay/city-attribution.ts'
+import { DISTRICT_TIMINGS, districtFamily } from './districts.ts'
 
-const campus = new Set(['DISTRICT_CAMPUS', 'DISTRICT_SEOWON', 'DISTRICT_OBSERVATORY'].map(name => civHash(name)))
+const notDistricts = new Set(['DISTRICT_CITY_CENTER', 'DISTRICT_WONDER'].map(name => civHash(name)))
 const governments = new Set(['MONARCHY', 'THEOCRACY', 'MERCHANT_REPUBLIC'].map(name => civHash(`GOVERNMENT_${name}`)))
 const features = new Set(['FOREST', 'JUNGLE', 'MARSH'].map(name => civHash(`FEATURE_${name}`)))
 const mine = civHash('IMPROVEMENT_MINE')
@@ -47,14 +49,20 @@ export interface SavePaceTurn {
   citiesFounded?: number
 }
 
-export function savePaceTurn(snapshot: CivReplayTurnSnapshot, previous: CivReplayTurnSnapshot | null, turn: number) {
+export function savePaceTurn(
+  snapshot: CivReplayTurnSnapshot,
+  previous: CivReplayTurnSnapshot | null,
+  turn: number,
+  tracker?: Pick<ReturnType<typeof createDistrictTracker>, 'captured'>,
+) {
   const result = new Map<number, SavePaceTurn>()
   const before = previous?.turnFromName === turn - 1 ? previous : null
   for (const { slot } of snapshot.observedPlayers ?? []) {
     const player = snapshot.players.players.find(p => p.id === slot)
     if (!player) continue
     const old = before?.players.players.find(p => p.id === slot)
-    const districts = player.districts.filter(d => d.built && d.type !== civHash('DISTRICT_CITY_CENTER'))
+    const districts = player.districts.filter(d => d.built && !notDistricts.has(d.type) && !tracker?.captured(slot, d))
+    const families = new Set(districts.map(d => districtFamily(d.type)))
     const hasBuilding = (name: string) =>
       player.cities.some(city =>
         city.builtItems.some(item => item.hash === civHash(`BUILDING_${name}`) && item.value !== 0xffff),
@@ -75,12 +83,12 @@ export function savePaceTurn(snapshot: CivReplayTurnSnapshot, previous: CivRepla
       firstBuilder: !!buildersBuilt || player.units.some(u => u.type === builder),
       firstHut: hutRewards.length > 0,
       firstDistrict: districts.length > 0,
-      campus: districts.some(d => campus.has(d.type)),
+      ...Object.fromEntries(Object.entries(DISTRICT_TIMINGS).map(([id, family]) => [id, families.has(family)])),
       library: hasBuilding('LIBRARY'),
       university: hasBuilding('UNIVERSITY') || hasBuilding('MADRASA'),
       currency: hasTech('CURRENCY'),
+      feudalism: player.civics?.found.some(c => c.hash === civHash('CIVIC_FEUDALISM') && c.value),
       tier2Government: governments.has(player.government ?? -1),
-      governmentPlaza: districts.some(d => d.type === civHash('DISTRICT_GOVERNMENT')),
       industrialization: hasTech('INDUSTRIALIZATION'),
       eraChange,
       goldenAge: player.era?.hasGoldenAge && (eraChange || old?.era?.hasGoldenAge === false),

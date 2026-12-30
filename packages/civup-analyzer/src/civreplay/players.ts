@@ -50,6 +50,8 @@ export interface CivReplayPlayerSnapshot {
   governors: CivReplayGovernorSnapshot[]
   improvements: CivReplayImprovementSnapshot[]
   influenceTokensReceived?: number[]
+  /** The combat strength of every unit type this player can have. */
+  unitDefinitions?: CivReplayUnitDefinition[]
   tradeRouteCount: number
   tradeRoutes: CivReplayTradeRouteSnapshot[]
   districtCount: number
@@ -106,6 +108,12 @@ export interface CivReplayDistrictSnapshot {
   cost: number
   built: number
   pillage: number
+}
+
+export interface CivReplayUnitDefinition {
+  type: number
+  hp: number
+  attack: number
 }
 
 export interface CivReplayUnitSnapshot {
@@ -197,6 +205,7 @@ interface CivReplayPostCitySnapshot {
   governors: CivReplayGovernorSnapshot[]
   improvements: CivReplayImprovementSnapshot[]
   influenceTokensReceived: number[]
+  unitDefinitions: CivReplayUnitDefinition[]
   districtCount: number
 }
 
@@ -205,6 +214,7 @@ interface CivReplayPostYieldSnapshot {
   governors: CivReplayGovernorSnapshot[]
   improvements: CivReplayImprovementSnapshot[]
   influenceTokensReceived: number[]
+  unitDefinitions: CivReplayUnitDefinition[]
   maintenance: number | null
 }
 
@@ -318,6 +328,7 @@ function parsePlayerCityBlock(reader: CivReplayStateReader): CivReplayPlayerSnap
     governors: postCity.governors,
     improvements: postCity.improvements,
     influenceTokensReceived: postCity.influenceTokensReceived,
+    unitDefinitions: postCity.unitDefinitions,
     tradeRouteCount: 0,
     tradeRoutes: [],
     districtCount: postCity.districtCount,
@@ -872,6 +883,7 @@ function parsePlayerPostCityProgression(
     governors: postYield.governors,
     improvements: postYield.improvements,
     influenceTokensReceived: postYield.influenceTokensReceived,
+    unitDefinitions: postYield.unitDefinitions,
     districtCount,
   }
 }
@@ -1245,6 +1257,7 @@ function parsePostTechCityYields(
     governors,
     improvements: postYield.improvements,
     influenceTokensReceived,
+    unitDefinitions: postYield.unitDefinitions,
     maintenance: postYield.maintenance,
   }
 }
@@ -1670,7 +1683,7 @@ function parsePostYieldProgressionTail(
   reader: CivReplayStateReader,
   civics: CivReplayProgressionSnapshot,
   techs: CivReplayProgressionSnapshot,
-): { improvements: CivReplayImprovementSnapshot[]; maintenance: number | null } {
+): Pick<CivReplayPostYieldSnapshot, 'improvements' | 'unitDefinitions' | 'maintenance'> {
   reader.skip(4)
   skipFixedArray(reader, 4)
   reader.skip(8)
@@ -1842,14 +1855,15 @@ function parsePostYieldProgressionTail(
   reader.skip(8)
 
   count = reader.readU32()
+  const unitDefinitions: CivReplayUnitDefinition[] = []
   for (let index = 0; index < count; index += 1) {
     expectU32(reader, 0x04, 'unit info marker')
-    reader.skip(4)
-    reader.skip(4)
+    const type = reader.readU32()
+    const hp = reader.readU32()
     reader.skip(7)
     reader.skip(4)
     reader.skip(4)
-    reader.skip(4)
+    unitDefinitions.push({ type, hp, attack: reader.readU32() })
     reader.skip(4)
     reader.skip(4)
     reader.skip(280)
@@ -1900,7 +1914,7 @@ function parsePostYieldProgressionTail(
   techs.turnTo = readTechTurnTo(reader)
   reader.skip(1)
 
-  return { improvements, maintenance }
+  return { improvements, unitDefinitions, maintenance }
 }
 
 function parseImprovement(reader: CivReplayStateReader): CivReplayImprovementSnapshot {

@@ -119,7 +119,7 @@ test('a stale draft init cannot render another match or auto-start it on a new s
       lobbyMode="teamers"
     />
   ))
-  expect(screen.getByText('Joining the draft…')).toBeTruthy()
+  expect(screen.getByRole('status', { name: 'Joining the draft…' })).toBeTruthy()
   expect(screen.queryByText('Host Player')).toBeNull()
   expect(storeSpies.sendStart).not.toHaveBeenCalled()
 })

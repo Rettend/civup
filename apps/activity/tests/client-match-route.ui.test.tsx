@@ -311,7 +311,7 @@ test('a permitted host opens one correction form from the match menu and closing
   }
   mocks.history = [initialReport(null)]
   mocks.post.mockResolvedValue({ ok: true, acceptedAt: 3, appliedAt: 4 })
-  window.history.replaceState({}, '', '/match/persisted-completed')
+  window.history.replaceState({}, '', '/match/not-opened-before')
   const user = userEvent.setup()
   render(() => <App />)
   const correct = async () => {

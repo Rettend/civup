@@ -479,10 +479,19 @@ test('a correction in a combined season refreshes every mode leaderboard, not on
       ratingPolicy: 'shared-v1',
     })
     await f.db.update(matches).set({ seasonId: 'season-1' })
-    const leaders = await f.input({ action: 'leaders', requestId: 'leaders', leaderAssignments: { p2: allLeaderIds[3]! } })
+    const leaders = await f.input({
+      action: 'leaders',
+      requestId: 'leaders',
+      leaderAssignments: { p2: allLeaderIds[3]! },
+    })
     expect((await f.command(leaders)).status).toBe(200)
     const scopes = f.sqlite.query("SELECT scope FROM leaderboard_dirty_states WHERE scope LIKE 'player:%'").all()
-    expect(scopes.map((row: any) => row.scope).sort()).toEqual(['player:duel', 'player:duo', 'player:ffa', 'player:squad'])
+    expect(scopes.map((row: any) => row.scope).sort()).toEqual([
+      'player:duel',
+      'player:duo',
+      'player:ffa',
+      'player:squad',
+    ])
   } finally {
     f.sqlite.close()
   }
@@ -1211,6 +1220,11 @@ test.each([
         expect(ratings.every(row => row.gamesPlayed === 1)).toBe(true)
       }
       expect((await f.db.select().from(matchParticipants)).map(row => row.placement)).toEqual([1, 2])
+      expect(JSON.parse((await f.db.select().from(matches))[0]!.draftData!).outcome).toEqual({
+        type: 'victory',
+        victoryType: 'science',
+        winners: ['p1'],
+      })
       expect((await f.db.select().from(matchChangeNotifications)).map(row => row.revision)).toEqual([0, 0])
       expect((await f.db.select().from(matchChangeAudit))[0]).toMatchObject({ revision: 0, action: 'report' })
       const history = await f.request('/api/match/match-1/changes/history')
@@ -1268,7 +1282,9 @@ test('a pending result blocks host changes, also when it is held during admissio
     expect(during.status).toBe(409)
     expect(((await during.json()) as any).error).toBe(PENDING)
 
-    expect(f.sqlite.query("SELECT id FROM rating_mutation_leases WHERE match_id LIKE 'match-change:%'").all()).toEqual([])
+    expect(f.sqlite.query("SELECT id FROM rating_mutation_leases WHERE match_id LIKE 'match-change:%'").all()).toEqual(
+      [],
+    )
     expect((await f.state.storage.get<any>(MATCH_CHANGES_KEY))?.pending).toBeUndefined()
     expect(await f.state.storage.get(MATCH_CHANGE_ADMISSION_KEY)).toBeUndefined()
     expect(await f.db.select().from(heldMatchReports)).toHaveLength(1)
@@ -1303,7 +1319,9 @@ test('a pending result blocks an automatic report, also when it is held during a
     expect(during.status).toBe(409)
     expect(((await during.json()) as any).error).toBe(PENDING)
 
-    expect(f.sqlite.query("SELECT id FROM rating_mutation_leases WHERE match_id LIKE 'match-change:%'").all()).toEqual([])
+    expect(f.sqlite.query("SELECT id FROM rating_mutation_leases WHERE match_id LIKE 'match-change:%'").all()).toEqual(
+      [],
+    )
     expect(await f.state.storage.get(AUTOMATIC_RESULT_KEY)).toBeUndefined()
     expect(await f.state.storage.get(AUTOMATIC_RESULT_ADMISSION_KEY)).toBeUndefined()
     expect(f.counts().reports).toBe(0)

@@ -1,5 +1,6 @@
 import type { AnalysisView } from '../src/client/client/analysis-view'
-import { render, screen, within } from '@solidjs/testing-library'
+import { createRouter } from '@solidjs/router'
+import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { flush } from 'solid-js'
 import { afterEach, beforeEach, expect, test, vi } from 'vite-plus/test'
 import { localAnalysisView } from '../src/client/client/analysis-view'
@@ -16,8 +17,9 @@ beforeEach(() => {
 })
 afterEach(() => void vi.restoreAllMocks())
 
-const show = (view: AnalysisView, part?: 'player' | 'teams') =>
-  render(() => (
+function show(view: AnalysisView, part?: 'player' | 'teams') {
+  window.history.replaceState(null, '', '/game')
+  const Review = () => (
     <PaceReview
       part={part}
       view={view}
@@ -25,13 +27,17 @@ const show = (view: AnalysisView, part?: 'player' | 'teams') =>
       search={{ player: 'p-ana' }}
       update={() => {}}
     />
-  ))
+  )
+  const Router = createRouter({ routes: [{ path: '/game', component: Review }] })
+  return render(() => <Router />)
+}
 const board = () => screen.getByRole('region', { name: 'Players' })
 
 test('a team game has team blocks and one row per player under each result', () => {
   const { container } = show(uploadedGameView())
   expect(screen.getByRole('heading', { name: 'Team lead' })).toBeTruthy()
-  expect(container.querySelectorAll('.cu-split')).toHaveLength(4)
+  expect(container.querySelectorAll('.pg-side')).toHaveLength(2)
+  expect(container.querySelectorAll('.pg-district-row:not(.pg-district-header)')).toHaveLength(8)
   expect(within(board()).getByText('Victory')).toBeTruthy()
   expect(within(board()).getByText('Defeat')).toBeTruthy()
   expect(container.querySelectorAll('.pg-board-row:not(.pg-board-header)')).toHaveLength(8)
@@ -61,23 +67,24 @@ test('a team total is left out when one player has no value, and an eliminated p
           },
     ),
   })
+  const shown = ({ container }: ReturnType<typeof show>) =>
+    container.querySelector('.pg-sides > .pg-muted')?.textContent
   const missing = show(without('missing'))
-  expect(screen.getByText(`T${end - 1}`)).toBeTruthy()
+  expect(shown(missing)).toBe(`Turn ${end - 1}`)
   missing.unmount()
-  show(without('eliminated'))
-  expect(screen.queryByText(`T${end - 1}`)).toBeNull()
+  expect(shown(show(without('eliminated')))).toBe(`Turn ${end}`)
 })
 
 test('next to a scoreboard, the team part keeps win chance, team lead and starts', () => {
   const { container } = show({ ...winChanceView(), starts: STARTS }, 'teams')
   for (const name of [/^Win chance/, 'Team lead', 'Starts']) expect(screen.getByRole('heading', { name })).toBeTruthy()
-  expect(container.querySelector('.cu-split, .pg-board, .pg-head')).toBeNull()
+  expect(container.querySelector('.pg-board, .pg-strip')).toBeNull()
 })
 
 test('the player part has only that player', () => {
   const { container } = show({ ...uploadedGameView(), starts: STARTS }, 'player')
-  expect(container.querySelector('.pg-head')).toBeTruthy()
-  expect(container.querySelector('.pg-teams, .pg-board, .pg-start')).toBeNull()
+  expect(container.querySelector('.pg-player-result')).toBeTruthy()
+  expect(container.querySelector('.pg-sides, .pg-districts, .pg-board, .pg-start')).toBeNull()
 })
 
 test('a duel compares the two players and a free-for-all has only the board', () => {
@@ -87,7 +94,7 @@ test('a duel compares the two players and a free-for-all has only the board', ()
   duel.unmount()
   const view = uploadedGameView()
   const { container } = show({ ...view, subjects: view.subjects.map(subject => ({ ...subject, team: null })) })
-  expect(container.querySelector('.cu-split')).toBeNull()
+  expect(container.querySelector('.pg-sides')).toBeNull()
   expect(container.querySelectorAll('.pg-board-row:not(.pg-board-header)')).toHaveLength(8)
 })
 
@@ -101,13 +108,88 @@ test('more than two teams are listed team by team, yours first', () => {
     'Team 2',
     'Team 3',
   ])
-  expect(container.querySelector('.cu-split')).toBeNull()
+  expect(container.querySelector('.pg-sides')).toBeNull()
+})
+
+test('the team lead shows both values at the turn picked with the arrow keys', () => {
+  const { container } = show(uploadedGameView())
+  const plot = container.querySelector<HTMLElement>('.pg-sides + .cu-chart .cu-chart-plot')!
+  const values = () => [...container.querySelectorAll('.pg-side strong')].map(node => node.textContent)
+  const last = values()
+  fireEvent.keyDown(plot, { key: 'ArrowLeft' })
+  flush()
+  expect(container.querySelector('.pg-sides > .pg-muted')!.textContent).toBe('Turn 79')
+  expect(values()).not.toEqual(last)
+  fireEvent.keyDown(plot, { key: 'Escape' })
+  flush()
+  expect(values()).toEqual(last)
+})
+
+test('the team lead names its zero line and colours each side by its team', () => {
+  const { container } = show(uploadedGameView())
+  const grid = [...container.querySelectorAll<HTMLElement>('.pg-sides + .cu-chart .cu-chart-grid')]
+    .toSorted((a, b) => Number.parseFloat(a.style.top) - Number.parseFloat(b.style.top))
+    .map(line => [line.getAttribute('data-team'), line.textContent])
+  expect(grid).toEqual([
+    ['1', expect.any(String)],
+    [null, '0'],
+    ['2', expect.any(String)],
+  ])
+})
+
+test('a team game is only compared with team games, never with one team size', async () => {
+  const cohort = { leader: 'LEADER_TRAJAN', rankBand: null, speed: 'GAMESPEED_ONLINE' }
+  const point = { turn: 80, p25: 9, p50: 10, p75: 11 }
+  vi.mocked(benchmarks.loadBenchmarks).mockResolvedValue([
+    { cohort: { ...cohort, mode: 'squad', source: 'civup' }, metric: 'production', points: [{ ...point, n: 40 }] },
+    {
+      cohort: { ...cohort, mode: 'squad', source: 'civgg', pooled: true },
+      metric: 'production',
+      points: [{ ...point, n: 14 }],
+    },
+  ])
+  const view = uploadedGameView()
+  show({ ...view, subjects: view.subjects }, 'player')
+  await vi.waitFor(() =>
+    expect(screen.getAllByRole('img', { name: /Team games, 14 games$/ }).length).toBeGreaterThan(0),
+  )
+  expect(screen.queryByRole('img', { name: /Squad|CivGG/ })).toBeNull()
+  expect(screen.queryByRole('combobox', { name: 'Compare with' })).toBeNull()
+})
+
+test('a game longer than the similar ones is still compared up to their last turn', async () => {
+  const cohort = {
+    leader: 'LEADER_TRAJAN',
+    mode: 'squad' as const,
+    pooled: true,
+    rankBand: null,
+    speed: 'GAMESPEED_ONLINE',
+    source: 'archive' as const,
+  }
+  const points = Array.from({ length: 60 }, (_, index) => ({ turn: index + 1, n: 12, p25: 9, p50: 10, p75: 11 }))
+  vi.mocked(benchmarks.loadBenchmarks).mockResolvedValue([{ cohort, metric: 'production', points }])
+  const { container } = show(uploadedGameView(), 'player')
+  await vi.waitFor(() => expect(container.querySelector('.pg-cohort')).toBeTruthy())
+  expect(screen.queryByText('No similar games to compare with yet')).toBeNull()
+  expect(container.querySelector('[data-metric="production"] .cu-chart-median')!.getAttribute('d')).toMatch(/^M/)
+  expect(container.querySelector('[data-metric="culture"] .cu-chart-median')?.getAttribute('d') ?? '').toBe('')
+})
+
+test('districts are counted by type, with the discounted ones marked', () => {
+  const { container } = show(uploadedGameView())
+  const [first] = container.querySelectorAll('.pg-district-row:not(.pg-district-header)')
+  expect(first!.querySelector('strong')!.textContent).toBe('5')
+  expect(first!.querySelectorAll('.pg-district-type')).toHaveLength(4)
+  expect(first!.querySelectorAll('.pg-discount')).toHaveLength(1)
+  expect([...first!.querySelectorAll(':scope > .cu-num')].map(node => node.textContent)).toEqual(['5', '1', '4'])
+  expect(container.querySelector('.pg-district-header')!.textContent).toMatch(/TotalDiscountedFull price$/)
 })
 
 test('a game without pace data keeps the team blocks and the board', () => {
   const { pace: _pace, ...view } = localGameView()
   const { container } = show(view)
-  expect(container.querySelectorAll('.cu-split')).toHaveLength(4)
+  expect(container.querySelectorAll('.pg-side')).toHaveLength(2)
+  expect(container.querySelector('.pg-districts')).toBeNull()
   expect(board()).toBeTruthy()
 })
 

@@ -3,6 +3,7 @@ import { useNavigate, useParams } from '@solidjs/router'
 import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch } from 'solid-js'
 import { SteamLobbyButton } from '../components/draft/SteamLobbyButton'
 import { MatchLeaderGuide } from '../components/leader-guide'
+import { SkeletonRows } from '../components/stats/Figures'
 import { ScoutingPlayersPanel } from '../components/stats/Scouting'
 import { CancelledMatchScreen } from '../components/StatusScreen'
 import { Button, buttonClass } from '../components/ui/Button'
@@ -116,7 +117,7 @@ export default function LiveMatchPage() {
     const value = match()
     if (!value || value.session.scoutingEnabled === false) return { ids: [], ladder: null }
     const lobby = value.lobby
-    if (lobby)
+    if (lobby) {
       return {
         ids: lobby.entries.flatMap(entry => (entry ? [entry.playerId] : [])),
         ladder: scoutingLadder(lobby.mode, {
@@ -124,6 +125,7 @@ export default function LiveMatchPage() {
           civBlitz: lobby.draftConfig.civBlitz,
         }),
       }
+    }
     if (hasDraft()) return draftScoutingRoster(value.session.mode)
     return {
       ids: value.roster.map(member => member.playerId),
@@ -216,15 +218,12 @@ export default function LiveMatchPage() {
             when={!matches.busy() && match()}
             fallback={
               <div class="client-page">
-                <p>
-                  {t(
-                    matches.voiceSelection()
-                      ? 'voice_switch_choice'
-                      : matches.failed()
-                        ? 'match_load_failed'
-                        : 'loading',
-                  )}
-                </p>
+                <Show
+                  when={matches.voiceSelection() || matches.failed()}
+                  fallback={<SkeletonRows count={8} height={52} />}
+                >
+                  <p>{t(matches.voiceSelection() ? 'voice_switch_choice' : 'match_load_failed')}</p>
+                </Show>
                 <Show when={!matches.voiceSelection() && matches.failed()}>
                   <Button variant="secondary" onClick={() => void matches.open(params.sessionId)}>
                     <span class="i-ph-arrow-clockwise" aria-hidden="true" />

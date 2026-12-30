@@ -5,6 +5,7 @@ import { createSignal, flush, OBSERVE } from 'solid-js'
 import { afterEach, beforeEach, expect, test, vi } from 'vite-plus/test'
 import { social } from '../src/client/client/social-state'
 import { FriendsPanel, InboxPanel, SocialRuntime } from '../src/client/client/SocialPanel'
+import { ANA, MATCH_DUEL } from '../src/client/gallery/fixtures'
 
 const transport = vi.hoisted(() => ({
   get: vi.fn<(path: string, init?: unknown) => Promise<unknown>>(),
@@ -15,6 +16,33 @@ vi.mock('../src/client/lib/activity-request', () => ({
   activityApiPost: transport.post,
   activityFetch: vi.fn(),
 }))
+
+const observers = new Set<{ rows: Set<Element>; notify: (row: Element, isIntersecting: boolean) => void }>()
+class RowObserver {
+  readonly rows = new Set<Element>()
+  constructor(private readonly callback: (entries: { target: Element; isIntersecting: boolean }[]) => void) {
+    observers.add(this)
+  }
+
+  notify(target: Element, isIntersecting: boolean) {
+    this.callback([{ target, isIntersecting }])
+  }
+
+  observe(row: Element) {
+    this.rows.add(row)
+  }
+
+  unobserve(row: Element) {
+    this.rows.delete(row)
+  }
+
+  disconnect() {
+    observers.delete(this)
+  }
+}
+function intersect(row: Element, visible: boolean) {
+  for (const observer of observers) if (observer.rows.has(row)) observer.notify(row, visible)
+}
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -76,6 +104,8 @@ function panels(open = vi.fn()) {
 beforeEach(() => {
   social.dispose()
   flush()
+  vi.stubGlobal('IntersectionObserver', RowObserver)
+  vi.stubGlobal('fetch', async () => Response.json({ error: 'Not found.' }, { status: 404 }))
   transport.get.mockReset().mockImplementation(async path => reply(path, '100'))
   transport.post.mockReset().mockResolvedValue({ ok: true })
 })
@@ -206,6 +236,60 @@ test('inbox separates unread filtering from response actions without repeating a
   flush()
   await waitFor(() => expect(transport.get.mock.calls.some(([path]) => path.includes('filter=unread'))).toBe(true))
   expect(screen.getByRole('button', { name: 'Unread' }).getAttribute('aria-pressed')).toBe('true')
+})
+
+test('only notifications on screen are marked read, and they keep their new look until the panel closes', async () => {
+  social.identify('100')
+  flush()
+  const view = panels()
+  await screen.findByRole('button', { name: 'Accept and view match' })
+  const reads = () => transport.post.mock.calls.filter(([path]) => path === '/api/social/inbox/read')
+  expect(reads()).toHaveLength(0)
+  expect(screen.queryByRole('button', { name: 'Mark as read' })).toBeNull()
+  const row = view.container.querySelector('.inbox-row')!
+  intersect(row, false)
+  expect(reads()).toHaveLength(0)
+  intersect(row, true)
+  flush()
+  expect(reads()).toEqual([['/api/social/inbox/read', { ids: ['100-note'] }]])
+  expect(social.inbox().all.items[0]?.readAt).not.toBeNull()
+  expect(row.hasAttribute('data-new')).toBe(true)
+  expect(screen.getByRole('button', { name: 'Accept and view match' })).toBeTruthy()
+})
+
+test('a result shows as soon as its match is read, and the whole row opens it even when it cannot be', async () => {
+  const note = (id: string, matchId: string) => ({
+    id,
+    event: 'result_reported',
+    createdAt: 1_000,
+    readAt: 1_000,
+    actionable: false,
+    actionId: null,
+    payload: { matchId, sessionId: matchId, revision: 1 },
+    channels: [],
+  })
+  transport.get.mockImplementation(async path =>
+    path.includes('/inbox?')
+      ? { items: [note('known', MATCH_DUEL.id), note('unknown', 'missing-match')], nextCursor: null }
+      : reply(path, ANA.playerId),
+  )
+  const requests: string[] = []
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    requests.push(String(input))
+    return String(input).includes('/matches?')
+      ? Response.json({ items: [MATCH_DUEL], nextCursor: null })
+      : Response.json({ error: 'Not found.' }, { status: 404 })
+  })
+  social.identify(ANA.playerId)
+  flush()
+  const open = vi.fn()
+  const view = panels(open)
+  await waitFor(() => expect(view.container.querySelector('.inbox-row[data-result]')).toBeTruthy())
+  await screen.findByText('Match result reported')
+  expect(requests.filter(url => url.includes('/matches?'))).toHaveLength(1)
+  expect(requests.filter(url => url.includes(`/matches/${MATCH_DUEL.id}`))).toHaveLength(0)
+  for (const button of view.container.querySelectorAll('.inbox-row-open')) fireEvent.click(button)
+  expect(open.mock.calls).toEqual([[MATCH_DUEL.id], ['missing-match']])
 })
 
 test('coming back refreshes friends and inbox even while the page still counts as hidden', async () => {

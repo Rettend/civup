@@ -19,6 +19,17 @@ export function shippedCohort(cohort: ShippedCohort, mode: BenchmarkCohort['mode
   return cohort.mode === null || cohort.mode === mode ? { ...cohort, mode: cohort.mode } : null
 }
 
+/** A shipped reference's cohort as this game reads it. Only duels and FFA also use the whole mode. */
+export function referenceCohort(
+  shipped: ShippedCohort,
+  game: { leader?: string | null; mode: BenchmarkCohort['mode']; speed: string | null },
+): BenchmarkCohort | null {
+  const cohort = shippedCohort(shipped, game.mode)
+  if (!cohort || cohort.mode !== game.mode || cohort.speed !== game.speed) return null
+  if (cohort.leader === game.leader) return cohort
+  return isTeamMode(game.mode) || cohort.leader !== ALL_LEADERS ? null : cohort
+}
+
 export const ALL_LEADERS = '*'
 function cohorts({ leader, mode, rankBand, speed, source, basis }: BenchmarkCohort) {
   const base: BenchmarkCohort = { leader, mode, rankBand: null, speed, source, ...(basis ? { basis } : {}) }
@@ -50,7 +61,7 @@ export function buildBenchmarks(
   for (const s of unique.values()) {
     if (!s.leader.startsWith('LEADER_') || !s.speed || !Number.isSafeInteger(s.turn) || s.turn < 0) continue
     const targets = cohorts({ ...s, source, basis })
-    if (s.mode && s.rankBand)
+    if (s.mode && s.rankBand) {
       targets.push({
         leader: ALL_LEADERS,
         mode: s.mode,
@@ -59,6 +70,7 @@ export function buildBenchmarks(
         speed: s.speed,
         ...(basis ? { basis } : {}),
       })
+    }
     for (const cohort of targets) {
       const id = key(cohort)
       let group = groups.get(id)
@@ -134,14 +146,19 @@ function rankEstimates(raw: Benchmark[]): Benchmark[] {
   return estimates
 }
 
+/** Team games are only compared with team games of the same leader. */
+export const ownLeaderOnly = (target: Pick<BenchmarkCohort, 'leader' | 'mode'>) =>
+  isTeamMode(target.mode) && target.leader !== ALL_LEADERS
+
 export function benchmarkChoices(target: BenchmarkCohort) {
   if (target.army) {
     const own = { ...target, rankBand: null }
-    return [own, { ...own, leader: ALL_LEADERS }]
+    return ownLeaderOnly(target) ? [own] : [own, { ...own, leader: ALL_LEADERS }]
   }
   const choices: BenchmarkCohort[] = cohorts(target)
   if (target.mode && target.rankBand && target.leader !== ALL_LEADERS)
     choices.splice(1, 0, { ...choices[0]!, estimate: 'rank-adjusted' })
+  if (ownLeaderOnly(target)) return choices.filter(c => c.leader === target.leader && c.mode)
   return choices
 }
 

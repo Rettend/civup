@@ -42,3 +42,14 @@
 .gallery-mod-check {
   max-width: 640px;
 }
+
+.gallery-inbox {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 20px;
+}
+.gallery-inbox .client-social {
+  position: static;
+  max-height: none;
+}

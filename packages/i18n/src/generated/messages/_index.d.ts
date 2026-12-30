@@ -1115,13 +1115,6 @@ export const changes_load_failed: ((inputs?: Changes_Load_FailedInputs, options?
 /**
 * | output |
 * | --- |
-* | "Can’t hear you" |
-*
-*/
-export const chat_cannot_hear: ((inputs?: Chat_Cannot_HearInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Chat_Cannot_HearInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
-/**
-* | output |
-* | --- |
 * | "Chat changed. History is refreshed; check it before sending again." |
 *
 */
@@ -1147,13 +1140,6 @@ export const chat_delete: ((inputs?: Chat_DeleteInputs, options?: { locale?: "en
 *
 */
 export const chat_deleted: ((inputs?: Chat_DeletedInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Chat_DeletedInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
-/**
-* | output |
-* | --- |
-* | "Hosting now" |
-*
-*/
-export const chat_hosting_now: ((inputs?: Chat_Hosting_NowInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Chat_Hosting_NowInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
 /**
 * | output |
 * | --- |
@@ -1255,13 +1241,6 @@ export const chat_too_long: ((inputs?: Chat_Too_LongInputs, options?: { locale?:
 /**
 * | output |
 * | --- |
-* | "Two minutes" |
-*
-*/
-export const chat_two_minutes: ((inputs?: Chat_Two_MinutesInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Chat_Two_MinutesInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
-/**
-* | output |
-* | --- |
 * | "Your message is not confirmed. Try again to check the same message, without sending a duplicate." |
 *
 */
@@ -1273,20 +1252,6 @@ export const chat_unconfirmed: ((inputs?: Chat_UnconfirmedInputs, options?: { lo
 *
 */
 export const chat_update_failed: ((inputs?: Chat_Update_FailedInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Chat_Update_FailedInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
-/**
-* | output |
-* | --- |
-* | "Updating mods" |
-*
-*/
-export const chat_updating_mods: ((inputs?: Chat_Updating_ModsInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Chat_Updating_ModsInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
-/**
-* | output |
-* | --- |
-* | "Waiting for confirmation…" |
-*
-*/
-export const chat_waiting: ((inputs?: Chat_WaitingInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Chat_WaitingInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
 /**
 * | output |
 * | --- |
@@ -3894,13 +3859,6 @@ export const local_game_open_folder: ((inputs?: Local_Game_Open_FolderInputs, op
 /**
 * | output |
 * | --- |
-* | "Reading the game…" |
-*
-*/
-export const local_game_reading: ((inputs?: Local_Game_ReadingInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Local_Game_ReadingInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
-/**
-* | output |
-* | --- |
 * | "These files are too large. Choose a recording under 512 MB." |
 *
 */
@@ -5756,13 +5714,6 @@ export const recording_change: ((inputs?: Recording_ChangeInputs, options?: { lo
 /**
 * | output |
 * | --- |
-* | "Checking saved games…" |
-*
-*/
-export const recording_checking_saves: ((inputs?: Recording_Checking_SavesInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Recording_Checking_SavesInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
-/**
-* | output |
-* | --- |
 * | "If the recording doesn’t link automatically, choose each player’s game slot." |
 *
 */
@@ -6827,13 +6778,6 @@ export const saves_analyze: ((inputs?: Saves_AnalyzeInputs, options?: { locale?:
 /**
 * | output |
 * | --- |
-* | "Analyzing…" |
-*
-*/
-export const saves_analyzing: ((inputs?: Saves_AnalyzingInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Saves_AnalyzingInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
-/**
-* | output |
-* | --- |
 * | "Delete game" |
 *
 */
@@ -7569,13 +7513,6 @@ export const social_local_delivery: ((inputs?: Social_Local_DeliveryInputs, opti
 /**
 * | output |
 * | --- |
-* | "Mark as read" |
-*
-*/
-export const social_mark_read: ((inputs?: Social_Mark_ReadInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Social_Mark_ReadInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
-/**
-* | output |
-* | --- |
 * | "Match invite" |
 *
 */
@@ -8157,6 +8094,13 @@ export const stats_compare: ((inputs?: Stats_CompareInputs, options?: { locale?:
 /**
 * | output |
 * | --- |
+* | "Compare players" |
+*
+*/
+export const stats_compare_players: ((inputs?: Stats_Compare_PlayersInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Compare_PlayersInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
+/**
+* | output |
+* | --- |
 * | "Completed match" |
 *
 */
@@ -8252,6 +8196,27 @@ export const stats_development_timeline: ((inputs?: Stats_Development_TimelineIn
 *
 */
 export const stats_disabled: ((inputs?: Stats_DisabledInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_DisabledInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
+/**
+* | output |
+* | --- |
+* | "Discounted" |
+*
+*/
+export const stats_districts_discounted: ((inputs?: Stats_Districts_DiscountedInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Districts_DiscountedInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
+/**
+* | output |
+* | --- |
+* | "Full price" |
+*
+*/
+export const stats_districts_full_price: ((inputs?: Stats_Districts_Full_PriceInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Districts_Full_PriceInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
+/**
+* | output |
+* | --- |
+* | "Total" |
+*
+*/
+export const stats_districts_total: ((inputs?: Stats_Districts_TotalInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Districts_TotalInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
 /**
 * | output |
 * | --- |
@@ -8598,6 +8563,20 @@ export const stats_frozen_ranks: ((inputs?: Stats_Frozen_RanksInputs, options?: 
 /**
 * | output |
 * | --- |
+* | "Gold per turn includes all deals made during the game, even if they ended early." |
+*
+*/
+export const stats_game_gold_note: ((inputs?: Stats_Game_Gold_NoteInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Game_Gold_NoteInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
+/**
+* | output |
+* | --- |
+* | "Units defeated and lost count other players’ units only. Cities captured include city-states. Pillaged counts your improvements, buildings and districts pill..." |
+*
+*/
+export const stats_game_losses_note: ((inputs?: Stats_Game_Losses_NoteInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Game_Losses_NoteInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
+/**
+* | output |
+* | --- |
 * | "game" |
 *
 */
@@ -8756,6 +8735,13 @@ export const stats_inferred: ((inputs?: Stats_InferredInputs, options?: { locale
 *
 */
 export const stats_inferred_explanation: ((inputs?: Stats_Inferred_ExplanationInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Inferred_ExplanationInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
+/**
+* | output |
+* | --- |
+* | "Key events" |
+*
+*/
+export const stats_key_events: ((inputs?: Stats_Key_EventsInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Key_EventsInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
 /**
 * | output |
 * | --- |
@@ -8973,6 +8959,13 @@ export const stats_losses_title: ((inputs?: Stats_Losses_TitleInputs, options?: 
 *
 */
 export const stats_losses_unavailable: ((inputs?: Stats_Losses_UnavailableInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Losses_UnavailableInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
+/**
+* | output |
+* | --- |
+* | "Lost {city}" |
+*
+*/
+export const stats_lost_city: ((inputs: Stats_Lost_CityInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Lost_CityInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
 /**
 * | output |
 * | --- |
@@ -9461,10 +9454,31 @@ export const stats_of: ((inputs?: Stats_OfInputs, options?: { locale?: "en" | "d
 /**
 * | output |
 * | --- |
+* | "1 recording gap" |
+*
+*/
+export const stats_one_gap: ((inputs?: Stats_One_GapInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_One_GapInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
+/**
+* | output |
+* | --- |
+* | "1 unreadable save" |
+*
+*/
+export const stats_one_unreadable: ((inputs?: Stats_One_UnreadableInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_One_UnreadableInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
+/**
+* | output |
+* | --- |
 * | "Open match" |
 *
 */
 export const stats_open_match: ((inputs?: Stats_Open_MatchInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Open_MatchInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
+/**
+* | output |
+* | --- |
+* | "CC" |
+*
+*/
+export const stats_outcome_cc: ((inputs?: Stats_Outcome_CcInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Outcome_CcInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
 /**
 * | output |
 * | --- |
@@ -9475,7 +9489,7 @@ export const stats_overall: ((inputs?: Stats_OverallInputs, options?: { locale?:
 /**
 * | output |
 * | --- |
-* | "Middle half" |
+* | "Typical range" |
 *
 */
 export const stats_pace_band: ((inputs?: Stats_Pace_BandInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Pace_BandInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
@@ -9608,13 +9622,6 @@ export const stats_pace_lead_label: ((inputs: Stats_Pace_Lead_LabelInputs, optio
 /**
 * | output |
 * | --- |
-* | "Median" |
-*
-*/
-export const stats_pace_median: ((inputs?: Stats_Pace_MedianInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Pace_MedianInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
-/**
-* | output |
-* | --- |
 * | "No similar games to compare with yet" |
 *
 */
@@ -9713,13 +9720,6 @@ export const stats_pace_team_lead_label: ((inputs: Stats_Pace_Team_Lead_LabelInp
 /**
 * | output |
 * | --- |
-* | "Team totals" |
-*
-*/
-export const stats_pace_team_totals: ((inputs?: Stats_Pace_Team_TotalsInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Pace_Team_TotalsInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
-/**
-* | output |
-* | --- |
 * | "Your timings against typical turns" |
 *
 */
@@ -9731,13 +9731,6 @@ export const stats_pace_timeline_label: ((inputs?: Stats_Pace_Timeline_LabelInpu
 *
 */
 export const stats_pace_timings: ((inputs?: Stats_Pace_TimingsInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Pace_TimingsInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
-/**
-* | output |
-* | --- |
-* | "Totals" |
-*
-*/
-export const stats_pace_totals: ((inputs?: Stats_Pace_TotalsInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Pace_TotalsInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
 /**
 * | output |
 * | --- |
@@ -10335,6 +10328,13 @@ export const stats_timing_currency: ((inputs?: Stats_Timing_CurrencyInputs, opti
 /**
 * | output |
 * | --- |
+* | "Feudalism" |
+*
+*/
+export const stats_timing_feudalism: ((inputs?: Stats_Timing_FeudalismInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Timing_FeudalismInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
+/**
+* | output |
+* | --- |
 * | "First Builder" |
 *
 */
@@ -10360,6 +10360,13 @@ export const stats_timing_first_hut: ((inputs?: Stats_Timing_First_HutInputs, op
 *
 */
 export const stats_timing_first_settler: ((inputs?: Stats_Timing_First_SettlerInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Timing_First_SettlerInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
+/**
+* | output |
+* | --- |
+* | "Fourth city" |
+*
+*/
+export const stats_timing_fourth_city: ((inputs?: Stats_Timing_Fourth_CityInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Timing_Fourth_CityInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
 /**
 * | output |
 * | --- |
@@ -10451,6 +10458,13 @@ export const stats_to: ((inputs?: Stats_ToInputs, options?: { locale?: "en" | "d
 *
 */
 export const stats_to_turn: ((inputs?: Stats_To_TurnInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_To_TurnInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
+/**
+* | output |
+* | --- |
+* | "Captured {city}" |
+*
+*/
+export const stats_took_city: ((inputs: Stats_Took_CityInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Took_CityInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
 /**
 * | output |
 * | --- |
@@ -10650,7 +10664,7 @@ export const stats_unreadable_saves: ((inputs?: Stats_Unreadable_SavesInputs, op
 /**
 * | output |
 * | --- |
-* | "Military strength is unavailable. Damage, units defeated and gold sent in deals appear when the recording includes Civ's logs." |
+* | "Damage, units defeated and gold sent in deals appear when the recording includes Civ's logs." |
 *
 */
 export const stats_unsupported_summary: ((inputs?: Stats_Unsupported_SummaryInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Unsupported_SummaryInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
@@ -12543,12 +12557,10 @@ export type Change_Saved_PendingInputs = {};
 export type Change_UnconfirmedInputs = {};
 export type Changes_History_FailedInputs = {};
 export type Changes_Load_FailedInputs = {};
-export type Chat_Cannot_HearInputs = {};
 export type Chat_ChangedInputs = {};
 export type Chat_CharactersInputs = {};
 export type Chat_DeleteInputs = {};
 export type Chat_DeletedInputs = {};
-export type Chat_Hosting_NowInputs = {};
 export type Chat_Load_FailedInputs = {};
 export type Chat_MatchInputs = {};
 export type Chat_MessageInputs = {};
@@ -12563,11 +12575,8 @@ export type Chat_RestoreInputs = {};
 export type Chat_RestrictInputs = {};
 export type Chat_SendInputs = {};
 export type Chat_Too_LongInputs = {};
-export type Chat_Two_MinutesInputs = {};
 export type Chat_UnconfirmedInputs = {};
 export type Chat_Update_FailedInputs = {};
-export type Chat_Updating_ModsInputs = {};
-export type Chat_WaitingInputs = {};
 export type Choose_FolderInputs = {};
 export type Choose_LeaderInputs = {};
 export type Choose_Placement_OrderInputs = {};
@@ -12940,7 +12949,6 @@ export type Lobby_Wrong_TeamInputs = {};
 export type Local_Game_No_SavesInputs = {};
 export type Local_Game_OpenInputs = {};
 export type Local_Game_Open_FolderInputs = {};
-export type Local_Game_ReadingInputs = {};
 export type Local_Game_Too_LargeInputs = {};
 export type Local_Game_UnreadableInputs = {};
 export type Local_OnlyInputs = {};
@@ -13206,7 +13214,6 @@ export type Recording_Bundle_IncompleteInputs = {};
 export type Recording_BusyInputs = {};
 export type Recording_Cancel_ExportInputs = {};
 export type Recording_ChangeInputs = {};
-export type Recording_Checking_SavesInputs = {};
 export type Recording_ChooseInputs = {};
 export type Recording_Choose_SlotInputs = {};
 export type Recording_Completed_UnlinkedInputs = {};
@@ -13359,7 +13366,6 @@ export type Saves_AddInputs = {};
 export type Saves_Add_FilesInputs = {};
 export type Saves_Add_FolderInputs = {};
 export type Saves_AnalyzeInputs = {};
-export type Saves_AnalyzingInputs = {};
 export type Saves_DeleteInputs = {};
 export type Saves_Delete_NoticeInputs = {};
 export type Saves_Delete_TitleInputs = {};
@@ -13465,7 +13471,6 @@ export type Social_Invite_Join_FirstInputs = {};
 export type Social_Invite_SavedInputs = {};
 export type Social_Load_MoreInputs = {};
 export type Social_Local_DeliveryInputs = {};
-export type Social_Mark_ReadInputs = {};
 export type Social_Match_InviteInputs = {};
 export type Social_Mute_MeInputs = {};
 export type Social_Muted_BlockedInputs = {};
@@ -13549,6 +13554,7 @@ export type Stats_Col_ProductionInputs = {};
 export type Stats_Col_ScienceInputs = {};
 export type Stats_Col_ScoreInputs = {};
 export type Stats_CompareInputs = {};
+export type Stats_Compare_PlayersInputs = {};
 export type Stats_Completed_MatchInputs = {};
 export type Stats_Contribution_ExplanationInputs = {};
 export type Stats_CoverageInputs = {};
@@ -13563,6 +13569,9 @@ export type Stats_DatesInputs = {};
 export type Stats_DefeatInputs = {};
 export type Stats_Development_TimelineInputs = {};
 export type Stats_DisabledInputs = {};
+export type Stats_Districts_DiscountedInputs = {};
+export type Stats_Districts_Full_PriceInputs = {};
+export type Stats_Districts_TotalInputs = {};
 export type Stats_DownloadInputs = {};
 export type Stats_DraftInputs = {};
 export type Stats_Draft_PartialInputs = {};
@@ -13612,6 +13621,8 @@ export type Stats_First_PlacesInputs = {};
 export type Stats_FromInputs = {};
 export type Stats_From_TurnInputs = {};
 export type Stats_Frozen_RanksInputs = {};
+export type Stats_Game_Gold_NoteInputs = {};
+export type Stats_Game_Losses_NoteInputs = {};
 export type Stats_Game_ShortInputs = {};
 export type Stats_GamesInputs = {};
 export type Stats_Games_ShortInputs = {};
@@ -13635,6 +13646,7 @@ export type Stats_Hide_ScoreboardInputs = {};
 export type Stats_InactivityInputs = {};
 export type Stats_InferredInputs = {};
 export type Stats_Inferred_ExplanationInputs = {};
+export type Stats_Key_EventsInputs = {};
 export type Stats_Keyword_Builder_ChargesInputs = {};
 export type Stats_Keyword_BuildersInputs = {};
 export type Stats_Keyword_CitiesInputs = {};
@@ -13666,6 +13678,7 @@ export type Stats_Losses_NoteInputs = {};
 export type Stats_Losses_ShortInputs = {};
 export type Stats_Losses_TitleInputs = {};
 export type Stats_Losses_UnavailableInputs = {};
+export type Stats_Lost_CityInputs = { city: NonNullable<unknown> };
 export type Stats_MapInputs = {};
 export type Stats_Map_UnknownInputs = {};
 export type Stats_Matches_AgainstInputs = { name: NonNullable<unknown> };
@@ -13731,7 +13744,10 @@ export type Stats_No_Saved_GamesInputs = {};
 export type Stats_NormalInputs = {};
 export type Stats_ObservedInputs = {};
 export type Stats_OfInputs = {};
+export type Stats_One_GapInputs = {};
+export type Stats_One_UnreadableInputs = {};
 export type Stats_Open_MatchInputs = {};
+export type Stats_Outcome_CcInputs = {};
 export type Stats_OverallInputs = {};
 export type Stats_Pace_BandInputs = {};
 export type Stats_Pace_CompareInputs = {};
@@ -13752,7 +13768,6 @@ export type Stats_Pace_Lane_ScienceInputs = {};
 export type Stats_Pace_LaterInputs = {};
 export type Stats_Pace_LeadInputs = {};
 export type Stats_Pace_Lead_LabelInputs = { metric: NonNullable<unknown> };
-export type Stats_Pace_MedianInputs = {};
 export type Stats_Pace_No_GamesInputs = {};
 export type Stats_Pace_Not_ReachedInputs = {};
 export type Stats_Pace_PlayerInputs = {};
@@ -13767,10 +13782,8 @@ export type Stats_Pace_Source_CivupInputs = {};
 export type Stats_Pace_StartsInputs = {};
 export type Stats_Pace_Team_LeadInputs = {};
 export type Stats_Pace_Team_Lead_LabelInputs = { metric: NonNullable<unknown> };
-export type Stats_Pace_Team_TotalsInputs = {};
 export type Stats_Pace_Timeline_LabelInputs = {};
 export type Stats_Pace_TimingsInputs = {};
-export type Stats_Pace_TotalsInputs = {};
 export type Stats_Pace_TypicalInputs = {};
 export type Stats_Pace_Went_WellInputs = {};
 export type Stats_Pace_Win_ChanceInputs = {};
@@ -13854,10 +13867,12 @@ export type Stats_TierInputs = {};
 export type Stats_Timing_CampusInputs = {};
 export type Stats_Timing_ClassicalInputs = {};
 export type Stats_Timing_CurrencyInputs = {};
+export type Stats_Timing_FeudalismInputs = {};
 export type Stats_Timing_First_BuilderInputs = {};
 export type Stats_Timing_First_DistrictInputs = {};
 export type Stats_Timing_First_HutInputs = {};
 export type Stats_Timing_First_SettlerInputs = {};
+export type Stats_Timing_Fourth_CityInputs = {};
 export type Stats_Timing_Golden_AgeInputs = {};
 export type Stats_Timing_Government_PlazaInputs = {};
 export type Stats_Timing_IndustrialInputs = {};
@@ -13871,6 +13886,7 @@ export type Stats_Timing_Tier2_GovernmentInputs = {};
 export type Stats_Timing_UniversityInputs = {};
 export type Stats_ToInputs = {};
 export type Stats_To_TurnInputs = {};
+export type Stats_Took_CityInputs = { city: NonNullable<unknown> };
 export type Stats_Treasury_ExplanationInputs = {};
 export type Stats_TurnInputs = {};
 export type Stats_TurnsInputs = {};

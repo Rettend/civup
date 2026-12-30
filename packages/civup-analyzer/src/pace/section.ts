@@ -11,6 +11,15 @@ export interface CivupPaceTurn {
   productionSource: 'log' | 'save' | null
 }
 
+/** A district a player placed. The turns are the first ones it was seen in a save, and seen finished. */
+export interface CivupPaceDistrict {
+  type: number
+  placed: number
+  built: number | null
+  /** Null unless the cost locked in at placement fits only one of the full and the discounted price. */
+  discounted: boolean | null
+}
+
 export interface CivupPacePlayer {
   slot: number
   leader: string | null
@@ -19,6 +28,8 @@ export interface CivupPacePlayer {
   log: { turn: number; metrics: PaceMetrics }[]
   turns: CivupPaceTurn[]
   timings: Record<string, number>
+  /** In the order they were placed. Missing from older analyses. */
+  districts?: CivupPaceDistrict[]
 }
 
 export interface CivupPaceSection {
@@ -44,6 +55,9 @@ export interface CivupCompactPace {
     logTurns?: number[]
     log?: Partial<Record<(typeof PACE_METRICS)[number], Column>>
     timings: Record<string, number>
+    districts?: CivupPaceDistrict[]
+    /** Military strength on each of the report player's turns. Older servers turn it down among the values. */
+    strength?: Column
   }[]
 }
 
@@ -85,6 +99,7 @@ export function packPace(section: CivupPaceSection): CivupCompactPace {
         ...columns,
         ...(player.log.length && { logTurns: player.log.map(row => row.turn), log }),
         timings: player.timings,
+        ...(player.districts && { districts: player.districts }),
       }
     }),
   }
@@ -95,6 +110,21 @@ function validTimings(value: unknown): value is Record<string, number> {
     record(value) &&
     Object.keys(value).length <= 64 &&
     Object.entries(value).every(([key, turn]) => /^[a-zA-Z0-9]{1,40}$/.test(key) && integer(turn))
+  )
+}
+
+function validDistricts(value: unknown): value is CivupPaceDistrict[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= 2048 &&
+    value.every(
+      item =>
+        record(item) &&
+        integer(item.type) &&
+        integer(item.placed) &&
+        (item.built === null || integer(item.built)) &&
+        (item.discounted === null || typeof item.discounted === 'boolean'),
+    )
   )
 }
 
@@ -111,6 +141,7 @@ export function unpackPace(value: unknown): CivupPaceSection | null {
     if (!(item.leader === null || (typeof item.leader === 'string' && /^LEADER_\w{1,96}$/.test(item.leader))))
       return null
     if (!(item.isHuman === null || typeof item.isHuman === 'boolean') || !validTimings(item.timings)) return null
+    if (item.districts !== undefined && !validDistricts(item.districts)) return null
     const turns = Array.isArray(item.log) ? null : item.turns
     if (turns !== null && !ascending(turns)) return null
     let rows: CivupPaceTurn[]
@@ -176,6 +207,9 @@ export function unpackPace(value: unknown): CivupPaceSection | null {
       log,
       turns: rows,
       timings: item.timings,
+      ...(item.districts && {
+        districts: item.districts.map(({ type, placed, built, discounted }) => ({ type, placed, built, discounted })),
+      }),
     })
   }
   return { speed: value.speed, mode: value.mode as BenchmarkCohort['mode'], players }

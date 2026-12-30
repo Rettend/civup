@@ -38,6 +38,45 @@ function galleryDiscord(): Plugin {
   }
 }
 
+/** Typical timings of one leader for team games and of every leader for duels, and ranges wide enough to see. */
+function galleryPaceData() {
+  const data = benchmarkFixture()
+  const cohort = {
+    ...data.references[0]!.cohort,
+    leader: 'LEADER_GITARJA',
+    mode: 'team' as const,
+    source: 'civgg' as const,
+  }
+  const typical = { firstSettler: 8, secondCity: 14, firstBuilder: 11, firstDistrict: 23, campus: 28 }
+  const own = Object.entries(typical).map(([metric, p50]) => ({
+    ...data.references[0]!,
+    cohort,
+    metric,
+    turn: null,
+    n: 48,
+    p25: p50 - 2,
+    p50,
+    p75: p50 + 3,
+  }))
+  const duel = own.map(row => ({
+    ...row,
+    cohort: { ...cohort, leader: '*', mode: 'duel' as const },
+    p50: row.p50 + 1,
+  }))
+  const wide = data.series.map(
+    ([series, metric, points]) =>
+      [
+        series,
+        metric,
+        points.map(([turn, n, , p50]) => [turn, n, p50 * 0.8, p50, p50 * 1.2]),
+      ] as (typeof data.series)[number],
+  )
+  const series = wide
+    .filter(([series]) => series.leader === 'LEADER_TRAJAN')
+    .map(([series, ...rest]) => [{ ...series, leader: cohort.leader }, ...rest] as (typeof data.series)[number])
+  return { series: [...wide, ...series], references: [...data.references, ...own, ...duel] as typeof data.references }
+}
+
 // Gallery-only build of synthetic fixtures. It never ships: the client and Worker builds use their own entries.
 // No service origin is set, so public reads stay unconfigured and make no network calls.
 export default defineConfig({
@@ -60,7 +99,7 @@ export default defineConfig({
     galleryDiscord(),
     UnoCSS({ ...unoConfig, content: { filesystem: [resolve(import.meta.dirname, 'src/**/*.{ts,tsx}')] } }),
     solid(),
-    paceDataPlugin(benchmarkFixture()),
+    paceDataPlugin(galleryPaceData()),
   ],
   build: {
     outDir: resolve(import.meta.dirname, '../../.local/ui-gallery'),

@@ -3,7 +3,14 @@
 import type { BenchmarkData } from './pace-review'
 import type { BenchmarkMode } from './pace/types'
 import type { BenchmarkCohort, CivupPaceSection, PaceMetric } from '@civup/analyzer/pace'
-import { benchmarkLookup, findingValues, paceSeries, percentile, settledTurns } from '@civup/analyzer/pace'
+import {
+  benchmarkLookup,
+  findingValues,
+  paceSeries,
+  percentile,
+  referenceCohort,
+  settledTurns,
+} from '@civup/analyzer/pace'
 import { FINDING_ART, isTiming, longEnough, PACE_CHARTS, SOURCE_ORDER, TIMING_ART } from './pace-review'
 
 export const HABIT_GAMES = 20
@@ -174,7 +181,7 @@ export function comparableGames(games: readonly OwnGame[]) {
   return [...groups.values()].sort((a, b) => b.length - a.length || b[0]!.at - a[0]!.at)[0]?.slice(0, HABIT_GAMES) ?? []
 }
 
-/** Compares every measure of one game with games of the same leader where there are enough, otherwise the same mode. */
+/** Compares each measure with games of the same leader. Without enough of them, only duels and FFA use the whole mode. */
 export function judgeGame(game: OwnGame, data: BenchmarkData): JudgedGame {
   const lookup = benchmarkLookup(data.benchmarks)
   const marks = new Map<string, GameMark>()
@@ -193,12 +200,7 @@ export function judgeGame(game: OwnGame, data: BenchmarkData): JudgedGame {
       }
     } else {
       reference = data.references.find(
-        row =>
-          row.metric === metric &&
-          row.turn === turn &&
-          row.n >= MIN_COHORT &&
-          row.cohort.mode === game.mode &&
-          row.cohort.speed === game.speed,
+        row => row.metric === metric && row.turn === turn && row.n >= MIN_COHORT && referenceCohort(row.cohort, game),
       )
     }
     if (!reference || reference.n < MIN_COHORT || (turn ?? reference.p50) <= 2) continue

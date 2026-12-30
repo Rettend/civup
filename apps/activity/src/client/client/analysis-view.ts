@@ -1,7 +1,13 @@
 import type { PlayerIdentity } from './public-data'
 import type { ChartSeries } from './statistics-model'
 import type { CivupPaceSection, RankBand } from '@civup/analyzer/pace'
-import type { CivupAnalysisMetric, CivupPostgameReport, StartFacts, winProbability } from '@civup/analyzer/postgame'
+import type {
+  CivupAnalysisEvent,
+  CivupAnalysisMetric,
+  CivupPostgameReport,
+  StartFacts,
+  winProbability,
+} from '@civup/analyzer/postgame'
 import type {
   CompactPublicExternalGameAnalysis,
   GameAnalysisCoverage,
@@ -12,6 +18,7 @@ import type {
   PublicExternalGameAnalysis,
   PublicGameAnalysis,
 } from '@civup/session/game-archive'
+import type { PublicMatchOutcome } from '@civup/session/public-statistics'
 import { CIVUP_REPORT_IMPORT_LIMITS } from '@civup/analyzer/postgame'
 import {
   netGoldTurns,
@@ -22,8 +29,14 @@ import {
 } from '@civup/analyzer/review-values'
 import { expandPublicExternalGameAnalysis } from '@civup/session/game-archive'
 import { governmentType, wonderType } from '../components/stats/game-types'
+import { leaderIdForType, leaderNameForType } from './leader-types'
+import { leaderTypeName } from './pace-review'
 
 export { netGoldTurns, checkpointTurns, OVERVIEW_METRICS }
+
+function analysisLeaderName(type: string) {
+  return leaderIdForType(type) ? leaderNameForType(type) : (leaderTypeName(type) ?? '')
+}
 
 export interface AnalysisSubject {
   key: string
@@ -49,13 +62,15 @@ export type AnalysisRosterEntry = PlayerIdentity & {
 export interface AnalysisView {
   coverage: GameAnalysisCoverage
   subjects: AnalysisSubject[]
-  events: (GameAnalysisMilestone & { subjectKey: string })[]
+  events: (Omit<GameAnalysisMilestone, 'details'> & { subjectKey: string; details: CivupAnalysisEvent['details'] })[]
   /** Gold sent between subjects in deals, or null when no deal log was recorded. */
   transfers: (GameGoldTransfer & { from: string; to: string })[] | null
   pace?: CivupPaceSection
   /** Absent in reports made before starts were read. */
   starts?: StartFacts[]
-  /** Only from a CivGG replay. Recordings have no military strength, and they count districts differently. */
+  /** How a game recorded on this computer ended, when the game reported it. */
+  outcome?: PublicMatchOutcome
+  /** Only from a CivGG replay. */
   winChance?: ReturnType<typeof winProbability>
 }
 
@@ -79,7 +94,12 @@ export function canonicalAnalysisView(
       player,
       slot: slots.get(player.playerId),
       rankBand: report.players.find(row => row.playerId === player.playerId)?.rankBand ?? null,
-      leaderId: player.leaderId ?? null,
+      get leaderId() {
+        return (
+          player.leaderId ??
+          leaderIdForType(report.pace?.players.find(entry => entry.slot === slots.get(player.playerId))?.leader)
+        )
+      },
       placement: player.placement ?? null,
       ratingDelta: player.rating?.delta ?? null,
     })),
@@ -118,6 +138,7 @@ export function externalAnalysisView(
   stored: PublicExternalGameAnalysis | CompactPublicExternalGameAnalysis,
   gameId: string,
   slotLabel: (slot: number) => string,
+  showLeaders = true,
 ): AnalysisView | null {
   if (!validExternalMetadata(stored, gameId) || stored.status !== 'completed') return null
   const report = expandPublicExternalGameAnalysis(stored)
@@ -171,7 +192,15 @@ export function externalAnalysisView(
     coverage: report.coverage,
     subjects: report.slots.map(subject => ({
       key: `slot:${subject.slot}`,
-      label: slotLabel(subject.slot),
+      get label() {
+        const leader = report.pace?.players.find(entry => entry.slot === subject.slot)?.leader
+        return showLeaders && leader ? analysisLeaderName(leader) : slotLabel(subject.slot)
+      },
+      get leaderId() {
+        return showLeaders
+          ? leaderIdForType(report.pace?.players.find(entry => entry.slot === subject.slot)?.leader)
+          : null
+      },
       team: subject.team,
       turns: netGoldTurns(subject.turns),
       slot: subject.slot,
@@ -189,8 +218,8 @@ export function externalAnalysisView(
 export function viewSeries(
   view: AnalysisView,
   metric: CivupAnalysisMetric,
-  selection: string,
-  teamLabel: string,
+  selection = 'all',
+  teamLabel = '',
 ): ChartSeries[] {
   const timeline: number[] = []
   for (const turn of [...new Set(view.coverage.turns)].sort((a, b) => a - b)) {
@@ -224,11 +253,18 @@ export function viewSeries(
   }
   return view.subjects
     .filter(subject => selection === 'all' || subject.key === selection)
-    .map(subject => ({ id: subject.key, label: subject.label, points: points([subject.key]) }))
+    .map(subject => ({
+      id: subject.key,
+      label: subject.label,
+      team: subject.team,
+      leaderId: subject.leaderId,
+      points: points([subject.key]),
+    }))
 }
 
 /** Yields and counts the match page shows, with their game icons. */
-const counted = (turn: GameAnalysisTurn) => turn.coverage === 'observed' || turn.coverage === 'partial'
+export const counted = (turn: GameAnalysisTurn): turn is GameAnalysisTurn & { coverage: 'partial' | 'observed' } =>
+  turn.coverage === 'observed' || turn.coverage === 'partial'
 
 /** The value on the last recorded turn at or before `turn`. */
 export function valueAt(turns: readonly GameAnalysisTurn[], metric: CivupAnalysisMetric, turn: number): number | null {
@@ -387,9 +423,19 @@ export function localAnalysisView(report: CivupPostgameReport, slotLabel: (slot:
       failedCaptures: report.coverage.failed.length,
     },
     subjects: players.map(player => {
+      const identity = player.identities[0]
+      const leader = identity?.leader || report.pace?.players.find(entry => entry.slot === player.slot)?.leader
+      const name = identity?.playerName?.trim()
       return {
         key: `slot:${player.slot}`,
-        label: slotLabel(player.slot),
+        get label() {
+          if (name && !name.startsWith('LEADER_')) return name
+          const type = leader || name
+          return type ? analysisLeaderName(type) : slotLabel(player.slot)
+        },
+        get leaderId() {
+          return leaderIdForType(leader || (name?.startsWith('LEADER_') ? name : null))
+        },
         team: reviewTeam(player),
         turns: netGoldTurns(
           player.turns.map(point => ({ turn: point.turn, coverage: point.coverage, values: point.values })),
@@ -404,7 +450,7 @@ export function localAnalysisView(report: CivupPostgameReport, slotLabel: (slot:
         turn: event.turn,
         previousTurn: event.previousTurn,
         evidence: event.evidence,
-        details: event.details as GameAnalysisMilestone['details'],
+        details: event.details,
         subjectKey: `slot:${event.slot}`,
       })),
     transfers:

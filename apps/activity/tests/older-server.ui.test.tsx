@@ -148,7 +148,7 @@ test('an older server has no Players tab on a profile', async () => {
 test('a real failure shows the error and a retry that works', async () => {
   let down = true
   serve(url => (down ? refuse(500, 'Could not load these statistics.') : olderAnswer(url)))
-  open('/leaders', '/leaders/:leaderId?', LeadersPage)
+  open('/leaders?scope=squad', '/leaders/:leaderId?', LeadersPage)
   const retry = await screen.findByRole('button', { name: t('retry') })
   down = false
   fireEvent.click(retry)

@@ -15,12 +15,30 @@ import { KeywordBadges } from './Badge'
 import { buildSummary } from './build-order'
 import { BuildStrip } from './BuildStrip'
 import { useStatsData } from './context'
-import { BanSquares, RatingChange, StatBar } from './Figures'
+import { BanSquares, RatingChange, Skeleton, SkeletonRows, StatBar } from './Figures'
 import { isFfa, leaderInfo, matchTeams, ordinal, teamName } from './format'
 import { gameIcon } from './game-types'
 import { LeaderPortrait, PlayerName } from './Identity'
 import { playerData } from './profile-data'
 import './stats.css'
+
+export function ScoreboardSkeleton() {
+  return (
+    <section class="cu-scoreboard">
+      <Skeleton height={34} />
+      <For each={[0, 1]}>
+        {() => (
+          <>
+            <Skeleton height={44} />
+            <div class="py-0.75">
+              <SkeletonRows count={4} height={54} />
+            </div>
+          </>
+        )}
+      </For>
+    </section>
+  )
+}
 
 type Metric = (typeof OVERVIEW_METRICS)[number]['metric']
 

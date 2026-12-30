@@ -231,7 +231,7 @@ export function LobbiesView(props: LobbiesViewProps) {
           fallback={
             <Show when={props.waiting} fallback={<p class="lobbies-empty">{t('home_no_lobbies')}</p>}>
               <div class="lobbies-grid" role="status" aria-label={t('loading')}>
-                <For each={[0, 1, 2]}>{() => <LobbyCardSkeleton />}</For>
+                <For each={[0, 1, 2, 3]}>{() => <LobbyCardSkeleton />}</For>
               </div>
             </Show>
           }

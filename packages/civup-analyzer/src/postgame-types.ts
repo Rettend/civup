@@ -322,8 +322,9 @@ export const CIVUP_ANALYSIS_METRICS = {
     label: 'Military strength',
     unit: 'strength',
     domain: 'military',
-    semantics: 'unavailable',
-    description: 'No validated strength model is available.',
+    semantics: 'snapshot',
+    description:
+      "Each unit's combat strength scaled by its health. An estimate of the number Civ shows; corps and armies count as one unit.",
   },
   wonders: {
     label: 'Wonders completed',

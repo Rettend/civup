@@ -44,6 +44,10 @@ function games(count: number, references: References): OwnGame[] {
   }))
 }
 
+/** The shared typical values as if they came from this leader's games, since team games only use those. */
+const ownReferences = (references: References, leader: string): References =>
+  references.flatMap(row => (row.cohort.leader === '*' ? [{ ...row, cohort: { ...row.cohort, leader } }] : []))
+
 const goal = (value: Partial<AcceptedGoal>): AcceptedGoal => ({
   metric: 'mines',
   turn: 50,
@@ -70,7 +74,10 @@ export default function HabitsGallery() {
           const list = createMemo(() => comparableGames(games(params.state === 'few' ? 3 : 14, rows())))
           const judged = createMemo(() =>
             list().map(game =>
-              judgeGame(game, { benchmarks: bundledBenchmarks(game.leader, 'squad'), references: rows() }),
+              judgeGame(game, {
+                benchmarks: bundledBenchmarks(game.leader, 'squad'),
+                references: ownReferences(rows(), game.leader),
+              }),
             ),
           )
           const goals = () =>

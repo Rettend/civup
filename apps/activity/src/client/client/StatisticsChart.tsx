@@ -22,6 +22,10 @@ export { formatPercent, formatStatistic }
 export function chartColor(index: number) {
   return colors[index % colors.length]!
 }
+/** Leaves out the second colour, which is too close to the gold of the highlighted line. */
+export function otherColor(index: number) {
+  return chartColor(index > 0 ? index + 1 : index)
+}
 export function chartDomains(series: readonly ChartSeries[]) {
   let minX = Infinity
   let maxX = -Infinity

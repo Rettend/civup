@@ -11,6 +11,7 @@ import * as benchmarks from '../src/client/client/benchmarks'
 import { ExternalGamePage } from '../src/client/client/ExternalGamePage'
 import { compareTurn, compareValue, referenceFinder } from '../src/client/client/pace-review'
 import { chooseLanguage } from '../src/client/client/preferences'
+import { forgetPublicPages } from '../src/client/client/public-data'
 
 const metadata = {
   archiveKind: 'external',
@@ -139,6 +140,7 @@ const verdicts = (container: Element) =>
   )
 
 afterEach(() => {
+  forgetPublicPages()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -160,6 +162,31 @@ test('findings prefer a matching historical cohort and use human medians only fo
   expect(find('food', 6)).toBeNull()
 })
 
+test('team games compare timings with pooled team games of the same leader', () => {
+  const player = pace.players[0]!
+  const team = (leader: string, p50: number) => ({
+    ...reference('campus', null, p50),
+    cohort: { ...cohort(leader, 'civgg'), mode: 'team' as const },
+    p75: null,
+  })
+  const references = [team('LEADER_OTHER', 20), team(player.leader!, 35)]
+  const find = (mode: 'duel' | 'duo' | 'squad') =>
+    referenceFinder(references, { ...pace, mode }, [], { ...cohort(player.leader!, 'civgg'), mode })('campus', null)
+  expect(find('duo')).toMatchObject({ p50: 35, cohort: { mode: 'duo', pooled: true } })
+  expect(find('squad')).toMatchObject({ p50: 35, cohort: { mode: 'squad', pooled: true } })
+  expect(find('duel')).toBeNull()
+})
+
+test('duels prefer their own leader, then every leader, and never another one', () => {
+  const player = pace.players[0]!
+  const of = (leader: string, p50: number) => ({ ...reference('campus', null, p50), cohort: cohort(leader, 'archive') })
+  const find = (references: BenchmarkData['references']) =>
+    referenceFinder(references, pace, [], cohort(player.leader!, 'archive'))('campus', null)
+  expect(find([of('*', 30), of(player.leader!, 35)])).toMatchObject({ p50: 35 })
+  expect(find([of('LEADER_OTHER', 20), of('*', 30)])).toMatchObject({ p50: 30 })
+  expect(find([of('LEADER_OTHER', 20)])).toBeNull()
+})
+
 test('pace colours follow the median band and stay off below ten games', () => {
   const point = { turn: 10, n: 12, p25: 8, p50: 10, p75: 12 }
   expect(compareValue(10.5, point)).toEqual({ difference: 0.5, color: 'gray' })
@@ -175,7 +202,7 @@ test('pace colours follow the median band and stay off below ten games', () => {
 
 test('the review compares the stats log with the cohort band, timings and verdicts', async () => {
   const view = open('?turn=10&paceSource=archive')
-  await waitFor(() => expect(screen.getByRole('img', { name: /12 games$/ })).toBeTruthy())
+  await waitFor(() => expect(screen.getAllByRole('img', { name: /12 games$/ }).length).toBeGreaterThan(0))
   const chart = (metric: string) => view.container.querySelector(`.pg-chart[data-metric="${metric}"]`)!
   expect(chart('production').querySelector('.cu-chart-band')).toBeTruthy()
   const production = chart('production').querySelector('.cu-delta')
@@ -184,7 +211,8 @@ test('the review compares the stats log with the cohort band, timings and verdic
   expect(chart('production').querySelector('.cu-cell-caption')?.textContent).toBe('Production, typical 10')
   expect(chart('science').querySelector('.cu-delta')).toBeNull()
   expect(chart('science').querySelector('.cu-cell-caption')?.textContent).toBe('Science')
-  expect(view.container.querySelector('.pg-meta')?.textContent).toContain('Turn 10')
+  expect(view.container.querySelector('.pg-game')?.textContent).toContain('Turn 10')
+  expect(view.container.querySelector('.pg-timings .cu-cohort')?.textContent).toContain('All leaders')
   expect(screen.getByRole('combobox', { name: 'Compare with' })).toBeTruthy()
 
   const timeline = screen.getByRole('group', { name: 'Your timings against typical turns' })
@@ -200,7 +228,11 @@ test('the review compares the stats log with the cohort band, timings and verdic
     'Went well': ['High production T10', 'Early First Settler T8'],
     'Work on': ['Low food T5', 'Late Second city T25'],
   })
+  expect(view.container.querySelector('.pg-detail')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Low food T5' }))
+  flush()
   const food = screen.getByRole('region', { name: 'Low food T5' })
+  expect(food.querySelector('.cu-cohort')?.textContent).toContain('12')
   expect(within(food).getByText('\u22122')).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Low food T5' }).getAttribute('aria-pressed')).toBe('true')
   fireEvent.click(screen.getByRole('button', { name: 'Late Second city T25' }))

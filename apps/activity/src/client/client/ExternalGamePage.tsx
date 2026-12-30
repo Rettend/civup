@@ -3,6 +3,7 @@ import type { PublicExternalGameAnalysisResponse, PublicExternalGameFiles } from
 import { useParams, useSearchParams } from '@solidjs/router'
 import { createMemo, createSignal, Show } from 'solid-js'
 import { buttonClass } from '../components/ui/Button'
+import { isEmbedded } from '../platform/desktop-platform'
 import { externalAnalysisView, validExternalMetadata } from './analysis-view'
 import { ArchiveFileList, isArchiveId, validArchiveFiles } from './ArchiveFiles'
 import { t } from './i18n'
@@ -54,7 +55,12 @@ export function ExternalGamePage(props: { gameId?: string } = {}) {
   const view = createMemo(() => {
     const value = data()
     return value?.status === 'completed'
-      ? externalAnalysisView(value, gameId(), slot => `${t('stats_external_player')} ${formatStatistic(slot + 1)}`)
+      ? externalAnalysisView(
+          value,
+          gameId(),
+          slot => `${t('stats_external_player')} ${formatStatistic(slot + 1)}`,
+          !isEmbedded(),
+        )
       : null
   })
   const contributedDate = (at: number) =>

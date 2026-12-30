@@ -869,6 +869,18 @@ impl Evidence {
             .collect())
     }
 
+    pub(super) fn quality(&self, stream: &str) -> Option<&BridgeQuality> {
+        let entry = self.inventory.entries.get(&self.id(stream))?;
+        entry.body.quality.as_ref()
+    }
+    pub(super) fn records(&self) -> impl Iterator<Item = &BridgeRecord> {
+        self.inventory
+            .entries
+            .values()
+            .flat_map(|entry| entry.body.observations.values())
+            .map(|observation| &observation.record)
+    }
+
     /// The report consumer must pin BEFORE starting a request, and unpin only after
     /// resolving every accepted/uncertain receipt which depends on this evidence.
     pub(super) fn set_report_pin(&mut self, id: &str, pinned: bool) -> Result<()> {

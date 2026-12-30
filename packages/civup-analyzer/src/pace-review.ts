@@ -7,6 +7,7 @@ import type {
   Finding,
   PaceMetric,
   RankBand,
+  ShippedCohort,
 } from './pace/index.ts'
 import type { ReviewTurn as GameAnalysisTurn } from './review-values.ts'
 import {
@@ -15,12 +16,17 @@ import {
   detectFindings,
   FIRST_JUDGED_END,
   findingValues,
+  isTeamMode,
+  ownLeaderOnly,
   percentile,
   paceComparison,
   paceSeries,
   recordingEnd,
+  referenceCohort,
   settledTurns,
 } from './pace/index.ts'
+export { DISTRICT_TIMINGS, districtFamily } from './pace/districts.ts'
+
 /** Players' gold is after upkeep and only CivGG's benchmarks are too, so gold from any other source is left out. */
 export function comparableBenchmarks(benchmarks: readonly Benchmark[]) {
   return benchmarks.filter(benchmark => benchmark.metric !== 'gold' || benchmark.cohort.source === 'civgg')
@@ -49,27 +55,46 @@ export const PACE_TIMINGS = [
   'firstBuilder',
   'thirdCity',
   'firstDistrict',
+  'fourthCity',
   'currency',
   'eraChange1',
   'goldenAge1',
   'governmentPlaza',
   'campus',
+  'holySite',
+  'theater',
+  'commercialHub',
+  'harbor',
+  'encampment',
+  'industrialZone',
+  'entertainmentComplex',
+  'waterPark',
+  'aqueduct',
+  'preserve',
+  'diplomaticQuarter',
+  'dam',
   'library',
   'tier2Government',
+  'feudalism',
   'eraChange2',
   'university',
   'eraChange3',
   'industrialization',
+  'neighborhood',
+  'canal',
+  'aerodrome',
+  'spaceport',
 ] as const
 
 export interface BenchmarkReference {
-  cohort: Pick<BenchmarkCohort, 'leader' | 'mode' | 'rankBand' | 'speed' | 'source'>
+  cohort: Pick<ShippedCohort, 'leader' | 'mode' | 'rankBand' | 'speed' | 'source'>
   metric: string
   turn: number | null
   n: number
   p25: number
   p50: number
-  p75: number
+  /** Null when too few players got there before their game ended. */
+  p75: number | null
 }
 
 export interface BenchmarkData {
@@ -140,7 +165,7 @@ export function paceTarget(
   }
 }
 
-/** Sources that have any series for this leader or the whole mode, with the same speed and definition. */
+/** Sources that have any series this player can be compared with, with the same speed and definition. */
 export function paceSources(benchmarks: readonly Benchmark[], target: Omit<BenchmarkCohort, 'source'> | null) {
   if (!target) return []
   const found = new Set(
@@ -149,7 +174,9 @@ export function paceSources(benchmarks: readonly Benchmark[], target: Omit<Bench
         b =>
           b.cohort.speed === target.speed &&
           (b.cohort.basis ?? 'log') === (target.basis ?? 'log') &&
-          (b.cohort.leader === target.leader || (b.cohort.leader === ALL_LEADERS && b.cohort.mode === target.mode)),
+          (ownLeaderOnly(target)
+            ? b.cohort.leader === target.leader && b.cohort.mode === target.mode
+            : b.cohort.leader === target.leader || (b.cohort.leader === ALL_LEADERS && b.cohort.mode === target.mode)),
       )
       .map(b => b.cohort.source),
   )
@@ -200,6 +227,7 @@ export function referenceFinder(
   benchmarks: readonly Benchmark[] = [],
   target: BenchmarkCohort | null = null,
 ) {
+  const team = isTeamMode(section.mode)
   const lookup = benchmarkLookup(benchmarks)
   const humans = section.players.filter(p => p.isHuman).map(p => findingValues(paceSeries(p)))
   return (metric: string, turn: number | null) => {
@@ -209,15 +237,14 @@ export function referenceFinder(
         if (match) return { ...match.point, metric, cohort: match.cohort }
       }
     }
-    const reference = references.find(
-      r =>
-        r.metric === metric &&
-        r.turn === turn &&
-        r.cohort.speed === section.speed &&
-        r.cohort.mode === section.mode &&
-        r.n >= MIN_GAMES,
-    )
-    if (reference) return reference
+    const found = references.flatMap(reference => {
+      if (reference.metric !== metric || reference.turn !== turn || reference.n < MIN_GAMES) return []
+      const cohort = referenceCohort(reference.cohort, { ...section, leader: target?.leader })
+      return cohort ? [{ ...reference, cohort }] : []
+    })
+    const best = found.find(reference => reference.cohort.leader !== ALL_LEADERS) ?? found[0]
+    if (best) return best
+    if (team) return null
     const values = humans
       .flatMap(rows => rows.filter(row => row.metric === metric && row.turn === turn).map(row => row.value))
       .sort((a, b) => a - b)
@@ -295,13 +322,31 @@ export const TIMING_ART: Record<(typeof PACE_TIMINGS)[number], { icon: string; l
   secondCity: { icon: 'ICON_CAPITAL', lane: 'expansion' },
   firstBuilder: { icon: 'ICON_UNIT_BUILDER_PORTRAIT', lane: 'expansion' },
   thirdCity: { icon: 'ICON_CAPITAL', lane: 'expansion' },
+  fourthCity: { icon: 'ICON_CAPITAL', lane: 'expansion' },
   firstDistrict: { icon: 'ICON_DISTRICT', lane: 'districts' },
   governmentPlaza: { icon: 'ICON_DISTRICT_GOVERNMENT', lane: 'districts' },
   campus: { icon: 'ICON_DISTRICT_CAMPUS', lane: 'districts' },
+  holySite: { icon: 'ICON_DISTRICT_HOLY_SITE', lane: 'districts' },
+  theater: { icon: 'ICON_DISTRICT_THEATER', lane: 'districts' },
+  commercialHub: { icon: 'ICON_DISTRICT_COMMERCIAL_HUB', lane: 'districts' },
+  harbor: { icon: 'ICON_DISTRICT_HARBOR', lane: 'districts' },
+  encampment: { icon: 'ICON_DISTRICT_ENCAMPMENT', lane: 'districts' },
+  industrialZone: { icon: 'ICON_DISTRICT_INDUSTRIAL_ZONE', lane: 'districts' },
+  entertainmentComplex: { icon: 'ICON_DISTRICT_ENTERTAINMENT_COMPLEX', lane: 'districts' },
+  waterPark: { icon: 'ICON_DISTRICT_WATER_ENTERTAINMENT_COMPLEX', lane: 'districts' },
+  aqueduct: { icon: 'ICON_DISTRICT_AQUEDUCT', lane: 'districts' },
+  preserve: { icon: 'ICON_DISTRICT_PRESERVE', lane: 'districts' },
+  diplomaticQuarter: { icon: 'ICON_DISTRICT_DIPLOMATIC_QUARTER', lane: 'districts' },
+  neighborhood: { icon: 'ICON_DISTRICT_NEIGHBORHOOD', lane: 'districts' },
+  dam: { icon: 'ICON_DISTRICT_DAM', lane: 'districts' },
+  canal: { icon: 'ICON_DISTRICT_CANAL', lane: 'districts' },
+  aerodrome: { icon: 'ICON_DISTRICT_AERODROME', lane: 'districts' },
+  spaceport: { icon: 'ICON_DISTRICT_SPACEPORT', lane: 'districts' },
   currency: { icon: 'ICON_TECH_CURRENCY', lane: 'science' },
   library: { icon: 'ICON_BUILDING_LIBRARY', lane: 'science' },
   university: { icon: 'ICON_BUILDING_UNIVERSITY', lane: 'science' },
   industrialization: { icon: 'ICON_TECH_INDUSTRIALIZATION', lane: 'science' },
+  feudalism: { icon: 'ICON_CIVIC_FEUDALISM', lane: 'government' },
   tier2Government: { icon: 'ICON_GOVERNMENT', lane: 'government' },
   eraChange1: { icon: 'ICON_GLORY_NORMAL_AGE', lane: 'government' },
   goldenAge1: { icon: 'ICON_GLORY_GOLDEN_AGE', lane: 'government' },

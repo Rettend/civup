@@ -1285,6 +1285,56 @@ fn a_report_pin_without_its_receipt_is_not_rebound_or_released_by_a_fresh_candid
         .any(|m| m.id == id && m.report_pinned));
 }
 
+#[test]
+fn a_match_without_a_victory_screen_was_conceded_only_when_followed_to_its_last_turn() {
+    let ending = |event, victory_type: Option<&str>, last_turn, lost| {
+        let temp = tempfile::tempdir().unwrap();
+        let mut game = super::fixture(temp.path());
+        let mut record = outcome().record;
+        if let BridgeEvent::Observation { observation } = &mut record.event {
+            observation.event = event;
+            observation.victory_type = victory_type.map(str::to_owned);
+        }
+        seed_stream(&game, &record.stream, 42);
+        let quality = bridge::BridgeQuality {
+            sequence_gaps: lost,
+            ..Default::default()
+        };
+        database(&game)
+            .execute(
+                "UPDATE streams SET quality=? WHERE stream=?",
+                rusqlite::params![json!(quality).to_string(), record.stream],
+            )
+            .unwrap();
+        game.evidence
+            .preserve_observation(&record, &None, now_ms())
+            .unwrap();
+        assert!(game.match_ending("session-a", "attempt-b", 1).is_none());
+        assert!(game.match_recording(&["session-b".into()]).is_none());
+        let seen = game.match_recording(&["session-a".into()]).unwrap();
+        assert_eq!(seen["turn"], 100);
+        assert_eq!(
+            seen["complete"],
+            lost == 0 && event != LifecycleEvent::Unavailable
+        );
+        assert_eq!(seen["ending"].is_object(), event == LifecycleEvent::Victory);
+        game.match_ending("session-a", "attempt-a", last_turn)
+    };
+    let science = Some("VICTORY_TECHNOLOGY");
+    assert_eq!(
+        ending(LifecycleEvent::Victory, science, 100, 1).as_deref(),
+        Some("science-0")
+    );
+    assert!(ending(LifecycleEvent::Victory, Some("VICTORY_DEFAULT"), 100, 0).is_none());
+    assert_eq!(
+        ending(LifecycleEvent::Turn, None, 100, 0).as_deref(),
+        Some("concession")
+    );
+    assert!(ending(LifecycleEvent::Turn, None, 101, 0).is_none());
+    assert!(ending(LifecycleEvent::Turn, None, 100, 1).is_none());
+    assert!(ending(LifecycleEvent::Unavailable, None, 100, 0).is_none());
+}
+
 fn archive_automatic_result(game: &mut Game, nonce: &str) -> String {
     let mut pending = outcome();
     pending.record.stream = format!("{}-{nonce}", u32::MAX);

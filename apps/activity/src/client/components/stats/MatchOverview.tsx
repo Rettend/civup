@@ -10,7 +10,7 @@ import { checkpointTurns, keyMoments, netGoldReport, OVERVIEW_METRICS, valueAt }
 import { t } from '../../client/i18n'
 import { A } from '../../client/Link'
 import { metricLabel } from '../../client/statistics-labels'
-import { chartColor, formatPercent, formatStatistic } from '../../client/StatisticsChart'
+import { formatPercent, formatStatistic, otherColor } from '../../client/StatisticsChart'
 import { Dropdown } from '../ui/Dropdown'
 import { Tabs } from '../ui/Tabs'
 import { Tooltip } from '../ui/Tooltip'
@@ -24,7 +24,9 @@ import './stats.css'
 type Metric = (typeof OVERVIEW_METRICS)[number]['metric']
 type Turns = PublicGameAnalysis['players'][number]['turns']
 
-const MARKER_KINDS = new Set<BuildStepKind>(['city', 'capture', 'wonder', 'government', 'golden-age', 'dark-age'])
+const MARKER_KINDS = new Set<BuildStepKind>(['city', 'capture', 'wonder', 'government'])
+/** The review's timings already show the ages. */
+const AGE_KINDS = new Set<BuildStepKind>(['golden-age', 'dark-age'])
 const BUILD_KINDS = new Set<BuildStepKind>(['district', 'wonder', 'governor', 'government'])
 
 /** Icon and name for an event marker or build step. */
@@ -249,7 +251,7 @@ function YieldChart(props: {
       return {
         player,
         own,
-        color: own ? 'var(--accent)' : chartColor(colour++),
+        color: own ? 'var(--accent)' : otherColor(colour++),
         points: entries.map(entry => ({
           turn: entry.turn,
           value:
@@ -284,7 +286,11 @@ function YieldChart(props: {
   // The viewer's line is drawn last so it stays on top.
   const ordered = () => [...series()].sort((a, b) => Number(a.own) - Number(b.own))
   const markers = createMemo(() =>
-    props.focusId ? buildSteps(props.report.events, props.focusId).filter(step => MARKER_KINDS.has(step.kind)) : [],
+    props.focusId
+      ? buildSteps(props.report.events, props.focusId).filter(
+          step => MARKER_KINDS.has(step.kind) || (!props.report.pace && AGE_KINDS.has(step.kind)),
+        )
+      : [],
   )
   const nearestTurn = (clientX: number) => {
     const rect = figure?.querySelector('svg')?.getBoundingClientRect()

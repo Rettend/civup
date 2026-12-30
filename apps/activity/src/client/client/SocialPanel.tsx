@@ -1,5 +1,5 @@
 import type { FriendFilter, InboxFilter } from './social-state'
-import type { Friendship, InboxItem, NotificationEvent, PresenceVisibility, SocialPlayer } from '@civup/session'
+import type { Friendship, InboxItem, PresenceVisibility, SocialPlayer } from '@civup/session'
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import { SkeletonRows } from '../components/stats/Figures'
 import { Button } from '../components/ui/Button'
@@ -9,26 +9,14 @@ import { Tabs } from '../components/ui/Tabs'
 import { TextInput } from '../components/ui/TextInput'
 import { DiscordSocialPanel } from './DiscordSocialPanel'
 import { t } from './i18n'
+import { inboxDetails } from './inbox-details'
+import { InboxList } from './InboxList'
 import { A } from './Link'
-import { locale } from './preferences'
 import { social, startSocialPresence } from './social-state'
 import { useVoice } from './VoiceProvider'
 import './social.css'
 
-export const notificationLabels: Record<NotificationEvent, Parameters<typeof t>[0]> = {
-  friend_request: 'social_friend_request',
-  friend_accepted: 'social_friend_accepted',
-  invite: 'social_match_invite',
-  result_reported: 'social_result_reported',
-  result_revised: 'social_result_revised',
-  ready_check: 'social_ready_check',
-  rank_increase: 'social_rank_increase',
-  division_change: 'social_division_change',
-  voice_join: 'social_voice_join',
-  opponent_join: 'social_opponent_join',
-  reminder: 'social_reminder',
-  friend_live: 'social_friend_live',
-}
+export { notificationLabels } from './notification-labels'
 
 /** Mount once above routes; embedded clients pass their verified Activity identity. */
 export function SocialRuntime(props: {
@@ -439,6 +427,8 @@ export function SocialPrivacySettings() {
 
 export function InboxPanel(props: { onOpenMatch: (sessionId: string) => void }) {
   const [filter, setFilter] = createSignal<InboxFilter>('all')
+  const [fresh, setFresh] = createSignal<readonly string[]>([])
+  const page = () => social.inbox()[filter()]
   const refresh = () => void social.loadInbox(filter(), false, true)
   createEffect(
     () => ({ value: filter(), generation: social.identityGeneration() }),
@@ -446,12 +436,41 @@ export function InboxPanel(props: { onOpenMatch: (sessionId: string) => void }) 
       void social.loadInbox(value)
     },
   )
+  createEffect(social.identityGeneration, () => {
+    setFresh([])
+  })
+  createEffect(
+    () => ({ id: social.identity(), items: page().items }),
+    ({ id, items }) => {
+      if (id) untrack(() => inboxDetails.load(id, items))
+    },
+  )
+  const markSeen = (ids: readonly string[]) => {
+    const seen = untrack(() => page().items)
+      .filter(item => item.readAt === null && ids.includes(item.id))
+      .map(item => item.id)
+    if (!seen.length) return
+    setFresh(previous => [...new Set([...previous, ...seen])])
+    void social.viewInbox(seen)
+  }
+  const rows = new WeakMap<Element, string>()
+  const observer = new IntersectionObserver(
+    entries => markSeen(entries.filter(entry => entry.isIntersecting).map(entry => rows.get(entry.target)!)),
+    { threshold: 0.6 },
+  )
+  const watch = (element: HTMLElement, id: string) => {
+    rows.set(element, id)
+    observer.observe(element)
+    return () => observer.unobserve(element)
+  }
   let disposed = false
   onSettled(() => {
     const focus = () => void social.loadInbox(filter())
     window.addEventListener('focus', focus)
     return () => {
       disposed = true
+      observer.disconnect()
+      social.closeInbox()
       window.removeEventListener('focus', focus)
     }
   })
@@ -461,8 +480,6 @@ export function InboxPanel(props: { onOpenMatch: (sessionId: string) => void }) 
     if (!disposed && social.isCurrent(version) && result && result !== true && response === 'accept')
       props.onOpenMatch(result.sessionId)
   }
-  const date = (value: number) =>
-    new Intl.DateTimeFormat(locale(), { dateStyle: 'medium', timeStyle: 'short' }).format(value)
   return (
     <div class="social-panel-content">
       <div class="social-panel-toolbar">
@@ -481,65 +498,35 @@ export function InboxPanel(props: { onOpenMatch: (sessionId: string) => void }) 
         </IconButton>
       </div>
       <SocialActionError keys={[`inbox:${filter()}`, 'counts']} onRetry={refresh} />
-      <Show when={!social.inbox()[filter()].items.length && social.pending().includes(`inbox:${filter()}`)}>
-        <SkeletonRows count={4} height={72} />
-      </Show>
-      <ul class="social-list">
-        <For each={social.inbox()[filter()].items}>
-          {item => (
-            <li class="social-card social-inbox-item" data-unread={!item.readAt ? 'true' : 'false'}>
-              <div class="social-item-heading">
-                <strong>{t(notificationLabels[item.event])}</strong>
-                <time datetime={new Date(item.createdAt).toISOString()}>{date(item.createdAt)}</time>
-              </div>
-              <Show when={item.payload.fromPlayerId}>
-                <A href={`/p/${encodeURIComponent(String(item.payload.fromPlayerId))}`}>{t('profile')}</A>
+      <Show
+        when={page().items.length}
+        fallback={
+          <Show
+            when={social.inboxLoaded().includes(filter())}
+            fallback={
+              <Show when={!social.errors().includes(`inbox:${filter()}`)}>
+                <SkeletonRows count={4} height={84} />
               </Show>
-              <div class="social-actions">
-                <Show when={!item.readAt}>
-                  <IconButton
-                    label={t('social_mark_read')}
-                    disabled={social.pending().includes(`read:${item.id}`)}
-                    onClick={() => void social.markRead(item.id)}
-                  >
-                    <span class="i-ph-check-bold" aria-hidden="true" />
-                  </IconButton>
-                </Show>
-                <Show
-                  when={
-                    item.actionable && item.actionId && (item.event === 'friend_request' || item.event === 'invite')
-                  }
-                >
-                  <Button
-                    variant="secondary"
-                    disabled={social.pending().includes(`inbox-action:${item.id}`)}
-                    onClick={() => void respond(item, 'accept')}
-                  >
-                    {t(item.event === 'invite' ? 'social_accept_invite' : 'social_accept')}
-                  </Button>
-                  <Button
-                    variant="quiet"
-                    disabled={social.pending().includes(`inbox-action:${item.id}`)}
-                    onClick={() => void respond(item, 'decline')}
-                  >
-                    {t('social_decline')}
-                  </Button>
-                </Show>
-                <Show when={typeof item.payload.sessionId === 'string'}>
-                  <Button variant="quiet" onClick={() => props.onOpenMatch(String(item.payload.sessionId))}>
-                    {t('social_view_match')}
-                  </Button>
-                </Show>
-              </div>
-              <SocialActionError keys={[`read:${item.id}`, `inbox-action:${item.id}`]} />
-            </li>
-          )}
-        </For>
-      </ul>
-      <Show when={!social.inbox()[filter()].items.length && !social.pending().includes(`inbox:${filter()}`)}>
-        <p>{t('social_inbox_empty')}</p>
+            }
+          >
+            <p>{t('social_inbox_empty')}</p>
+          </Show>
+        }
+      >
+        <InboxList
+          items={page().items}
+          playerId={social.identity()}
+          match={inboxDetails.match}
+          player={inboxDetails.player}
+          isNew={item => item.readAt === null || fresh().includes(item.id)}
+          busy={item => social.pending().includes(`inbox-action:${item.id}`)}
+          failed={item => social.errors().includes(`inbox-action:${item.id}`)}
+          onOpenMatch={id => props.onOpenMatch(id)}
+          onRespond={(item, response) => void respond(item, response)}
+          watch={watch}
+        />
       </Show>
-      <Show when={social.inbox()[filter()].nextCursor}>
+      <Show when={page().nextCursor}>
         <Button
           variant="quiet"
           disabled={social.pending().includes(`inbox:${filter()}`)}

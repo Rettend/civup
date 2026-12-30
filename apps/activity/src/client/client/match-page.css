@@ -12,6 +12,23 @@
 .cu-match-header[data-result='loss'] h1 {
   color: var(--loss);
 }
+.cu-match-outcome {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.cu-match-ending {
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  font-size: 13px;
+  font-weight: 600;
+}
+.cu-match-winner {
+  color: var(--fg-muted);
+  font-size: 14px;
+}
 .cu-match-actions {
   display: flex;
   flex: none;

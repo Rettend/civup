@@ -491,6 +491,14 @@ const veteranRatings = [
 export const PROFILE_FIXTURES: Record<string, ProfileFixture> = {
   'p-ana': {
     profile: profile(ANA, anaRatings, anaLeaders, {
+      recent: {
+        games: 20,
+        wins: 12,
+        ratingChange: 64,
+        streak: { result: 'win', count: 3 },
+        results: [],
+        leaders: anaLeaders.slice(0, 3).map(([leaderId]) => ({ leaderId, games: 4, wins: 3, firstPlaceRate: 75 })),
+      },
       tags: PLAYER_TAGS.regular(anaLeaders[0]![0], anaLeaders[0]![1]),
       playStyle: PLAY_STYLES.regular,
       trophies: trophies(NOW, [['Autumn League 2026', 3, 34]]),

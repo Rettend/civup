@@ -129,7 +129,9 @@ export async function decodeAnalysis(bytes: Uint8Array<ArrayBuffer>, mapping: Ar
     const result = mapping.map(s => {
       const player = report.players.find(p => p.slot === s.slot)!
       const point = player.turns.at(-1)!
-      return [s.slot, point.coverage, Object.entries(point.values).sort(([a], [b]) => a.localeCompare(b))]
+      // Older apps send no military strength, which must not make two recordings of one game differ.
+      const values = Object.entries({ ...point.values, militaryStrength: null })
+      return [s.slot, point.coverage, values.sort(([a], [b]) => a.localeCompare(b))]
     })
     return { report, samples, first, digest: await archiveHash(JSON.stringify([last, result, samples])) }
   } catch (e) {
@@ -165,6 +167,28 @@ export async function ingestPendingAnalysis(db: D1Database, bucket: R2Bucket) {
       await decodeAnalysis(new Uint8Array(await object.arrayBuffer()), JSON.parse(row.mapping_json)),
     )
   }
+}
+
+const ENDINGS = ['concession', 'science', 'culture', 'domination', 'religious', 'diplomatic', 'score']
+
+/** Never replaces a stored ending, except a concession once another recording has a victory. */
+async function saveRecordedEnding(db: D1Database, attempt: ArchiveAttempt, mapping: ArchiveSlot[], ending: string) {
+  const [type, ...slots] = ending.split('-')
+  if (!ENDINGS.includes(type!)) return
+  const winners = mapping.filter(s => slots.includes(String(s.slot))).map(s => s.playerId)
+  const victory = type !== 'concession'
+  const outcome = {
+    ...(victory ? { type: 'victory', victoryType: type } : { type }),
+    ...(victory && winners.length && { winners }),
+  }
+  await db
+    .prepare(`UPDATE matches SET draft_data=json_set(coalesce(draft_data,'{}'),'$.outcome',json(?))
+      WHERE id=? AND json_valid(coalesce(draft_data,'{}'))
+      AND (json_type(coalesce(draft_data,'{}'),'$.outcome') IS NULL
+        OR (? AND json_extract(draft_data,'$.outcome.type')='concession'
+          AND json_type(draft_data,'$.outcome.winners') IS NULL))`)
+    .bind(JSON.stringify(outcome), attempt.match_id, Number(victory))
+    .run()
 }
 
 export async function receiveAnalysis(
@@ -238,6 +262,8 @@ export async function receiveAnalysis(
     if (stored?.object_key !== key) await bucket.delete([key, publicKey])
     if (!stored) throw new ArchiveError('The players changed. Check the match again.', 409)
   }
+  const ending = new URL(request.url).searchParams.get('ending')
+  if (ending) await saveRecordedEnding(db, attempt, mapping, ending)
   const mismatch = stored.digest !== digest
   if (stored.player_id !== player || mismatch) {
     await db

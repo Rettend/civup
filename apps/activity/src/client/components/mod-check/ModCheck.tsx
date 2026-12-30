@@ -6,6 +6,7 @@ import { compareMods, formatModVersion, isModCheckProblem, isRequiredMod, requir
 import { t } from '../../client/i18n'
 import { companion, companionState, componentOperationBusy } from '../../platform/companion'
 import { bgeState, localCheck, modCheckRunning, runModCheck } from '../../platform/mod-check'
+import { SkeletonRows } from '../stats/Figures'
 import { Button } from '../ui/Button'
 import { IconButton } from '../ui/IconButton'
 import { Tooltip } from '../ui/Tooltip'
@@ -216,105 +217,109 @@ export function ModCheckPanel() {
           <span class={['i-ph-arrows-clockwise-bold', modCheckRunning() && 'cu-modcheck-spin']} aria-hidden="true" />
         </IconButton>
       </header>
-      <ul class="cu-modcheck-list">
-        <Row
-          icon="i-ph-game-controller"
-          label={t('mod_check_game')}
-          tone={check()?.installation ? 'ok' : 'warning'}
-          value={check()?.installation ? undefined : t('mod_check_game_missing')}
-          action={
-            <Show when={!check()?.installation}>
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={busy()}
-                onClick={() => void companion.chooseGame().then(refresh)}
-              >
-                {t('component_choose_game')}
-              </Button>
-            </Show>
-          }
-        />
-        <Show when={check()?.installation}>
+      <Show when={check()} fallback={<SkeletonRows count={9} height={34} />}>
+        <ul class="cu-modcheck-list">
           <Row
-            icon="i-ph-cpu"
-            label={t('mod_check_bge')}
-            tone={!bge()?.installed ? 'warning' : bge()?.update ? 'warning' : 'ok'}
-            value={
-              <>
-                {version() ?? (bge()?.installed ? undefined : t('mod_check_missing'))}
-                <Show
-                  when={check()?.release && (version() || !bge()?.installed) && check()?.release?.version !== version()}
-                >
-                  <span class="cu-modcheck-sub">
-                    {t('mod_check_latest', { version: check()?.release?.version ?? '' })}
-                  </span>
-                </Show>
-              </>
-            }
+            icon="i-ph-game-controller"
+            label={t('mod_check_game')}
+            tone={check()?.installation ? 'ok' : 'warning'}
+            value={check()?.installation ? undefined : t('mod_check_game_missing')}
             action={
-              <Show when={!bge()?.installed || bge()?.update}>
-                <Button variant="secondary" size="sm" disabled={busy() || running()} onClick={() => void fixBge()}>
-                  {t(bge()?.installed ? 'component_update' : 'component_install')}
+              <Show when={!check()?.installation}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={busy()}
+                  onClick={() => void companion.chooseGame().then(refresh)}
+                >
+                  {t('component_choose_game')}
                 </Button>
               </Show>
             }
           />
-        </Show>
-        <Row
-          icon="i-ph-file-text"
-          label={t('mod_check_logging')}
-          tone={logging() === false ? 'warning' : logging() ? 'ok' : 'off'}
-          value={logging() ? t('mod_check_on') : logging() === false ? t('mod_check_off') : undefined}
-          action={
-            <Show when={logging() === false}>
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={busy() || running()}
-                onClick={() => void companion.enableCapture().then(refresh)}
-              >
-                {t('mod_check_turn_on')}
-              </Button>
-            </Show>
-          }
-        />
-        <Show
-          when={comparison()}
-          fallback={
-            <Show when={check()}>
-              <Row icon="i-ph-puzzle-piece" label={t('mod_check_unreadable')} tone="warning" />
-            </Show>
-          }
-        >
-          {result => (
-            <>
-              <For each={result().required}>
-                {mod => {
-                  const row = () => modRow(mod)
-                  return (
-                    <Row icon={MOD_ICONS[mod.key]} label={MOD_NAMES[mod.key]} tone={row().tone} value={row().value} />
-                  )
-                }}
-              </For>
-              <Row
-                icon="i-ph-puzzle-piece"
-                label={t('mod_check_other')}
-                tone={result().extra.length ? 'problem' : 'ok'}
-                value={result().extra.length ? String(result().extra.length) : t('mod_check_none')}
-                tip={result().extra.length ? <ModList mods={result().extra} /> : undefined}
-              />
-              <Row
-                icon="i-ph-layout"
-                label={t('mod_check_ui_mods')}
-                tone="off"
-                value={uiMods().length ? String(uiMods().length) : t('mod_check_none')}
-                tip={uiMods().length ? <ModList mods={uiMods()} /> : undefined}
-              />
-            </>
-          )}
-        </Show>
-      </ul>
+          <Show when={check()?.installation}>
+            <Row
+              icon="i-ph-cpu"
+              label={t('mod_check_bge')}
+              tone={!bge()?.installed ? 'warning' : bge()?.update ? 'warning' : 'ok'}
+              value={
+                <>
+                  {version() ?? (bge()?.installed ? undefined : t('mod_check_missing'))}
+                  <Show
+                    when={
+                      check()?.release && (version() || !bge()?.installed) && check()?.release?.version !== version()
+                    }
+                  >
+                    <span class="cu-modcheck-sub">
+                      {t('mod_check_latest', { version: check()?.release?.version ?? '' })}
+                    </span>
+                  </Show>
+                </>
+              }
+              action={
+                <Show when={!bge()?.installed || bge()?.update}>
+                  <Button variant="secondary" size="sm" disabled={busy() || running()} onClick={() => void fixBge()}>
+                    {t(bge()?.installed ? 'component_update' : 'component_install')}
+                  </Button>
+                </Show>
+              }
+            />
+          </Show>
+          <Row
+            icon="i-ph-file-text"
+            label={t('mod_check_logging')}
+            tone={logging() === false ? 'warning' : logging() ? 'ok' : 'off'}
+            value={logging() ? t('mod_check_on') : logging() === false ? t('mod_check_off') : undefined}
+            action={
+              <Show when={logging() === false}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={busy() || running()}
+                  onClick={() => void companion.enableCapture().then(refresh)}
+                >
+                  {t('mod_check_turn_on')}
+                </Button>
+              </Show>
+            }
+          />
+          <Show
+            when={comparison()}
+            fallback={
+              <Show when={check()}>
+                <Row icon="i-ph-puzzle-piece" label={t('mod_check_unreadable')} tone="warning" />
+              </Show>
+            }
+          >
+            {result => (
+              <>
+                <For each={result().required}>
+                  {mod => {
+                    const row = () => modRow(mod)
+                    return (
+                      <Row icon={MOD_ICONS[mod.key]} label={MOD_NAMES[mod.key]} tone={row().tone} value={row().value} />
+                    )
+                  }}
+                </For>
+                <Row
+                  icon="i-ph-puzzle-piece"
+                  label={t('mod_check_other')}
+                  tone={result().extra.length ? 'problem' : 'ok'}
+                  value={result().extra.length ? String(result().extra.length) : t('mod_check_none')}
+                  tip={result().extra.length ? <ModList mods={result().extra} /> : undefined}
+                />
+                <Row
+                  icon="i-ph-layout"
+                  label={t('mod_check_ui_mods')}
+                  tone="off"
+                  value={uiMods().length ? String(uiMods().length) : t('mod_check_none')}
+                  tip={uiMods().length ? <ModList mods={uiMods()} /> : undefined}
+                />
+              </>
+            )}
+          </Show>
+        </ul>
+      </Show>
     </section>
   )
 }

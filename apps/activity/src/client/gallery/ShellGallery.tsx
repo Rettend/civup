@@ -1,24 +1,30 @@
+import type { PublicMatch } from '../client/public-data'
 import type { MiniFixture } from './fixtures-shell'
+import type { InboxItem } from '@civup/session'
 import { useParams, useSearchParams } from '@solidjs/router'
 import { createSignal, For, Show } from 'solid-js'
 import { applyGameSettingsPreset, createDefaultGameSettingsAgreement } from '@civup/game'
 import { GameSettingsPanel } from '../client/GameSettingsPanel'
 import { t } from '../client/i18n'
+import { InboxList } from '../client/InboxList'
 import { LobbiesView } from '../client/LobbyBrowser'
 import { actionIcon, actionLabel } from '../client/MatchActions'
 import { MatchMiniCard } from '../client/MatchMiniView'
 import SettingsPage from '../client/SettingsPage'
 import { ModCheckPanel } from '../components/mod-check/ModCheck'
 import { Button } from '../components/ui/Button'
+import { IconButton } from '../components/ui/IconButton'
 import { Menu } from '../components/ui/Menu'
 import { DraftSetupActions } from '../pages/draft-setup/DraftSetupActions'
 import { setLocalCheck } from '../platform/mod-check'
+import { ANA, BOB_PLAYER, LONG, MATCH_4V4, MATCH_CHANGED, MATCH_DUEL, MATCH_FFA12 } from './fixtures'
 import { LOBBY_FIXTURES, MINI_FIXTURES } from './fixtures-shell'
 import './shell-gallery.css'
 
 /**
  * `/shell/lobbies?state=…`, `/shell/mini` for every mini view state, `/shell/mini/<state>` over the Lobbies page,
- * `/shell/settings` for the settings layout, and `/shell/actions` for lobby and match-change buttons.
+ * `/shell/settings` for the settings layout, `/shell/inbox` for notifications, and `/shell/actions` for lobby and
+ * match-change buttons.
  */
 export function ShellGallery() {
   const params = useParams<{ view?: string; state?: string }>()
@@ -32,6 +38,8 @@ export function ShellGallery() {
           <ModCheckSheet />
         ) : params.view === 'lobby-settings' ? (
           <LobbySettingsSheet />
+        ) : params.view === 'inbox' ? (
+          <InboxSheet />
         ) : params.view === 'actions' ? (
           <ActionsSheet />
         ) : (
@@ -173,6 +181,110 @@ function MiniSheet() {
             </section>
           )}
         </For>
+      </div>
+    </div>
+  )
+}
+
+const inboxItem = (input: Partial<InboxItem> & Pick<InboxItem, 'id' | 'event' | 'createdAt'>): InboxItem => ({
+  readAt: null,
+  actionable: false,
+  actionId: null,
+  payload: {},
+  channels: [],
+  ...input,
+})
+const INBOX_MATCHES = [MATCH_4V4, MATCH_FFA12, MATCH_DUEL, MATCH_CHANGED]
+const [FIRST, FFA, DUEL, CHANGED] = INBOX_MATCHES.map(match => match.completedAt!) as [number, number, number, number]
+const resultItem = (
+  match: PublicMatch,
+  event: 'result_reported' | 'result_revised',
+  at: number,
+  readAt: number | null,
+) =>
+  inboxItem({
+    id: `result-${match.id}`,
+    event,
+    createdAt: at,
+    readAt,
+    payload: { matchId: match.id, sessionId: match.id, revision: 1 },
+  })
+const INBOX_ITEMS: InboxItem[] = [
+  inboxItem({
+    id: 'invite',
+    event: 'invite',
+    createdAt: FIRST + 7_200_000,
+    actionable: true,
+    actionId: 'invite',
+    payload: { fromPlayerId: BOB_PLAYER.playerId, sessionId: 'gallery-lobby' },
+  }),
+  resultItem(MATCH_4V4, 'result_reported', FIRST, null),
+  resultItem(MATCH_CHANGED, 'result_revised', FIRST - 3_600_000, null),
+  inboxItem({
+    id: 'request',
+    event: 'friend_request',
+    createdAt: FFA + 3_600_000,
+    actionable: true,
+    actionId: 'request',
+    payload: { fromPlayerId: LONG.playerId },
+  }),
+  resultItem(MATCH_FFA12, 'result_reported', FFA, FFA),
+  inboxItem({
+    id: 'accepted',
+    event: 'friend_accepted',
+    createdAt: DUEL + 3_600_000,
+    readAt: DUEL,
+    payload: { fromPlayerId: BOB_PLAYER.playerId },
+  }),
+  resultItem(MATCH_DUEL, 'result_reported', DUEL, DUEL),
+  resultItem({ ...MATCH_CHANGED, id: 'gallery-unknown' }, 'result_reported', CHANGED, CHANGED),
+]
+
+function InboxFrame(props: { title: string; items: readonly InboxItem[]; loading?: boolean }) {
+  return (
+    <section>
+      <h2>{props.title}</h2>
+      <aside class="client-social">
+        <div class="client-section-heading">
+          <h2>{t('inbox')}</h2>
+          <IconButton label={t('close')} side="left">
+            <span class="i-ph-x" aria-hidden="true" />
+          </IconButton>
+        </div>
+        <div class="social-panel-content">
+          <Show when={props.items.length} fallback={<p>{t('social_inbox_empty')}</p>}>
+            <InboxList
+              items={props.items}
+              playerId={ANA.playerId}
+              match={item =>
+                props.loading ? undefined : (INBOX_MATCHES.find(match => match.id === item.payload.matchId) ?? null)
+              }
+              player={item =>
+                props.loading
+                  ? undefined
+                  : ([BOB_PLAYER, LONG].find(player => player.playerId === item.payload.fromPlayerId) ?? null)
+              }
+              isNew={item => item.readAt === null}
+              busy={() => false}
+              failed={() => false}
+              onOpenMatch={() => {}}
+              onRespond={() => {}}
+            />
+          </Show>
+        </div>
+      </aside>
+    </section>
+  )
+}
+
+function InboxSheet() {
+  return (
+    <div class="cu-page">
+      <h1>Inbox</h1>
+      <div class="gallery-inbox">
+        <InboxFrame title="Notifications" items={INBOX_ITEMS} />
+        <InboxFrame title="Loading" items={INBOX_ITEMS} loading />
+        <InboxFrame title="Empty" items={[]} />
       </div>
     </div>
   )

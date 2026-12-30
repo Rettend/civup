@@ -1,10 +1,11 @@
 import type { CompanionState } from '../platform/companion'
 import { createSignal, For, onCleanup, Show } from 'solid-js'
+import { SkeletonRows } from '../components/stats/Figures'
 import { Button } from '../components/ui/Button'
 import { Dialog } from '../components/ui/Dialog'
 import { Dropdown } from '../components/ui/Dropdown'
 import { Switch } from '../components/ui/Switch'
-import { companion, companionBusy, companionState } from '../platform/companion'
+import { companion, companionBusy, companionError, companionState } from '../platform/companion'
 import { isDesktop } from '../platform/desktop-platform'
 import { shownPath } from '../platform/shown-path'
 import { CompanionFeedback } from './CompanionFeedback'
@@ -173,9 +174,8 @@ function ArchiveSettings(props: { state: CompanionState }) {
                 setPending({
                   title: t('archive_delete_copy_confirm'),
                   apply: () => {
-                    if (storage().oldFolder === folder && !storage().movingTo && !storage().deletingOldCopy) {
+                    if (storage().oldFolder === folder && !storage().movingTo && !storage().deletingOldCopy)
                       void companion.deleteOldCopy()
-                    }
                   },
                 })
               }}
@@ -223,7 +223,14 @@ export function RecordingSettings() {
   return (
     <Show when={isDesktop()}>
       <h2>{t('recording')}</h2>
-      <Show when={companionState()}>
+      <Show
+        when={companionState()}
+        fallback={
+          <Show when={!companionError()}>
+            <SkeletonRows count={8} height={46} />
+          </Show>
+        }
+      >
         {state => (
           <>
             <Switch

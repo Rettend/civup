@@ -171,9 +171,15 @@ function DesktopSaves(props: { externalGameHref?: (gameId: string) => string }) 
     return (
       <>
         <Show when={!game.playing && game.analysis !== 'done'}>
-          <Button variant="secondary" size="sm" disabled={running()} onClick={() => void analyze(game.id)}>
-            <span class="i-ph-chart-line" aria-hidden="true" />
-            {t(running() ? 'saves_analyzing' : 'saves_analyze')}
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={running()}
+            aria-busy={running() ? 'true' : undefined}
+            onClick={() => void analyze(game.id)}
+          >
+            <span class={running() ? 'i-gg:spinner animate-spin' : 'i-ph-chart-line'} aria-hidden="true" />
+            {t('saves_analyze')}
           </Button>
         </Show>
         <For each={requests().filter(request => game.matchIds.includes(request.matchId))}>
@@ -297,7 +303,7 @@ function DesktopSaves(props: { externalGameHref?: (gameId: string) => string }) 
         when={saved.list()}
         fallback={
           <Show when={!saved.failed() && (companionState() || !companionError())}>
-            <SkeletonRows count={5} height={88} />
+            <SkeletonRows count={7} height={86} />
           </Show>
         }
       >
@@ -311,7 +317,7 @@ function DesktopSaves(props: { externalGameHref?: (gameId: string) => string }) 
                 each={list().games}
                 keyed={game => game.id}
                 fallback={
-                  <Show when={!list().reading} fallback={<SkeletonRows count={5} height={88} />}>
+                  <Show when={!list().reading} fallback={<SkeletonRows count={7} height={86} />}>
                     <p class="client-saves-empty">{t('saves_empty')}</p>
                   </Show>
                 }

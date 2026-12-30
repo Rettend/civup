@@ -1491,6 +1491,22 @@ impl Recorder {
         }
         Ok(())
     }
+    pub(super) fn match_ending(
+        &self,
+        session: &str,
+        attempt: &str,
+        last_turn: i64,
+    ) -> Option<String> {
+        self.game
+            .as_ref()?
+            .match_ending(session, attempt, last_turn)
+    }
+    pub(super) fn endings(&self) -> Vec<Value> {
+        self.game.as_ref().map(|g| g.endings()).unwrap_or_default()
+    }
+    pub(super) fn match_recording(&self, sessions: &[String]) -> Option<Value> {
+        self.game.as_ref()?.match_recording(sessions)
+    }
     #[cfg(test)]
     pub(super) fn use_game(&mut self, game: super::game::Game) {
         self.owner = Some(("account-a".into(), "player-a".into(), 1));

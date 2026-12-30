@@ -667,6 +667,20 @@ async fn run_pinned(
             .attempt_id
             .as_deref()
             .ok_or_else(|| Failure::new("association_required"))?;
+        let session = fresh.session_id.clone();
+        let asked = attempt.to_owned();
+        let id = bundle.sha256.clone();
+        let ending = actor
+            .call(move |r| {
+                let last = super::analysis::last_turn(&r.root, &id);
+                Ok(last.and_then(|turn| r.match_ending(&session, &asked, turn)))
+            })
+            .await?
+            .map_or_else(String::new, |ending| format!("?ending={ending}"));
+        let path = format!(
+            "/api/games/{}/attempts/{attempt}/analysis",
+            fresh.session_id
+        );
         let bytes = payload.len() as u64;
         if let Ok(mut p) = progress.lock() {
             p.total_bytes = bytes;
@@ -676,10 +690,7 @@ async fn run_pinned(
         let response = lease
             .send(
                 reqwest::Method::POST,
-                &format!(
-                    "/api/games/{}/attempts/{attempt}/analysis",
-                    fresh.session_id
-                ),
+                &format!("{path}{ending}"),
                 None,
                 Some((payload.into(), bytes)),
             )

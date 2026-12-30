@@ -207,7 +207,7 @@ test('Lobbies holds the space of its cards until the first list arrives', async 
   const view = render(() => <Router />)
   expect(screen.getByRole('status', { name: 'Loading…' })).toBeTruthy()
   expect(screen.queryByText(/Loading/)).toBeNull()
-  expect(view.container.querySelectorAll('.lobbies-grid .lobby-card')).toHaveLength(3)
+  expect(view.container.querySelectorAll('.lobbies-grid .lobby-card')).toHaveLength(4)
   setDiscovered(true)
   flush()
   expect(screen.getByText('Open lobbies will show up here.')).toBeTruthy()

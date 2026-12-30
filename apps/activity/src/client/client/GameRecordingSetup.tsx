@@ -237,19 +237,22 @@ export function GameRecordingSetup(props: GameRecordingSetupProps) {
               {entry => (
                 <li>
                   <p>{entry.players.map(player => player.displayName).join(', ')}</p>
-                  <p>
-                    {t(
-                      entry.state === 'active'
-                        ? 'recording_saved_active'
-                        : entry.state === 'retired'
-                          ? 'recording_saved_retired'
-                          : entry.state === 'unknown'
-                            ? 'recording_saved_unknown'
-                            : entry.state === 'checking' || entry.state === 'removing'
-                              ? 'loading'
+                  <Show
+                    when={entry.state !== 'checking' && entry.state !== 'removing'}
+                    fallback={<SkeletonRows count={1} height={20} />}
+                  >
+                    <p>
+                      {t(
+                        entry.state === 'active'
+                          ? 'recording_saved_active'
+                          : entry.state === 'retired'
+                            ? 'recording_saved_retired'
+                            : entry.state === 'unknown'
+                              ? 'recording_saved_unknown'
                               : 'recording_saved_unchecked',
-                    )}
-                  </p>
+                      )}
+                    </p>
+                  </Show>
                   <Button
                     type="button"
                     variant="secondary"

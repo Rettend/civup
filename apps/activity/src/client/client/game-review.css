@@ -1,0 +1,185 @@
+.stats-page .stats-summary[data-compact] .stats-summary-row {
+  font-size: 13px;
+  padding: 6px 0;
+  gap: 10px;
+}
+.stats-page .stats-summary[data-compact] .stats-summary-head {
+  font-size: 11px;
+}
+.stats-analysis .pace-review[data-game-review] section {
+  margin-top: 0;
+}
+.pace-review[data-game-review] {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.stats-page .stats-summary[data-compact] .pg-card-head h3 {
+  margin-right: auto;
+  font-size: 14px;
+  font-weight: 600;
+}
+.stats-page .stats-summary[data-compact] .stats-summary-grid {
+  margin-top: 0;
+}
+.pg-players {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 0;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.pg-players button,
+.pg-metrics button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  gap: 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  background: none;
+  color: var(--fg-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.pg-players button {
+  padding: 4px 10px 4px 5px;
+  max-width: 170px;
+}
+.pg-players button[data-team-start] {
+  margin-left: 14px;
+}
+.pg-players button:hover,
+.pg-metrics button:hover {
+  background: var(--bg-elevated);
+  color: var(--fg);
+}
+.pg-players button[aria-pressed='true'],
+.pg-metrics button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.pg-player-label,
+.pg-end > span:last-child,
+.pg-hover > div > span:last-of-type,
+.pg-summary-player > span:last-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pg-players:has(> :nth-child(n + 7)) button:has(.cu-portrait) {
+  padding: 4px;
+}
+.pg-players:has(> :nth-child(n + 7)) button:has(.cu-portrait) .pg-player-label {
+  display: none;
+}
+.stats-analysis .pg-compare,
+.stats-analysis .pg-events {
+  margin-top: 16px;
+}
+.pg-compare .pg-card-head {
+  flex-wrap: wrap;
+}
+.pg-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.pg-metrics button {
+  width: 34px;
+  height: 34px;
+}
+.pg-lines {
+  margin: 0;
+  font-size: 12px;
+}
+.pg-lines figcaption {
+  font-size: 13px;
+  color: var(--fg-muted);
+}
+.pg-plot {
+  position: relative;
+  margin: 16px 138px 22px 40px;
+}
+.pg-plot svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  overflow: visible;
+}
+.pg-plot .pg-connector {
+  width: 20px;
+}
+.pg-end,
+.pg-hover > div,
+.pg-summary-player {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.pg-end {
+  position: absolute;
+  transform: translateY(-50%);
+  width: 114px;
+}
+.pg-end[data-active],
+.pg-hover [data-active] {
+  font-weight: 700;
+}
+.pg-plot .cu-chart-xaxis {
+  position: absolute;
+  inset: 100% 0 auto;
+}
+.pg-hover {
+  position: absolute;
+  top: 50%;
+  transform: translate(12px, -50%);
+  width: min(220px, 70%);
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  pointer-events: none;
+  box-shadow: 0 4px 16px #0005;
+}
+.pg-hover[data-left] {
+  transform: translate(calc(-100% - 12px), -50%);
+}
+.pg-hover > div {
+  margin-top: 5px;
+}
+.pg-hover b {
+  margin-left: auto;
+}
+.stats-summary[data-compact] .stats-summary-head > span:not(:first-child) {
+  text-align: right;
+}
+.stats-summary[data-compact] .stats-gold-pairs .stats-summary-head > span:nth-child(2) {
+  text-align: left;
+}
+@media (max-width: 900px) {
+  .pg-players button:has(.cu-portrait) {
+    padding: 4px;
+  }
+  .pg-players button:has(.cu-portrait) .pg-player-label {
+    display: none;
+  }
+  .pg-plot {
+    margin-right: 110px;
+  }
+  .pg-end {
+    width: 85px;
+  }
+}

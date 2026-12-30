@@ -295,15 +295,22 @@ export function compactPostgameReport(report: CivupPostgameReport): CivupCompact
       throw new Error('Events must compare consecutive turns.')
   }
   const customIds = events.some((event, index) => event.id !== `${event.sourceIndex}:${index}`)
+  const packedPace = pace && packPace(pace)
   return {
     ...rest,
     schemaVersion: 2,
-    ...(pace && { pace: packPace(pace) }),
+    ...(packedPace && { pace: packedPace }),
     players: players.map(player => {
       for (const point of player.turns) source(point.turn, point.sourceIndex)
       const turns = player.turns.map(point => point.turn)
       const coverage = packColumn(player.turns.map(point => point.coverage))
       const identity = packColumn(player.turns.map(point => point.identity))
+      const values = packAnalysisValues(player.turns)
+      const pacePlayer = packedPace?.players.find(entry => entry.slot === player.slot)
+      if (pacePlayer && values.militaryStrength !== undefined) {
+        pacePlayer.strength = values.militaryStrength
+        delete values.militaryStrength
+      }
       return {
         slot: player.slot,
         classification: player.classification,
@@ -311,7 +318,7 @@ export function compactPostgameReport(report: CivupPostgameReport): CivupCompact
         ...(!sameTurns(turns, report.coverage.turns) && { turns }),
         ...(coverage !== undefined && { coverage }),
         ...(identity !== undefined && { identity }),
-        values: packAnalysisValues(player.turns),
+        values,
       }
     }),
     events: {
@@ -341,6 +348,7 @@ export function expandCompactReport(value: Record<string, unknown>): Record<stri
   if (!(value.captures as unknown[]).every(record) || !(coverage.failed as unknown[]).every(record)) fail()
   const sources = canonicalSources(value as unknown as CivupPostgameReport)
   const sourceOf = (turn: number) => sources.get(turn) ?? fail()
+  const pacePlayers = record(value.pace) && Array.isArray(value.pace.players) ? value.pace.players.filter(record) : []
   let playerTurns = 0
   const players = (value.players as unknown[]).map(item => {
     const player = record(item) ? item : fail()
@@ -362,6 +370,11 @@ export function expandCompactReport(value: Record<string, unknown>): Record<stri
     const coverages = unpackColumn(packedCoverage, turns.length, text) ?? fail()
     const identities = unpackColumn(packedIdentity, turns.length, integer) ?? fail()
     const values = unpackAnalysisValues(packedValues, turns.length) ?? fail()
+    const strength = pacePlayers.find(entry => entry.slot === player.slot)?.strength
+    if (strength !== undefined) {
+      const column = unpackColumn(strength, turns.length, finite) ?? fail()
+      values.forEach((point, index) => (point.militaryStrength = column[index]!))
+    }
     return {
       ...rest,
       turns: turns.map((turn, index) => ({

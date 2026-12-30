@@ -56,6 +56,13 @@ export interface PublicMatchRating {
   ready: boolean
 }
 
+export type PublicMatchOutcome =
+  | {
+      type: 'victory'
+      victoryType: 'science' | 'culture' | 'domination' | 'religious' | 'diplomatic' | 'score'
+    }
+  | { type: 'concession' }
+
 export interface PublicMatch {
   id: string
   gameMode: string
@@ -75,6 +82,8 @@ export interface PublicMatch {
     source: 'vote' | 'agreement'
   } | null
   draft: PublicDraftSummary | null
+  /** How the match ended, when the game reported it. */
+  outcome?: PublicMatchOutcome
   leaderDataVersion: LeaderDataVersion | null
   participants: Array<
     PublicPlayerIdentity & {

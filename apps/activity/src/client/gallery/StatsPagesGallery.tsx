@@ -239,12 +239,19 @@ export function LeadersGallery() {
   const [search] = useSearchParams()
   resolvePlayedLeader('p-ana', leaderId => `/leaders/${leaderId}${location.search}`)
   const scope = () => searchValue(search, 'scope', 'all')
+  const state = (): { status: 'loading' | 'error' } | null =>
+    search.state === 'loading' || search.state === 'error' ? { status: search.state } : null
   const sample = () => (params.leaderId ? matchPage({ leaderId: params.leaderId }) : null)
   return (
     <LeadersView
-      statistics={ready(leaderPage(scope()))}
-      detail={params.leaderId ? ready(leaderDetail(params.leaderId, scope() as PublicLeaderScope)) : { status: 'idle' }}
-      feed={staticFeed(sample()?.items ?? [])}
+      statistics={state() ?? ready(leaderPage(scope()))}
+      detail={
+        params.leaderId
+          ? (state() ?? ready(leaderDetail(params.leaderId, scope() as PublicLeaderScope)))
+          : { status: 'idle' }
+      }
+      feed={state() ? { ...staticFeed([]), status: () => state()!.status } : staticFeed(sample()?.items ?? [])}
+      retry={() => {}}
     />
   )
 }

@@ -1,5 +1,6 @@
 import type { UpdatePhase, UpdateStatus } from '../platform/native-updates'
 import { createSignal, onSettled, Show } from 'solid-js'
+import { SkeletonRows } from '../components/stats/Figures'
 import { Button } from '../components/ui/Button'
 import { isDesktop } from '../platform/desktop-platform'
 import { nativeUpdates } from '../platform/native-updates'
@@ -89,8 +90,8 @@ export function UpdatesPanel(props: { onConfigured?: (configured: boolean) => vo
           when={status()}
           fallback={
             <>
-              <p role={failed() ? 'alert' : 'status'}>{t(failed() ? 'updates_status_failed' : 'loading')}</p>
-              <Show when={failed()}>
+              <Show when={failed()} fallback={<SkeletonRows count={3} height={26} />}>
+                <p role="alert">{t('updates_status_failed')}</p>
                 <Button variant="secondary" disabled={busy()} onClick={() => void run(nativeUpdates.status)}>
                   {t('retry')}
                 </Button>
