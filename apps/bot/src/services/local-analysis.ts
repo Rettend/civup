@@ -1,5 +1,6 @@
 import type { ArchiveAttempt, ArchiveSlot } from './game-archive.ts'
 import type { PaceRow } from '@civup/analyzer/pace/benchmarks'
+import { Buffer } from 'node:buffer'
 import { PACE_METRICS } from '@civup/analyzer/pace/benchmarks'
 import { compactPostgameReport, GAME_DETAIL_LOGS } from '@civup/analyzer/postgame'
 import { draftLeaderType } from '@civup/civ6-mod'
@@ -16,37 +17,29 @@ function large(): never {
   throw new ArchiveError('The game details are too large.', 413)
 }
 export async function boundedBytes(stream: ReadableStream<Uint8Array> | null, limit: number) {
-  if (!stream) return invalid()
-  const reader = stream.getReader()
-  const chunks: Uint8Array[] = []
-  let size = 0
-  try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      size += value.length
-      if (size > limit) {
-        await reader.cancel()
-        large()
-      }
-      chunks.push(value)
-    }
-  } finally {
-    reader.releaseLock()
-  }
-  const bytes = new Uint8Array(size)
-  let offset = 0
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset)
-    offset += chunk.length
-  }
-  return bytes
+  return new Uint8Array(await boundedBody(stream, limit).arrayBuffer())
 }
-function samplesOf(value: unknown, slots: Set<number>, last: number) {
-  if (!Array.isArray(value) || value.length > 18000) return invalid()
+
+function boundedBody(stream: ReadableStream<Uint8Array> | null, limit: number) {
+  if (!stream) return invalid()
+  let size = 0
+  return new Response(
+    stream.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          size += chunk.byteLength
+          if (size > limit) large()
+          controller.enqueue(chunk)
+        },
+      }),
+    ),
+  )
+}
+function samplesOf(input: unknown, slots: Set<number>, last: number) {
+  if (!Array.isArray(input) || input.length > 18000) return invalid()
   const seen = new Set<string>()
   const rows: PaceRow[] = []
-  for (const row of value) {
+  for (const row of input) {
     const key = `${row?.slot}:${row?.turn}`
     if (
       !slots.has(row?.slot) ||
@@ -61,22 +54,31 @@ function samplesOf(value: unknown, slots: Set<number>, last: number) {
     )
       return invalid()
     seen.add(key)
-    const metrics = Object.fromEntries(
-      PACE_METRICS.filter(m => Object.hasOwn(row.metrics, m)).map(m => [m, row.metrics[m]]),
-    )
-    if (
-      !Object.keys(metrics).length ||
-      Object.values(metrics).some(v => typeof v !== 'number' || !Number.isFinite(v) || Math.abs(v) > 1e9)
-    )
-      return invalid()
+    const metrics: PaceRow['metrics'] = {}
+    let found = false
+    for (const metric of PACE_METRICS) {
+      if (!Object.hasOwn(row.metrics, metric)) continue
+      const value = row.metrics[metric]
+      if (typeof value !== 'number' || !Number.isFinite(value) || Math.abs(value) > 1e9) return invalid()
+      metrics[metric] = value
+      found = true
+    }
+    if (!found) return invalid()
     rows.push({ turn: row.turn, slot: row.slot, metrics })
   }
   return rows.sort((a, b) => a.turn - b.turn || a.slot - b.slot)
 }
+
+async function readRecording(bytes: Uint8Array<ArrayBuffer>) {
+  const stream = new Response(bytes).body!.pipeThrough(new DecompressionStream('gzip'))
+  const text = await boundedBody(stream, 24 * mib).text()
+  // workerd's Response.text() retains the UTF-8 byte order mark.
+  return JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text)
+}
+
 export async function decodeAnalysis(bytes: Uint8Array<ArrayBuffer>, mapping: ArchiveSlot[]) {
   try {
-    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))
-    const body = JSON.parse(new TextDecoder().decode(await boundedBytes(stream, 24 * mib)))
+    const body = await readRecording(bytes)
     if (
       body.version !== 1 ||
       Object.keys(body).some(k => !['version', 'report', 'logs', 'samples', 'first', 'last'].includes(k)) ||
@@ -89,8 +91,9 @@ export async function decodeAnalysis(bytes: Uint8Array<ArrayBuffer>, mapping: Ar
       )
     )
       return invalid()
-    if (new TextEncoder().encode(JSON.stringify(body.report)).length > 4 * mib) large()
+    if (Buffer.byteLength(JSON.stringify(body.report)) > 4 * mib) large()
     const report = boundedPostgameReport(body.report)
+    body.report = undefined
     const start = report.coverage.turns[0]
     const last = report.coverage.turns.at(-1)
     if (
@@ -112,9 +115,7 @@ export async function decodeAnalysis(bytes: Uint8Array<ArrayBuffer>, mapping: Ar
       return invalid()
     const boundary = async (value: unknown, turn: number) => {
       if (typeof value !== 'string' || value.length > 8 * mib) return invalid()
-      const raw = atob(value)
-      const save = new Uint8Array(raw.length)
-      for (let i = 0; i < raw.length; i++) save[i] = raw.charCodeAt(i)
+      const save = Uint8Array.fromBase64(value)
       if (readCiv6SaveTurn(save) !== turn) return invalid()
       const hash = await archiveHash(save)
       if (!report.captures.some(c => c.turn === turn && c.duplicateOf === null && c.sha256 === hash)) return invalid()
@@ -125,6 +126,7 @@ export async function decodeAnalysis(bytes: Uint8Array<ArrayBuffer>, mapping: Ar
     const samples = samplesOf(body.samples, new Set(first.players.map(p => p.slot)), last).filter(row =>
       slots.has(row.slot),
     )
+    body.samples = undefined
     if (body.last !== undefined) {
       const end = parseCiv6SaveMetadata(await boundary(body.last, last))
       if (
@@ -136,8 +138,8 @@ export async function decodeAnalysis(bytes: Uint8Array<ArrayBuffer>, mapping: Ar
       )
         return invalid()
     }
+    body.last = undefined
     const logs = body.logs.filter((log: { name: string }) => GAME_DETAIL_LOGS.has(log.name))
-    const payload = { version: 1, report: compactPostgameReport(report), samples, logs, first: body.first }
     const result = mapping.map(s => {
       const player = report.players.find(p => p.slot === s.slot)!
       const point = player.turns.at(-1)!
@@ -145,11 +147,29 @@ export async function decodeAnalysis(bytes: Uint8Array<ArrayBuffer>, mapping: Ar
       const values = Object.entries({ ...point.values, militaryStrength: null })
       return [s.slot, point.coverage, values.sort(([a], [b]) => a.localeCompare(b))]
     })
-    return { report, samples, first, payload, digest: await archiveHash(JSON.stringify([last, result, samples])) }
+    const samplesJson = JSON.stringify(samples)
+    const digest = await archiveHash(`[${last},${JSON.stringify(result)},${samplesJson}]`)
+    return { report, first, digest, logs, firstSave: body.first as string, samplesJson, samples }
   } catch (e) {
     if (e instanceof ArchiveError && e.status === 413) large()
     return invalid()
   }
+}
+
+async function compressRecording({ report, samplesJson, logs, firstSave }: Awaited<ReturnType<typeof decodeAnalysis>>) {
+  const blob = new Blob([
+    '{"version":1,"report":',
+    JSON.stringify(compactPostgameReport(report)),
+    ',"samples":',
+    samplesJson,
+    ',"logs":',
+    JSON.stringify(logs),
+    ',"first":',
+    JSON.stringify(firstSave),
+    '}',
+  ])
+  const stream = blob.stream().pipeThrough(new CompressionStream('gzip'))
+  return boundedBytes(stream, 12 * mib)
 }
 
 const accepted = `FROM local_game_analysis a JOIN game_attempts t ON t.id=a.attempt_id AND t.current=1
@@ -157,7 +177,12 @@ const accepted = `FROM local_game_analysis a JOIN game_attempts t ON t.id=a.atte
   JOIN season_match_reports r ON r.match_id=m.id AND r.cancelled_at IS NULL
   WHERE a.pace_processed=0 AND a.settings_mismatch=0`
 
-async function paceWrites(db: D1Database, id: string, key: string, data: Awaited<ReturnType<typeof decodeAnalysis>>) {
+async function paceWrites(
+  db: D1Database,
+  id: string,
+  key: string,
+  data: Pick<Awaited<ReturnType<typeof decodeAnalysis>>, 'report' | 'samples'>,
+) {
   const plan = await preparePaceSamples(db, id, data.report, data.samples, key)
   if (!plan) return []
   return [
@@ -220,9 +245,11 @@ export async function receiveAnalysis(
   if (!mapping.some(s => s.playerId === player))
     throw new ArchiveError('Only players in this match can send a recording.', 403)
   if (Number(request.headers.get('content-length')) > 12 * mib) large()
-  const bytes = await boundedBytes(request.body, 12 * mib)
-  const data = await decodeAnalysis(bytes, mapping)
-  const { report, first, digest } = data
+  let pendingRecording: Awaited<ReturnType<typeof decodeAnalysis>> | null = await decodeAnalysis(
+    await boundedBytes(request.body, 12 * mib),
+    mapping,
+  )
+  const { report, first, digest, samples } = pendingRecording
   const players = (
     await db
       .prepare('SELECT player_id,civ_id,team FROM match_participants WHERE match_id=?')
@@ -257,11 +284,10 @@ export async function receiveAnalysis(
     (settings?.size && first.mapSize !== `MAPSIZE_${settings.size.toUpperCase()}`),
   )
   const turns = report.coverage.turns
-  const usePace = !settingsMismatch && turns[0] === 1 && data.samples.length > 0
+  const usePace = !settingsMismatch && turns[0] === 1 && samples.length > 0
   const key = `analysis/local/${crypto.randomUUID()}`
   const publicKey = `${key}/public.json`
   const remove = (keys: string[]) => bucket.delete(keys).catch(error => console.warn('[game-details:cleanup]', error))
-  let staged = false
   let status: 'stored' | 'confirmed' | 'mismatch' | 'retained' = 'stored'
   for (;;) {
     const old = await db
@@ -282,7 +308,7 @@ export async function receiveAnalysis(
       }
       const previous = (await new Response(object.body).json<{ coverage: { turns: number[] } }>()).coverage.turns
       if (turns.length <= previous.length) {
-        if (staged) await remove([key, publicKey])
+        if (!pendingRecording) await remove([key, publicKey])
         if (turns.length !== previous.length || turns.some((turn, i) => turn !== previous[i])) {
           status = 'retained'
           break
@@ -301,15 +327,14 @@ export async function receiveAnalysis(
       }
     }
 
-    const pace = usePace ? await paceWrites(db, attempt.id, key, data) : []
-    if (!staged) {
-      const output = JSON.stringify(compactPublicGameAnalysis(await buildStoredArchiveReport(db, report, attempt)))
-      const stored = new Blob([JSON.stringify(data.payload)]).stream().pipeThrough(new CompressionStream('gzip'))
-      const compressed = await boundedBytes(stored, 12 * mib)
+    const pace = usePace ? await paceWrites(db, attempt.id, key, { report, samples }) : []
+    if (pendingRecording) {
+      const compressed = await compressRecording(pendingRecording)
       try {
         await bucket.put(key, compressed)
+        const output = JSON.stringify(compactPublicGameAnalysis(await buildStoredArchiveReport(db, report, attempt)))
         await bucket.put(publicKey, output)
-        staged = true
+        pendingRecording = null
       } catch (error) {
         await remove([key, publicKey])
         throw error

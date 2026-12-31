@@ -1,8 +1,11 @@
 import type { CivupAnalysisValues, CivupPostgameReport } from './postgame-types.ts'
 import { CIVUP_ANALYSIS_METRICS } from './postgame-types.ts'
 
+const metrics = Object.keys(CIVUP_ANALYSIS_METRICS) as (keyof CivupAnalysisValues)[]
+const empty = Object.fromEntries(metrics.map(key => [key, null])) as CivupAnalysisValues
+
 export function emptyAnalysisValues(): CivupAnalysisValues {
-  return Object.fromEntries(Object.keys(CIVUP_ANALYSIS_METRICS).map(key => [key, null])) as CivupAnalysisValues
+  return { ...empty }
 }
 
 export function buildAnalysisTeams(
@@ -31,10 +34,19 @@ export function buildAnalysisTeams(
         .filter(member => member.point?.coverage === 'observed')
         .map(member => member.player.slot)
       const values = emptyAnalysisValues()
-      for (const metric of Object.keys(values) as (keyof CivupAnalysisValues)[]) {
-        const observations = selected.map(member => member.point?.values[metric] ?? null)
-        if (membershipKnown && observations.every(value => value != null))
-          values[metric] = observations.reduce<number>((sum, value) => sum + value!, 0)
+      if (membershipKnown) {
+        for (const metric of metrics) {
+          let total: number | null = 0
+          for (const member of selected) {
+            const value = member.point?.values[metric]
+            if (value == null) {
+              total = null
+              break
+            }
+            total += value
+          }
+          values[metric] = total
+        }
       }
       const group = teams.get(team) ?? { team, turns: [] }
       group.turns.push({

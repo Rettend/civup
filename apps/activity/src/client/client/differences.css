@@ -1,0 +1,62 @@
+.pg-compare {
+  scroll-margin-top: 64px;
+}
+.df-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.df-row h4 {
+  margin: 0 4px 0 0;
+  font-size: 14px;
+}
+.df-gap {
+  display: grid;
+  flex: 1 1 200px;
+  grid-template-columns: 28px auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  cursor: pointer;
+  text-align: left;
+}
+.df-gap:hover {
+  background: var(--bg-elevated);
+}
+.df-gap strong {
+  color: var(--team-1);
+  font-size: 20px;
+  line-height: 1;
+}
+.df-gap[data-team='2'] strong {
+  color: var(--team-2);
+}
+.df-label {
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.df-turn {
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.df-share {
+  display: flex;
+  grid-column: 1 / -1;
+  gap: 2px;
+  height: 5px;
+}
+.df-share i {
+  flex: 0 1 0;
+  border-radius: 2px;
+  background: var(--team-1);
+}
+.df-share i + i {
+  background: var(--team-2);
+}

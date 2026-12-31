@@ -121,12 +121,13 @@ function collect(
       else if (base.water && row.water === 'none') row.water = 'coast'
     }
     const wonder = wonders.get(tile.feature)
-    if (wonder) row.naturalWonder ??= wonder
+    if (wonder) row.naturalWonder ??= wonder.type
     if (!d || wonder || base.mountain || tile.feature === ice) continue
     const feature = features.get(tile.feature)
     if (!feature) return
-    const food = base.food + feature[0] + (resource?.food ?? 0)
-    const production = base.production + feature[1] + (resource?.production ?? 0)
+    const yields = resource?.kind === 'strategic' ? undefined : resource?.yields
+    const food = base.food + feature[0] + (yields?.[0] ?? 0)
+    const production = base.production + feature[1] + (yields?.[1] ?? 0)
     row.food += food
     row.production += production
     if (food + production >= 4) row.goodTiles++
@@ -135,7 +136,9 @@ function collect(
   return row
 }
 
-export function startFacts({ map, observedPlayers, players }: CivReplayTurnSnapshot) {
+export { around, distance, features, ice, lake, oasis, settler, terrains }
+
+export function validOpeningMap(map: CivReplayMapSnapshot) {
   if (
     !Number.isSafeInteger(map.width) ||
     map.width < 1 ||
@@ -145,12 +148,16 @@ export function startFacts({ map, observedPlayers, players }: CivReplayTurnSnaps
     !Array.isArray(map.tiles) ||
     map.width * map.height !== map.tiles.length ||
     map.tileCount !== map.tiles.length ||
-    !observedPlayers?.length ||
     map.tiles.some(
       (tile, i) => !tile || tile.index !== i || tile.x !== i % map.width || tile.y !== Math.floor(i / map.width),
     )
   )
-    return
+    return false
+  return true
+}
+
+export function startFacts({ map, observedPlayers, players }: CivReplayTurnSnapshot) {
+  if (!observedPlayers?.length || !validOpeningMap(map)) return
   const valid = (pos?: Position): pos is Position =>
     !!pos &&
     Number.isInteger(pos.x) &&

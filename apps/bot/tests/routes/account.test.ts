@@ -1,13 +1,7 @@
 import type { Env } from '../../src/env.ts'
+import type { Adapter, User } from '@rttnd/gau'
 import { afterEach, expect, test } from 'bun:test'
-import {
-  renderCancelledPage,
-  renderEmailConfirmation,
-  renderErrorPage,
-  renderSuccessPage,
-  SESSION_COOKIE_NAME,
-} from '@rttnd/gau/core'
-import { renderEmail } from '@rttnd/gau/email'
+import { createHmac } from 'node:crypto'
 import { Hono } from 'hono'
 import {
   CIVUP_ACTIVITY_GUILD_ID_HEADER,
@@ -21,6 +15,7 @@ import { bridgeAccountSocketRequest, handleAccountRequest, registerAccountRoutes
 import { hasAuthenticatedActivityAdminPermission, requireAuthenticatedActivity } from '../../src/routes/auth.ts'
 import { createAccountAdapter, createVerificationStore } from '../../src/services/account/adapter.ts'
 import { createAccountAuth, resolveAccountIdentity } from '../../src/services/account/auth.ts'
+import { createDiscordUser, SESSION_COOKIE_NAME } from '../helpers/account.ts'
 import { createSqliteD1Database } from '../helpers/d1.ts'
 import { createTestDatabase, createTestKv } from '../helpers/test-env.ts'
 
@@ -47,6 +42,7 @@ async function setup() {
     DB: createSqliteD1Database(sqlite),
     KV: createTestKv(),
     DISCORD_APPLICATION_ID: 'application',
+    ALLOWED_DISCORD_GUILD_ID: 'test-server',
     DISCORD_PUBLIC_KEY: 'unused',
     DISCORD_TOKEN: 'unused',
     CIVUP_SECRET: 'internal-test-secret',
@@ -77,10 +73,11 @@ function cookies(response: Response) {
 function providerFetch(id = discordId, username = 'player', globalName: string | null = 'Player') {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-    if (url === 'https://discord.com/api/oauth2/token')
+    if (url === 'https://discord.com/api/v10/oauth2/token')
       return Response.json({ access_token: 'provider-only-access-token', token_type: 'Bearer', expires_in: 3600 })
-    if (url === 'https://discord.com/api/users/@me')
+    if (url === 'https://discord.com/api/v10/users/@me')
       return Response.json({ id, username, global_name: globalName, avatar: null, locale: 'en-GB' })
+    if (url === `https://discord.com/api/v10/guilds/test-server/members/${id}`) return Response.json({ roles: [] })
     if (url === 'https://steamcommunity.com/openid/login' && init?.method === 'POST')
       return new Response('ns:http://specs.openid.net/auth/2.0\nis_valid:true\n')
     throw new Error(`Unexpected test provider request: ${url}`)
@@ -89,7 +86,10 @@ function providerFetch(id = discordId, username = 'player', globalName: string |
 
 async function discordLogin(env: Env['Bindings'], native = false) {
   const params = new URLSearchParams({ redirectTo: native ? desktopCallback : '/profile' })
-  if (native) params.set('code_challenge', await s256(verifier))
+  if (native) {
+    params.set('code_challenge', await s256(verifier))
+    params.set('prompt', 'consent')
+  }
   const start = await handleAccountRequest(request(`/discord?${params}`), env)
   expect(start.status).toBe(302)
   const provider = new URL(start.headers.get('Location')!)
@@ -107,10 +107,9 @@ async function discordLogin(env: Env['Bindings'], native = false) {
 
 async function enrolled(env: Env['Bindings'], id = discordId) {
   const adapter = createAccountAdapter(env.DB)
-  const user = await adapter.createUser({ name: 'Player' })
-  await adapter.linkAccount({ userId: user.id, provider: 'discord', providerAccountId: id })
+  const user = await createDiscordUser(adapter, id, 'Player')
   const auth = createAccountAuth(env)!.auth
-  const token = await auth.createSession(user.id)
+  const token = (await auth.issueSession(user.id)).token
   return { user, token, adapter, auth }
 }
 
@@ -192,25 +191,33 @@ test('Discord login keeps historical player keys and refreshes Discord presentat
   expect(JSON.stringify(sessionData)).not.toContain('provider-only-access-token')
 })
 
+function accountProxy(env: Env['Bindings']) {
+  const bot = new Hono<Env>()
+  registerAccountRoutes(bot)
+  return (req: Request) =>
+    activity.fetch(req, {
+      ACTIVITY_PUBLIC_ORIGIN: origin,
+      DISCORD_CLIENT_ID: env.DISCORD_APPLICATION_ID,
+      DISCORD_CLIENT_SECRET: env.DISCORD_CLIENT_SECRET!,
+      BOT: { fetch: (forwarded: Request) => bot.fetch(forwarded, env) } as unknown as Fetcher,
+    })
+}
+
 test.each(['cancel', 'error', 'membership', 'success'])(
   'Discord sign-in through the Activity and bot: %s',
   async flow => {
     const { env } = await setup()
     providerFetch()
-    const bot = new Hono<Env>()
-    registerAccountRoutes(bot)
-    const send = (req: Request) =>
-      activity.fetch(req, {
-        ACTIVITY_PUBLIC_ORIGIN: origin,
-        DISCORD_CLIENT_ID: env.DISCORD_APPLICATION_ID,
-        DISCORD_CLIENT_SECRET: env.DISCORD_CLIENT_SECRET!,
-        BOT: { fetch: (forwarded: Request) => bot.fetch(forwarded, env) } as unknown as Fetcher,
-      })
+    const send = accountProxy(env)
     const native = flow === 'membership' || flow === 'success'
-    if (flow === 'membership') env.ACCOUNT_APP_ONLY = 'true'
+    if (flow === 'membership') env.ALLOWED_DISCORD_GUILD_ID = undefined
     const target = native ? desktopCallback : '/profile/../games?label=<team>&view=all'
     const params = new URLSearchParams({ redirectTo: target })
-    if (native) params.set('code_challenge', await s256(verifier))
+    if (native) {
+      params.set('code_challenge', await s256(verifier))
+      params.set('prompt', 'consent')
+      env.ACCOUNT_APP_ONLY = 'true'
+    }
     const start = await send(request(`/discord?${params}`))
     expect(start.status).toBe(302)
     const provider = new URL(start.headers.get('Location')!)
@@ -237,37 +244,53 @@ test.each(['cancel', 'error', 'membership', 'success'])(
       return
     }
     expect(result.status).toBe(200)
-    const literal = /const url = (".*");/.exec(html)![1]!
-    expect(literal).not.toMatch(/[<>&\u2028\u2029]/)
-    const destination = JSON.parse(literal) as string
+    const destination = redirectUrl(html)
     if (flow === 'cancel') expect(destination).toBe(new URL(target, origin).href)
-    else expect(destination).toStartWith(`${desktopCallback}?code=`)
+    else {
+      const code = new URL(destination).searchParams.get('code')
+      const exchanged = await send(
+        request('/token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code, codeVerifier: verifier }),
+        }),
+      )
+      expect(exchanged.status).toBe(200)
+      const { token } = await exchanged.json<{ token: string }>()
+      const session = await send(request('/session', { headers: { Authorization: `Bearer ${token}` } }))
+      expect(await session.json()).toMatchObject({ user: { playerId: discordId } })
+    }
   },
 )
 
-test('Gau renders page values as text and round-trips redirect literals', () => {
-  const text = '<club> & "team"\u2028one\u2029two'
-  const redirectUrl = `${origin}/?name=${text}`
-  const options = { title: text, message: text, redirectUrl }
-  const escaped = '&lt;club&gt; &amp; &quot;team&quot;'
-  for (const html of [
-    renderCancelledPage(options),
-    renderErrorPage({ ...options, code: text }),
-    renderSuccessPage(options),
-  ]) {
-    expect(html).toContain(escaped)
-    expect(html).not.toContain('<club>')
-    const literal = /const url = (".*");/.exec(html)![1]!
-    expect(literal).not.toMatch(/[<>&\u2028\u2029]/)
-    expect(JSON.parse(literal)).toBe(redirectUrl)
-  }
-  expect(renderErrorPage({ ...options, redirectDelay: 500 })).toContain('}, 500);')
-  expect(
-    renderEmailConfirmation({ email: text, linking: true, action: text, challengeId: text, token: text }),
-  ).not.toContain('<club>')
-  expect(
-    renderEmail({ email: text, code: text, url: redirectUrl, purpose: 'signin', expiresAt: new Date(0) }).html,
-  ).not.toContain('<club>')
+function redirectUrl(html: string) {
+  return /data-redirect-url="([^"]+)"/.exec(html)![1]!.replaceAll('&amp;', '&')
+}
+
+function linkSteam(adapter: Adapter, expected: User, providerAccountId: string) {
+  return adapter.commitSignIn({
+    expected,
+    account: { provider: 'steam', providerAccountId },
+    isNewAccount: true,
+    update: {},
+    claimEmail: null,
+  })
+}
+
+test('existing 1.x bearer and cookie sessions keep their player until revoked', async () => {
+  const { env } = await setup()
+  const { user, auth } = await enrolled(env)
+  const iat = Math.floor(Date.now() / 1000)
+  const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
+  const payload = { iat, iss: origin, aud: 'civup-account', sub: user.id, exp: iat + 3600 }
+  const input = `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode(payload)}`
+  const token = `${input}.${createHmac('sha256', env.ACCOUNT_AUTH_SECRET!).update(input).digest('base64url')}`
+  const session = (headers: Record<string, string>) => resolveAccountIdentity(request('/session', { headers }), env)
+  const bearer = { Authorization: `Bearer ${token}` }
+  expect((await session(bearer))?.userId).toBe(discordId)
+  expect((await session({ Cookie: `__gau-session-token=${token}` }))?.userId).toBe(discordId)
+  await auth.revokeSessions(user.id)
+  expect(await session(bearer)).toBeNull()
 })
 
 test('silent Discord authorization reuses the configured app and returns without a session when interaction is needed', async () => {
@@ -290,10 +313,10 @@ test('silent Discord authorization reuses the configured app and returns without
     ),
     env,
   )
-  expect(refused.status).toBe(200)
-  const html = await refused.text()
-  expect(html).toContain(desktopCallback)
-  expect(html).not.toContain('?code=')
+  expect(refused.status).toBe(302)
+  const target = new URL(refused.headers.get('Location')!)
+  expect(target.searchParams.has('error')).toBe(true)
+  expect(target.searchParams.has('code')).toBe(false)
   expect(sqlite.query('SELECT COUNT(*) AS count FROM auth_accounts').get()).toEqual({ count: 0 })
   expect(await (await handleAccountRequest(request('/session'), env)).json()).toEqual({ user: null })
   const interactive = await handleAccountRequest(request('/discord?prompt=consent'), env)
@@ -313,14 +336,14 @@ test('Steam replacements and concurrent proofs enforce one current verified iden
   const { env, sqlite, adapter } = await setup()
   const first = await enrolled(env)
   const second = await enrolled(env, otherDiscordId)
-  await adapter.linkAccount({ userId: first.user.id, provider: 'steam', providerAccountId: steamId })
-  await adapter.linkAccount({ userId: second.user.id, provider: 'steam', providerAccountId: otherSteamId })
+  await linkSteam(adapter, first.user, steamId)
+  await linkSteam(adapter, second.user, otherSteamId)
   const competing = createAccountAdapter(env.DB)
-  const attempts = await Promise.allSettled([
-    adapter.linkAccount({ userId: first.user.id, provider: 'steam', providerAccountId: replacementSteamId }),
-    competing.linkAccount({ userId: second.user.id, provider: 'steam', providerAccountId: replacementSteamId }),
+  const attempts = await Promise.all([
+    linkSteam(adapter, first.user, replacementSteamId),
+    linkSteam(competing, second.user, replacementSteamId),
   ])
-  expect(attempts.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+  expect(attempts.filter(result => result === 'conflict')).toHaveLength(1)
   expect(
     sqlite
       .query("SELECT provider_account_id FROM auth_accounts WHERE user_id = ? AND provider = 'steam'")
@@ -341,7 +364,13 @@ test('Steam replacements and concurrent proofs enforce one current verified iden
     { player_id: otherDiscordId },
   ])
   await expect(
-    adapter.linkAccount({ userId: first.user.id, provider: 'discord', providerAccountId: otherDiscordId }),
+    adapter.commitSignIn({
+      expected: first.user,
+      account: { provider: 'discord', providerAccountId: otherDiscordId },
+      isNewAccount: true,
+      update: {},
+      claimEmail: null,
+    }),
   ).rejects.toThrow()
   expect(
     (await resolveAccountIdentity(request('/session', { headers: { Authorization: `Bearer ${first.token}` } }), env))
@@ -352,7 +381,7 @@ test('Steam replacements and concurrent proofs enforce one current verified iden
 test('required Discord and Steam-only enrollment are enforced at the route and database boundaries', async () => {
   const { env, sqlite, adapter } = await setup()
   const { user, token, auth } = await enrolled(env)
-  await adapter.linkAccount({ userId: user.id, provider: 'steam', providerAccountId: steamId })
+  await linkSteam(adapter, user, steamId)
   expect(
     (
       await handleAccountRequest(
@@ -361,16 +390,14 @@ test('required Discord and Steam-only enrollment are enforced at the route and d
       )
     ).status,
   ).toBe(400)
-  await expect(auth.unlinkAccount('discord', discordId, { userId: user.id })).rejects.toThrow()
+  await expect(auth.unlinkAccount(user.id, 'discord')).rejects.toThrow()
   expect(() => sqlite.run("DELETE FROM auth_accounts WHERE provider = 'discord'")).toThrow()
   expect(() =>
     sqlite.run("UPDATE auth_accounts SET provider_account_id = ? WHERE provider = 'discord'", [otherDiscordId]),
   ).toThrow()
   const orphan = await adapter.createUser({ name: 'Same nickname', email: 'same@example.test', role: 'moderator' })
   expect(orphan.role).toBe('user')
-  await expect(
-    adapter.linkAccount({ userId: orphan.id, provider: 'steam', providerAccountId: replacementSteamId }),
-  ).rejects.toThrow()
+  await expect(linkSteam(adapter, orphan, replacementSteamId)).rejects.toThrow()
   expect((await handleAccountRequest(request('/steam'), env)).status).toBe(404)
   expect(
     (await handleAccountRequest(request('/link/discord', { headers: { Authorization: `Bearer ${token}` } }), env))
@@ -385,7 +412,7 @@ test('required Discord and Steam-only enrollment are enforced at the route and d
       loginProviders: ['discord'],
     }),
   ).toBe('not_found')
-  const orphanToken = await auth.createSession(orphan.id)
+  const orphanToken = (await auth.issueSession(orphan.id)).token
   expect(
     await resolveAccountIdentity(request('/session', { headers: { Authorization: `Bearer ${orphanToken}` } }), env),
   ).toBeNull()
@@ -405,7 +432,7 @@ test('desktop callback codes require the right PKCE transaction and can be redee
   const { callback, start, provider } = await discordLogin(env, true)
   expect(callback.status).toBe(200)
   const html = await callback.text()
-  const target = new URL(JSON.parse(/const url = ("[^"]+");/.exec(html)![1]!))
+  const target = new URL(redirectUrl(html))
   expect(`${target.protocol}//${target.host}${target.pathname}`).toBe(desktopCallback)
   const code = target.searchParams.get('code')!
   expect(code).toMatch(/^[A-Za-z0-9_-]{43}$/)
@@ -494,7 +521,9 @@ test('account wrappers reject token launch URLs, callback overrides, unsafe redi
 test('canonical APIs use current Discord identity and manually assigned role, never supplied IDs or stale JWT roles', async () => {
   const { env, sqlite } = await setup()
   const { user, auth } = await enrolled(env)
-  const token = await auth.createSession(user.id, { role: 'moderator', isAdmin: true, playerId: otherDiscordId })
+  const { token } = await auth.issueSession(user.id, {
+    data: { role: 'moderator', isAdmin: true, playerId: otherDiscordId },
+  })
   const app = new Hono<Env>()
   registerAccountRoutes(app)
   app.post('/api/permission', c => {
@@ -524,7 +553,7 @@ test('canonical APIs use current Discord identity and manually assigned role, ne
   expect(await (await send()).json()).toMatchObject({ moderator: true })
   sqlite.run("UPDATE auth_users SET role = 'user' WHERE id = ?", [user.id])
   expect(await (await send()).json()).toMatchObject({ moderator: false })
-  await auth.updateUser({ id: user.id, role: 'moderator' })
+  await auth.adapter.updateUser({ id: user.id, role: 'moderator' })
   expect(await (await send()).json()).toMatchObject({ moderator: false })
   const invalid = await app.fetch(
     new Request(`${origin}/api/permission`, {
@@ -620,24 +649,27 @@ test('cookie mutations and websocket upgrades reject cross-site requests while t
 
 test('native Steam linking opens only an opaque single-use handoff and keeps Discord presentation', async () => {
   const { env, sqlite } = await setup()
-  const { user, token } = await enrolled(env)
+  const { user, token, adapter } = await enrolled(env)
+  expect(await linkSteam(adapter, user, otherSteamId)).not.toBe('conflict')
+  env.ACCOUNT_APP_ONLY = 'true'
   providerFetch()
+  const send = accountProxy(env)
   const params = new URLSearchParams({
     redirect: 'false',
     redirectTo: desktopCallback,
     code_challenge: await s256(verifier),
   })
-  const handoff = await handleAccountRequest(
-    request(`/link/steam?${params}`, { headers: { Authorization: `Bearer ${token}` } }),
-    env,
-  )
+  const handoff = await send(request(`/link/steam?${params}`, { headers: { Authorization: `Bearer ${token}` } }))
   const launchUrl = (await handoff.json()).url
   expect(launchUrl).not.toContain(token)
   expect(new URL(launchUrl).searchParams.has('link_code')).toBe(true)
-  const begin = await handleAccountRequest(new Request(launchUrl), env)
-  expect(begin.status).toBe(302)
-  expect((await handleAccountRequest(new Request(launchUrl), env)).status).toBe(401)
-  const provider = new URL(begin.headers.get('Location')!)
+  const confirmation = await send(new Request(launchUrl))
+  expect(confirmation.status).toBe(200)
+  const body = new URLSearchParams({ link_code: new URL(launchUrl).searchParams.get('link_code')!, action: 'continue' })
+  const begin = await send(request('/link/steam', { method: 'POST', headers: { Origin: origin }, body }))
+  expect(begin.status).toBe(200)
+  expect((await send(new Request(launchUrl))).status).toBe(401)
+  const provider = new URL(redirectUrl(await begin.text()))
   const callbackUrl = new URL(provider.searchParams.get('openid.return_to')!)
   const identity = `https://steamcommunity.com/openid/id/${steamId}`
   for (const [key, value] of Object.entries({
@@ -653,16 +685,15 @@ test('native Steam linking opens only an opaque single-use handoff and keeps Dis
     'openid.sig': 'verified-by-provider',
   }))
     callbackUrl.searchParams.set(key, value)
-  const callback = await handleAccountRequest(new Request(callbackUrl, { headers: { Cookie: cookies(begin) } }), env)
+  const callback = await send(new Request(callbackUrl, { headers: { Cookie: cookies(begin) } }))
   expect(callback.status).toBe(200)
-  expect(await callback.text()).toContain(`${desktopCallback}?code=`)
+  expect(redirectUrl(await callback.text())).toBe(`${desktopCallback}?linked=steam`)
   expect(
     sqlite.query("SELECT provider_account_id FROM auth_accounts WHERE user_id = ? AND provider = 'steam'").get(user.id),
   ).toEqual({ provider_account_id: steamId })
   expect(sqlite.query('SELECT name FROM auth_users WHERE id = ?').get(user.id)).toEqual({ name: 'Player' })
-  const unlinked = await handleAccountRequest(
+  const unlinked = await send(
     request('/unlink/steam', { method: 'POST', headers: { Authorization: `Bearer ${token}` } }),
-    env,
   )
   expect(unlinked.status).toBe(200)
   expect(

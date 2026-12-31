@@ -47,6 +47,19 @@ interface PaceGroupChoice {
 
 const LIVE_METRICS: readonly PaceMetric[] = [...CARD_METRICS, 'militaryStrength']
 
+/** Pairs in the overlay's two columns, left then right. */
+const OVERLAY_METRICS: readonly PaceMetric[] = [
+  'food',
+  'production',
+  'culture',
+  'science',
+  'gold',
+  'faith',
+  'population',
+  'cities',
+  'militaryStrength',
+]
+
 const RANKS = {
   squire: { tier: 'tier4', label: 'pace_rank_squire' },
   gladiator: { tier: 'tier3', label: 'pace_rank_gladiator' },
@@ -109,10 +122,10 @@ export function PaceCard(props: PaceCardProps) {
   const rows = createMemo(() => {
     const row = latest()
     if (!row) return []
-    return LIVE_METRICS.flatMap((metric): CardRow[] => {
+    return (props.compact ? OVERLAY_METRICS : LIVE_METRICS).flatMap((metric): CardRow[] => {
       const value = row.metrics[metric]
       if (value != null) return [comparePace(benchmarks(), choice()?.cohort ?? null, metric, row.turn, value)]
-      return metric === 'gold' || metric === 'militaryStrength'
+      return props.compact || metric === 'gold' || metric === 'militaryStrength'
         ? [{ metric, value: null, point: null, difference: null, tone: null }]
         : []
     })

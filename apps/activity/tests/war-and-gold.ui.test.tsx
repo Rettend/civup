@@ -76,11 +76,9 @@ test('the overview shows gold deals and leaves fighting to the Military tab', ()
   const names = within(screen.getByRole('group', { name: 'Metric' }))
     .getAllByRole('button')
     .map(button => button.getAttribute('aria-label'))
-  for (const moved of ['Units present', 'Military strength', 'Damage dealt', 'Units defeated'])
-    expect(names).not.toContain(moved)
-  expect(
-    within(screen.getByRole('group', { name: 'Team lead' })).getByRole('button', { name: 'Military strength' }),
-  ).toBeTruthy()
+  for (const moved of ['Units present', 'Damage dealt', 'Units defeated']) expect(names).not.toContain(moved)
+  expect(names).toContain('Military strength')
+  expect(new Set(names).size).toBe(names.length)
   expect(page.container.querySelector('.mt-tab')).toBeNull()
 })
 
@@ -193,33 +191,39 @@ test('a city taken on the last turn is in the facts, the events and the totals o
   expect(page.container.querySelector('.mt-extras')?.textContent).toContain('Cities captured 1')
 })
 
-test('switching the player changes no order, no team colour and no team lead', () => {
+test('switching the player only moves the gold line, with no change in order, team colours or team lead', () => {
   const read = (tab: string | undefined, pacePlayer: string) => {
     const { container, unmount } = show(concededView(), { pacePlayer, tab })
     const texts = (selector: string) => [...container.querySelectorAll(selector)].map(node => node.textContent)
     const found = {
       buttons: texts('.pg-players:not(.ds-shares) .pg-player-label'),
       names: [...container.querySelectorAll('.pg-board, .ds-table, .pg-gold, .pg-starts, .mt-tab > .mt-card')].map(
-        section =>
-          [...section.querySelectorAll('.pg-board-name, .pg-start')].map(
-            node => node.getAttribute('aria-label') ?? node.textContent,
-          ),
+        section => [...section.querySelectorAll('.pg-board-name, .sw-player')].map(node => node.textContent),
       ),
-      sides: texts('.pg-side'),
-      lead: container.querySelector('.pg-sides + .cu-chart .cu-adv-line')?.getAttribute('d'),
-      colors: [...container.querySelectorAll('.pg-lines g[data-series]')]
-        .map(line => [line.getAttribute('data-series'), line.getAttribute('stroke')].join())
-        .sort(),
+      sides: texts('.pg-lead-sides > span'),
+      lead: container.querySelector('.pg-lead .cu-adv-line')?.getAttribute('d'),
     }
+    const colors = Object.fromEntries(
+      [...container.querySelectorAll('.pg-lines g[data-series]')].map(line => [
+        line.getAttribute('data-series')!,
+        line.getAttribute('stroke')!,
+      ]),
+    )
     unmount()
-    return found
+    return { found, colors }
   }
   for (const tab of [undefined, 'military']) {
-    const first = read(tab, '0')
-    expect(read(tab, '5')).toEqual(first)
+    const { found: first, colors } = read(tab, '0')
+    const second = read(tab, '5')
+    expect(second.found).toEqual(first)
     expect(first.names.length).toBeGreaterThan(1)
     for (const names of first.names) expect(names).toEqual(first.buttons)
-    expect(new Set(first.colors.map(line => line.split(',')[1]))).toEqual(new Set(['var(--team-1)', 'var(--team-2)']))
+    const gold = [colors, second.colors].map(lines => Object.keys(lines).filter(key => lines[key] === 'var(--accent)'))
+    expect(gold.map(keys => keys.length)).toEqual([1, 1])
+    expect(gold[0]).not.toEqual(gold[1])
+    const others = Object.keys(colors).filter(key => !gold.flat().includes(key))
+    expect(new Set(others.map(key => colors[key]))).toEqual(new Set(['var(--team-1)', 'var(--team-2)']))
+    for (const key of others) expect(second.colors[key]).toBe(colors[key])
   }
 })
 
@@ -420,18 +424,30 @@ test('unlocked kinds and finished districts are counted for the ones that share 
   expect(discountStory({ ...view, coverage: later }, subject)).toBeNull()
 })
 
+test('a kind can be discounted only while fewer of it were placed than the average', () => {
+  const view = discountView([
+    district('CAMPUS', 11, 13, false),
+    district('CAMPUS', 12, 14, null),
+    district('HARBOR', 22, 25, true),
+  ])
+  const story = discountStory(
+    view,
+    view.subjects.find(entry => entry.slot === 0)!,
+  )!
+  const stretches = Object.fromEntries(story.rows.map(row => [row.unlock!.by, row.possible]))
+  expect(stretches.TECH_WRITING).toEqual([])
+  expect(stretches.TECH_CELESTIAL_NAVIGATION![0]).toEqual({ from: 18, to: 22 })
+  expect(stretches.CIVIC_DRAMA_POETRY![0]!.from).toBe(30)
+})
+
 test('the discount timeline follows the selected player and needs their techs', () => {
   const view = discountView()
   const { container, unmount } = show(view, { pacePlayer: '0' })
   const timeline = container.querySelector<HTMLElement>('.ds-story')!
-  expect([...timeline.querySelectorAll('.ds-mark img')].map(icon => icon.getAttribute('alt'))).toEqual([
-    'Campus',
-    'Harbor',
-    'Theater Square',
-    'Campus',
-    'Campus',
-    'Harbor',
-  ])
+  const kinds = [...timeline.querySelectorAll('.ds-story-kind')]
+  expect(kinds.map(kind => kind.textContent)).toEqual(['Campus', 'Harbor', 'Theater Square'])
+  const lanes = [...timeline.querySelectorAll('.ds-kind-lane')]
+  expect(lanes.map(lane => lane.querySelectorAll('.ds-mark').length)).toEqual([2, 1, 0])
   expect(timeline.querySelectorAll('[data-unused]')).toHaveLength(1)
   expect(within(timeline).getAllByRole('img', { name: 'Discounted' })).toHaveLength(1)
   unmount()
@@ -443,7 +459,7 @@ test('a full price shows the unlocked kinds that were not placed yet', async () 
     pacePlayer: '0',
   })
   const timeline = container.querySelector<HTMLElement>('.ds-story')!
-  fireEvent.focusIn(within(timeline).getAllByRole('img', { name: 'Campus' })[2]!)
+  fireEvent.focusIn(within(timeline).getAllByRole('img', { name: 'Campus' })[1]!)
   const tip = await screen.findByRole('tooltip')
   expect(tip.textContent).toContain('1 finished, 2 types unlocked')
   expect(tip.textContent).toContain('Unlocked, not placed')
@@ -467,7 +483,7 @@ test('an unlock that led to another tech is not dimmed and names it', async () =
   ])
   show({ ...view, events }, { pacePlayer: '0' })
   const timeline = document.querySelector<HTMLElement>('.ds-story')!
-  fireEvent.focusIn(within(timeline).getAllByRole('img', { name: 'Campus' })[0]!)
+  fireEvent.focusIn(within(timeline).getAllByText('Campus')[0]!)
   expect((await screen.findByRole('tooltip')).textContent).toContain('Writing T10, needed for Currency T24')
 })
 

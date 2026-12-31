@@ -149,10 +149,9 @@
   padding: 4px 24px 4px 16px;
 }
 .ds-story-grid {
-  position: relative;
   display: grid;
   grid-template-columns: 150px minmax(0, 1fr);
-  gap: 6px 14px;
+  gap: 0 14px;
   margin-top: 8px;
 }
 .ds-story-label {
@@ -163,7 +162,22 @@
 .ds-story-lines {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  line-height: 17px;
+}
+.ds-story-kind {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: 240px;
+}
+.ds-story-kind > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ds-story-kind[data-unused] {
+  opacity: 0.45;
 }
 .ds-story-lines > span::before {
   content: '';
@@ -181,6 +195,27 @@
   z-index: 1;
   grid-column: 2;
 }
+.ds-counts {
+  margin-bottom: 8px;
+}
+.ds-kind-lane {
+  height: 21px;
+}
+.ds-line,
+.ds-possible {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.ds-line {
+  height: 2px;
+  background: var(--border);
+}
+.ds-possible {
+  height: 13px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--win) 40%, var(--bg-panel, #17171a));
+}
 .ds-lane > svg {
   display: block;
   width: 100%;
@@ -189,7 +224,7 @@
 .ds-lane path {
   fill: none;
   stroke: var(--fg-subtle);
-  stroke-width: 1.5;
+  stroke-width: 2;
   vector-effect: non-scaling-stroke;
 }
 .ds-lane path[data-line='finished'] {
@@ -197,18 +232,17 @@
 }
 .ds-mark {
   position: absolute;
+  top: 50%;
+  z-index: var(--ds-layer);
   display: flex;
-  transform: translateX(-50%);
+  transform: translate(-50%, -50%);
 }
 .ds-mark > *,
 .ds-mark > * > * {
   display: flex;
 }
 .ds-mark:is(:hover, :focus-within) {
-  z-index: 1;
-}
-.ds-mark[data-unused] img {
-  opacity: 0.35;
+  z-index: 99;
 }
 .ds-axis {
   height: 16px;
@@ -218,17 +252,6 @@
 .ds-axis > span {
   position: absolute;
   transform: translateX(-50%);
-}
-.ds-possible {
-  position: absolute;
-  inset: 0;
-  grid-row: 1 / 4;
-  grid-column: 2;
-}
-.ds-possible > span {
-  position: absolute;
-  inset-block: 0;
-  background: color-mix(in srgb, var(--win) 12%, transparent);
 }
 @media (min-width: 1101px) {
   .ds-totals[data-crowded] .ds-row {

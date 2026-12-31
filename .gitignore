@@ -5,7 +5,6 @@ node_modules
 out
 dist
 *.tgz
-!/vendor/gau/dist/
 
 # code coverage
 coverage

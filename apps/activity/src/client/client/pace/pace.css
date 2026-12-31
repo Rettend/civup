@@ -180,7 +180,7 @@ html.pace-window body {
   max-height: 100vh;
   box-sizing: border-box;
   padding: 10px 12px 12px;
-  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  background: color-mix(in srgb, var(--bg) 86%, transparent);
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   color: var(--fg);

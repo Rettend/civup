@@ -1,16 +1,16 @@
 import type { AnalysisView } from './analysis-view'
 import type { MatchVote } from './match-votes'
+import type { GameRating } from './PlayerRating'
 import type { StatisticsSearch } from './public-data'
-import type { CivupAnalysisMetric } from '@civup/analyzer/postgame'
 import { createMemo, For, Show } from 'solid-js'
 import { InfoTip } from '../components/stats/Figures'
 import { teamName } from '../components/stats/format'
 import { LeaderPortrait } from '../components/stats/Identity'
 import { Tabs } from '../components/ui/Tabs'
-import { Tooltip } from '../components/ui/Tooltip'
-import { CivIcon, TurnTimeline } from '../components/viz'
-import { counted, viewSeries } from './analysis-view'
-import { CompareChart } from './CompareChart'
+import { TurnTimeline } from '../components/viz'
+import { isEmbedded } from '../platform/desktop-platform'
+import { counted } from './analysis-view'
+import { Differences } from './Differences'
 import { formatStatistic as number } from './format-statistic'
 import { outcomeLabel, outcomeWinners } from './game-outcome'
 import { GoldDeals } from './GoldDeals'
@@ -21,8 +21,8 @@ import { hasMilitary, MilitaryTab } from './MilitaryTab'
 import { PaceReview, PlayerResult, selectedSubject } from './PaceReview'
 import { PlayerButtons } from './PlayerButtons'
 import { PlayerFacts } from './PlayerFacts'
+import { RatingCard, ratingShown } from './PlayerRating'
 import { searchValue } from './public-data'
-import { metricLabel } from './statistics-labels'
 import './game-review.css'
 
 export interface ExplorerProps {
@@ -32,10 +32,18 @@ export interface ExplorerProps {
   reviewPart?: 'teams'
   vote?: MatchVote | null
   search: StatisticsSearch
+  /** Every player's score, or nothing for a game that has none. */
+  rating?: GameRating | null
   update: (value: Record<string, string | undefined>) => void
 }
 
-type PlayerProps = Pick<ExplorerProps, 'view' | 'viewerId' | 'search' | 'update'>
+type PlayerProps = Pick<ExplorerProps, 'view' | 'viewerId' | 'search' | 'update' | 'vote' | 'rating'>
+
+/** Scores wait until the vote is answered or skipped, so they don't sway it. */
+const ratingHidden = (props: Pick<ExplorerProps, 'vote'>) => !!props.vote && !props.vote.settled()
+
+const shownRating = (props: Pick<ExplorerProps, 'view' | 'rating'>) =>
+  ratingShown(gameMode(props.view)) ? props.rating : null
 
 const militaryShown = (props: Pick<ExplorerProps, 'view' | 'search'>) =>
   searchValue(props.search, 'tab') === 'military' && hasMilitary(props.view)
@@ -69,7 +77,13 @@ export function PlayerBar(props: PlayerProps & { tabs?: boolean }) {
       }
     >
       <div class="pg-players" role="group" aria-label={t('stats_pace_player')}>
-        <PlayerButtons view={props.view} selected={selected()} update={props.update} />
+        <PlayerButtons
+          view={props.view}
+          selected={selected()}
+          update={props.update}
+          rating={shownRating(props)}
+          ratingHidden={ratingHidden(props)}
+        />
         <Show when={props.tabs}>
           <GameTabs view={props.view} search={props.search} update={props.update} />
         </Show>
@@ -125,69 +139,6 @@ export function GameHeader(props: PlayerProps) {
   )
 }
 
-const metrics = [
-  ['treasury', 'ICON_GOLD'],
-  ['technologies', 'ICON_TECHBOOSTED'],
-  ['civics', 'ICON_CIVICBOOSTED'],
-  ['districtsBuilt', 'ICON_DISTRICT'],
-  ['improvements', 'ICON_UNIT_BUILDER'],
-  ['tradeRoutes', 'ICON_TRADEROUTE'],
-  ['wonders', 'ICON_DISTRICT_WONDER'],
-] as const satisfies readonly [CivupAnalysisMetric, string][]
-
-function ComparePlayers(props: PlayerProps) {
-  const options = createMemo(() =>
-    metrics.filter(([key]) =>
-      props.view.subjects.some(subject =>
-        subject.turns.some(point => counted(point) && Number.isFinite(point.values[key]) && point.values[key] !== 0),
-      ),
-    ),
-  )
-  const metric = createMemo(
-    () => options().find(([key]) => key === searchValue(props.search, 'metric'))?.[0] ?? options()[0]?.[0],
-  )
-  const series = createMemo(() => {
-    const key = metric()
-    return key ? viewSeries(props.view, key).filter(row => row.points.some(point => point.y != null)) : []
-  })
-  return (
-    <Show when={metric()}>
-      {key => (
-        <section class="pg-card pg-compare">
-          <div class="pg-card-head">
-            <h4>{t('stats_compare_players')}</h4>
-            <div class="pg-metrics" role="group" aria-label={t('stats_metric')}>
-              <For each={options()}>
-                {([value, icon]) => (
-                  <Tooltip content={metricLabel(value)}>
-                    {trigger => (
-                      <button
-                        {...trigger}
-                        type="button"
-                        aria-label={metricLabel(value)}
-                        aria-pressed={value === key() ? 'true' : 'false'}
-                        onClick={() => props.update({ metric: value })}
-                      >
-                        <CivIcon id={icon} size={22} />
-                      </button>
-                    )}
-                  </Tooltip>
-                )}
-              </For>
-            </div>
-          </div>
-          <CompareChart
-            title={metricLabel(key())}
-            view={props.view}
-            series={series()}
-            selected={selectedSubject(props.view, props.search, props.viewerId)}
-          />
-        </section>
-      )}
-    </Show>
-  )
-}
-
 export function GameReview(props: ExplorerProps) {
   const coverage = () => props.view.coverage
   const last = () => coverage().turns.at(-1) ?? 0
@@ -222,7 +173,13 @@ export function GameReview(props: ExplorerProps) {
         fallback={<p role="status">{t('stats_no_observations')}</p>}
       >
         <Show when={!militaryShown(props)} fallback={<MilitaryTab view={props.view} you={you()} />}>
-          <MatchVoteRow vote={props.vote} />
+          <Show when={!props.reviewPart}>
+            <MatchVoteRow vote={props.vote} />
+          </Show>
+          <Show when={!isEmbedded()}>
+            <Differences view={props.view} you={you()} update={props.update} />
+          </Show>
+          <RatingCard rating={shownRating(props)} you={you()} hidden={ratingHidden(props)} />
           <PaceReview
             part={props.reviewPart}
             view={props.view}
@@ -231,7 +188,6 @@ export function GameReview(props: ExplorerProps) {
             search={props.search}
             update={props.update}
           />
-          <ComparePlayers {...props} />
           <Show when={events().length}>
             <section class="pg-card pg-events">
               <div class="pg-card-head">

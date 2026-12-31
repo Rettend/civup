@@ -96,6 +96,7 @@ export async function publishDesktop(
   tree: string,
   dir: string,
   hashes: Record<string, string>,
+  notes: string,
   publish: boolean,
   log: (text: string) => void = console.warn,
 ) {
@@ -129,7 +130,7 @@ export async function publishDesktop(
     log(`gh ${args.map(arg => JSON.stringify(arg)).join(' ')}`)
     if (publish) store.write(args)
   }
-  const create = (tag: string) =>
+  const create = (tag: string, title: string, text: string) =>
     action([
       'release',
       'create',
@@ -140,9 +141,9 @@ export async function publishDesktop(
       commits[0]!.sha,
       '--latest=false',
       '--title',
-      tag,
+      title,
       '--notes',
-      'CivUp for Windows',
+      text,
     ])
   const upload = (tag: string, file: string) => action(['release', 'upload', tag, '--repo', repo, resolve(dir, file)])
   const remove = (a: Asset) => action(['api', '--method', 'DELETE', `${api}/releases/assets/${a.id}`])
@@ -167,7 +168,7 @@ export async function publishDesktop(
   await readChannel(initial.current)
   // Never overwrite a completed versioned asset, even when retrying a partial upload.
   for (const a of initial.release?.assets ?? []) if (a.state !== 'starter') await verify(a)
-  if (!initial.release) create(n.tag)
+  if (!initial.release) create(n.tag, `CivUp ${version}`, notes)
   for (const file of files) {
     const a = initial.release?.assets.find(asset => asset.name === file)
     if (a?.state === 'uploaded') continue
@@ -190,7 +191,8 @@ export async function publishDesktop(
     log('The desktop channel already matches this build.')
     return
   }
-  if (!current) create(channel)
+  action(['release', 'edit', n.tag, '--repo', repo, '--latest'])
+  if (!current) create(channel, 'CivUp updates', 'The app checks this for new versions.')
   if (previous.bytes && publish) await store.backup(previous.bytes)
   // Delete only the observed asset ID. A concurrent replacement must never be clobbered.
   if (previous.asset) remove(previous.asset)

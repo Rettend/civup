@@ -833,5 +833,6 @@
   "social_system_denied": "Alertes système bloquées. Autorisez les notifications dans les paramètres du navigateur.",
   "social_system_unavailable": "Alertes système indisponibles ici. Sous Windows, utilisez l’application installée ou un navigateur compatible.",
   "social_system_waiting": "Les alertes système nécessitent votre autorisation sur cet appareil.",
-  "social_defer_limit": "Pendant votre match, conservez jusqu’à 16 alertes pendant 90 secondes. Les alertes plus anciennes restent silencieuses. Cette version ne détecte pas si la fenêtre du jeu est au premier plan."
+  "social_defer_limit": "Pendant votre match, conservez jusqu’à 16 alertes pendant 90 secondes. Les alertes plus anciennes restent silencieuses. Cette version ne détecte pas si la fenêtre du jeu est au premier plan.",
+  "stats_pace_starts": "Spawns"
 }

@@ -11,6 +11,7 @@ export const authUsers = sqliteTable(
     role: text('role', { enum: ['user', 'moderator'] })
       .notNull()
       .default('user'),
+    sessionVersion: integer('session_version').notNull().default(0),
     createdAt: integer('created_at').notNull(),
   },
   table => [check('auth_user_role', sql`${table.role} IN ('user', 'moderator')`)],

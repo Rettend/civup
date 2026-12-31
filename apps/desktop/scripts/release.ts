@@ -1,7 +1,7 @@
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { freemem } from 'node:os'
 import { relative, resolve } from 'node:path'
-import { assertReleaseGameData } from '../../../config/game-data'
+import { analyzerAssets, assertReleaseGameData } from '../../../config/game-data'
 import { manifest, names, requireTarget, sha256, updates, validateFiles, versionParts } from './release-files'
 import { github, publishDesktop, sourceTree } from './release-github'
 import { releasePrivacy } from './release-privacy'
@@ -240,6 +240,7 @@ async function build(version: string, dir: string, target: string, secrets: stri
       'build',
       resolve(root, 'packages/civup-analyzer/scripts/desktop.ts'),
       '--compile',
+      ...analyzerAssets(),
       `--compile-executable-path=${process.execPath}`,
       '--outfile',
       analyzer,
@@ -285,9 +286,14 @@ async function build(version: string, dir: string, target: string, secrets: stri
   console.warn(`Verified ${dir}`)
 }
 
-async function upload(version: string, dir: string, target: string, publish: boolean) {
+async function upload(version: string, dir: string, target: string, publish: boolean, secrets: string) {
   const { tree, hashes } = await load(dir, version, target)
-  await publishDesktop(github(dir, capture), version, tree, dir, hashes, publish)
+  const path = resolve(output, 'notes', `${version}.md`)
+  const notes = (await Bun.file(path).exists()) ? (await readFile(path, 'utf8')).trim() : ''
+  if (!notes) throw new Error(`Write the release notes in ${path}.`)
+  const privacy = await releasePrivacy(root, secrets)
+  privacy.checkText(notes)
+  await publishDesktop(github(dir, capture), version, tree, dir, hashes, notes, publish)
 }
 
 export function parseArgs(args: string[]) {
@@ -310,5 +316,5 @@ if (import.meta.main) {
   requireTarget(target, process.env.CIVUP_TARGET)
   const dir = resolve(output, names(version).tag)
   if (action === 'build') await build(version, dir, target, secrets)
-  else await upload(version, dir, target, publish)
+  else await upload(version, dir, target, publish, secrets)
 }

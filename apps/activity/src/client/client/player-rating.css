@@ -1,0 +1,164 @@
+.rt-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 700;
+}
+.pg-players button:has(.rt-chip) {
+  max-width: 218px;
+  gap: 6px;
+  padding: 4px 6px 4px 4px;
+}
+.rt-chip-label {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  font-size: 13px;
+}
+.rt-chip-label[data-label='MVP'] {
+  background: #e8b84a;
+  color: #1a1405;
+}
+.rt-chip-label[data-label='ACE'] {
+  background: #9d7bea;
+  color: #120a24;
+}
+.stats-analysis .rt-card {
+  display: grid;
+  min-height: 180px;
+  grid-template-columns: 230px minmax(0, 1fr);
+  align-items: center;
+  gap: 24px;
+  margin-bottom: 16px;
+}
+.rt-score {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding-left: 8px;
+}
+.rt-score strong {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  font-size: 44px;
+  line-height: 1;
+}
+.rt-ring {
+  display: grid;
+  border-radius: 50%;
+}
+.rt-badge {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.rt-badge[data-label='MVP'] {
+  background: #e8b84a;
+  color: #1a1405;
+}
+.rt-badge[data-label='ACE'] {
+  background: #9d7bea;
+  color: #120a24;
+}
+.rt-steps {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) 32px;
+  align-items: center;
+  column-gap: 12px;
+  font-size: 13px;
+}
+.rt-part {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+}
+.rt-part > span {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--fg-muted);
+}
+.rt-lane {
+  position: relative;
+  height: 26px;
+}
+.rt-lane i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.07);
+}
+.rt-lane i[data-start] {
+  background: rgba(255, 255, 255, 0.4);
+}
+.rt-lane b {
+  background: var(--fg-muted);
+  position: absolute;
+  top: 6px;
+  height: 14px;
+  border-radius: 3px;
+}
+.rt-lane b[data-tone='good'] {
+  background: var(--good);
+}
+.rt-lane b[data-tone='bad'] {
+  background: var(--bad);
+}
+.rt-points {
+  text-align: right;
+  font-weight: 700;
+  color: var(--fg-muted);
+}
+.rt-points[data-tone='good'] {
+  color: var(--good);
+}
+.rt-points[data-tone='bad'] {
+  color: var(--bad);
+}
+.rt-axis {
+  grid-column: 2;
+  position: relative;
+  height: 16px;
+  font-size: 11px;
+  color: var(--fg-subtle);
+}
+.rt-axis span {
+  position: absolute;
+  transform: translateX(-50%);
+}
+.rt-axis span[data-start] {
+  color: var(--fg);
+}
+.rt-card[data-hidden] .rt-part,
+.rt-card[data-hidden] strong {
+  opacity: 0.45;
+}
+@media (max-width: 900px) {
+  .stats-analysis .rt-card {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+}
+@media (min-width: 901px) {
+  .pg-players:has(.rt-chip) {
+    flex-wrap: nowrap;
+  }
+  .pg-players:has(.rt-chip) .pg-game-tabs {
+    flex: none;
+  }
+}

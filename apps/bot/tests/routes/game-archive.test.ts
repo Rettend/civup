@@ -1993,7 +1993,17 @@ test('the public game details preserve the finished game fields while excluding 
   expect((await send()).status).toBe(400)
   payload.last = last
   expect((await send()).status).toBe(200)
-  const stored = JSON.parse(new TextDecoder().decode(Bun.gunzipSync([...h.bucket.objects.values()][0]!)))
+  const json = new TextDecoder().decode(Bun.gunzipSync([...h.bucket.objects.values()][0]!))
+  expect(json).toBe(
+    JSON.stringify({
+      version: 1,
+      report: compactPostgameReport(boundedPostgameReport(JSON.parse(JSON.stringify(payload.report)))),
+      samples: payload.samples,
+      logs: payload.logs.slice(0, 4),
+      first: payload.first,
+    }),
+  )
+  const stored = JSON.parse(json)
   expect(stored.logs).toEqual(payload.logs.slice(0, 4))
   expect(stored).not.toHaveProperty('last')
   expect(stored.report).not.toHaveProperty('votes')
@@ -2043,6 +2053,16 @@ test('local reports are private until completion, deduplicated and checked again
   expect((await submit('host', 4, 13 * 1024 * 1024)).status).toBe(413)
   expect((await submit('host', 1e10)).status).toBe(400)
   expect(await (await submit('host')).json()).toEqual({ artifactId: attempt.id, status: 'stored' })
+  const result = report.players.map(({ slot, turns }) => {
+    const point = turns.at(-1)!
+    return [
+      slot,
+      point.coverage,
+      Object.entries({ ...point.values, militaryStrength: null }).sort(([a], [b]) => a.localeCompare(b)),
+    ]
+  })
+  const digest = await archiveHash(JSON.stringify([2, result, [{ turn: 2, slot: 0, metrics: { science: 4 } }]]))
+  expect(h.sqlite.query('SELECT digest FROM local_game_analysis').get()).toEqual({ digest })
   delete report.starts
   expect(await (await submit('guest')).json()).toEqual({ artifactId: attempt.id, status: 'confirmed' })
   expect(await (await submit('guest', 9)).json()).toMatchObject({ status: 'mismatch' })

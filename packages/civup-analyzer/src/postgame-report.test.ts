@@ -1,11 +1,12 @@
 import type { CivReplayCitySnapshot, CivReplayPlayerSnapshot } from './civreplay/players.ts'
 import type { CivReplaySnapshotTimeline, CivReplayTurnSnapshot } from './civreplay/snapshot.ts'
+import type { SpawnWeights } from './spawn-weights.ts'
 import { expect, spyOn, test } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { constants, deflateSync } from 'node:zlib'
-import { analyzeRankedRecording, rankedPayload } from '../scripts/desktop.ts'
+import { analyzeRankedRecording, localGameJson, rankedPayload } from '../scripts/desktop.ts'
 import { parseCivReplayMap } from './civreplay/map.ts'
 import * as replay from './civreplay/snapshot.ts'
 import { SYNTHETIC_DEALS, SYNTHETIC_MAYHEM } from './game-logs.fixtures.ts'
@@ -18,15 +19,20 @@ import {
   analyzeRankedReport,
   collectPaceInputs,
 } from './pace/report.ts'
+import { playerSpawns } from './player-spawns.ts'
 import { analyzePostgameReportBytes, projectPostgameTimeline } from './postgame-report.ts'
 import {
+  playerRatingLabels,
   analysisSeries,
   compareAnalysisPlayersAtTurn,
   compactPostgameReport,
+  parseLocalPostgameReport,
   parsePostgameReport,
   CIVUP_REPORT_IMPORT_LIMITS,
 } from './postgame.ts'
 import { extractSaveFilesFromSourceBytes, iterateSaveFilesFromSourceBytes, pickSaveFile } from './save-source.ts'
+import { createScoreInputs } from './score-inputs.ts'
+import { landScore } from './spawn-weights.ts'
 
 test('keeps units, stockpiles and partial city yields separate without inventing unsupported metrics', () => {
   const complete = city({
@@ -1042,6 +1048,140 @@ test('the first ranked upload includes opening starts and keeps the newest save 
   ).not.toHaveProperty('starts')
 })
 
+const syntheticWeights: SpawnWeights = {
+  scale: { capital: [22, 6], cities: [65, 20], total: [0, 3] },
+  capital: 2,
+  cities: 3,
+  points: 12,
+  gold: 4,
+  faith: 4,
+  production: 1,
+  secondRing: 1,
+  thirdRing: 1,
+  housing: 1,
+  hill: 1,
+  chop: 1,
+  strategic: 1,
+  luxury: 1,
+}
+
+test('only a real T1 capture supplies private land scores, using the observed capital or lone settler', () => {
+  const first = opening()
+  first.observedPlayers!.splice(2)
+  first.players.players.splice(2)
+  first.players.parsedPlayerCount = first.players.internalPlayerCount = 2
+  first.observedPlayers![1]!.team = 1
+  const zip = storedZip(['first.Civ6Save'], [syntheticReplaySave(1)])
+  const decoder = spyOn(replay, 'analyzeCivReplaySnapshotsBytes')
+  try {
+    decoder.mockImplementation(() => timeline([structuredClone(first)]))
+    const local = analyzeLocalRecording('game.zip', zip, undefined, {
+      civRunning: false,
+      spawnWeights: syntheticWeights,
+    })
+    const ranked = analyzeRankedReport('game.zip', zip, null, syntheticWeights)
+    const rows = parsePostgameReport(local.report).spawns!
+    expect(rows).toEqual(ranked.report.spawns!)
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toMatchObject({
+      slot: 0,
+      enemyTiles: 6,
+      wonders: [civHash('FEATURE_EVEREST')],
+      score: 38,
+      parts: { capital: -7, cities: -5 },
+    })
+    expect(rows[0]!.spots).toHaveLength(3)
+    for (const { score, parts } of rows) expect(50 + parts!.capital + parts!.cities).toBe(score!)
+    const payload = JSON.parse(new TextDecoder().decode(Bun.gunzipSync(rankedPayload(zip, ranked))))
+    expect(payload.report).not.toHaveProperty('spawns')
+    expect(ranked.report.spawns).toEqual(rows)
+    const invalid = (spawns: unknown) => expect(() => parsePostgameReport({ ...local.report, spawns })).toThrow()
+    invalid([rows[0], rows[0]])
+    invalid([{ ...rows[0], parts: { capital: 63, cities: 0 } }])
+    invalid([{ ...rows[0], spots: [{ ...rows[0]!.spots[0], luxuries: [civHash('RESOURCE_STONE')] }] }])
+    expect(analyzeRankedReport('game.zip', zip).report.spawns?.[0]).toMatchObject({ score: null, parts: null })
+    expect(
+      analyzeLocalRecording('game.zip', zip, undefined, { civRunning: true, spawnWeights: syntheticWeights }).report
+        .spawns,
+    ).toBeUndefined()
+    const json = Buffer.from(JSON.stringify(timeline([first])))
+    expect(analyzeRankedReport('game.json', json, null, syntheticWeights).report.spawns).toBeUndefined()
+    first.gameTurn = 2
+    expect(analyzeRankedReport('game.zip', zip, null, syntheticWeights).report.spawns).toBeUndefined()
+    first.gameTurn = 1
+    first.players.players[0]!.cities = []
+    expect(analyzeRankedReport('game.zip', zip, null, syntheticWeights).report.spawns).toBeUndefined()
+  } finally {
+    decoder.mockRestore()
+  }
+})
+
+test('local reports discard only scores that disagree with the saved game', () => {
+  const first = opening()
+  first.observedPlayers!.splice(2)
+  first.observedPlayers![1]!.team = 1
+  const report = compactPostgameReport(project([first], true))
+  report.source.kind = 'save'
+  report.captures[0]!.hashBasis = 'save-bytes'
+  report.spawns = playerSpawns(first, syntheticWeights)
+  report.ratings = [{ slot: 0, score: null, parts: null }]
+  expect(parsePostgameReport(report).spawns?.[0]?.score).toBe(38)
+
+  const merged = structuredClone(report)
+  merged.captures[0]!.hashBasis = 'snapshot-state'
+  expect(() => parsePostgameReport(merged, { ignoreUnknownFields: true })).toThrow()
+  const local = parseLocalPostgameReport(merged)
+  expect(local.spawns).toBeUndefined()
+  expect(local.ratings).toEqual(report.ratings)
+  expect(local.starts).toEqual(report.starts)
+  expect(parsePostgameReport(JSON.parse(localGameJson({ report: merged })).report)).toEqual(local)
+
+  report.ratings[0]!.slot = 99
+  expect(() => parsePostgameReport(report)).toThrow()
+  const saved = parsePostgameReport(JSON.parse(localGameJson({ report })).report)
+  expect(saved.ratings).toBeUndefined()
+  expect(saved.spawns).toEqual(report.spawns)
+  const both = parseLocalPostgameReport({ ...merged, ratings: 'x'.repeat(5000) })
+  expect(both.ratings).toBeUndefined()
+  expect(both.spawns).toBeUndefined()
+  expect(both.starts).toEqual(report.starts)
+  expect(() => localGameJson({ report: { ...merged, players: [] } })).toThrow()
+})
+
+test('enemy moves and luxuries under ice change the facts but leave the land score alone', () => {
+  const first = opening()
+  first.observedPlayers!.splice(2)
+  first.observedPlayers![1]!.team = 1
+  const coast = [56, 58].map(i => first.map.tiles[i]!)
+  for (const t of coast) Object.assign(t, { terrain: civHash('TERRAIN_COAST'), feature: civHash('FEATURE_ICE') })
+  const before = playerSpawns(first, syntheticWeights)![0]!
+  const whales = civHash('RESOURCE_WHALES')
+  for (const t of coast) t.resource = whales
+  first.players.players[1]!.units[0]!.x = 5
+  const after = playerSpawns(first, syntheticWeights)![0]!
+  expect(after.enemyTiles).not.toBe(before.enemyTiles)
+  expect(after.luxuries).toEqual([whales, whales])
+  expect(after.score).toBe(before.score)
+  expect(after.parts).toEqual(before.parts)
+  expect(after.spots.map(s => s.plot)).toEqual(before.spots.map(s => s.plot))
+})
+
+test('capped land scores split the available points proportionally and keep opposing contributions', () => {
+  expect(landScore(syntheticWeights, 82, 45)).toEqual({ score: 100, parts: { capital: 59, cities: -9 } })
+  expect(landScore(syntheticWeights, -38, 85)).toEqual({ score: 0, parts: { capital: -59, cities: 9 } })
+})
+
+test('the same land scores the same in even, uneven and free-for-all games', () => {
+  const first = opening()
+  const even = playerSpawns(first, syntheticWeights)![1]!
+  expect(even.score).not.toBeNull()
+  for (const team of [0, 2]) {
+    first.observedPlayers![1]!.team = team
+    const rows = playerSpawns(first, syntheticWeights)!
+    expect(rows[1]).toMatchObject({ score: even.score, parts: even.parts, enemyTiles: 4, water: 'dry' })
+  }
+})
+
 test('local starts require a stopped game or a newest save strictly older than 24 hours', () => {
   const now = 1_800_000_000_000
   for (const time of [undefined, null, 0, now + 1, now, now - 86_400_000]) {
@@ -1380,7 +1520,7 @@ test('desktop sidecar keeps local analysis separate from the first ranked save a
     expect(await child.exited).toBe(0)
     expect(await Bun.file(`${out}.gz`).exists()).toBe(false)
     const local = await Bun.file(out).json()
-    expect(local.localLogVersion).toBe(1)
+    expect(local.localLogVersion).toBe(2)
     expect(local).not.toHaveProperty('newestSaveAt')
     expect(local.report).not.toHaveProperty('starts')
     for (const state of [undefined, '--active', '--civ-stopped', 'unknown']) {
@@ -1395,11 +1535,14 @@ test('desktop sidecar keeps local analysis separate from the first ranked save a
     local.report.players.push({ identities: [{ playerName: 'ExamplePlayer', observedSteamId: '123456789' }] })
     local.report.military = { players: [] }
     local.report.frontContacts = []
+    local.report.ratings = [{ slot: 0, score: null, parts: null }]
     const bytes = rankedPayload(zip, local)
     expect(bytes.length).toBeLessThan(4096)
     const text = new TextDecoder().decode(Bun.gunzipSync(bytes))
     const result = JSON.parse(text)
     expect(Object.keys(result).sort()).toEqual(['first', 'logs', 'report', 'samples', 'version'])
+    expect(result.report).not.toHaveProperty('ratings')
+    expect(local.report.ratings).toHaveLength(1)
     expect(result.report.military).toEqual({ players: [] })
     expect(result.report.frontContacts).toEqual([])
     expect(result.logs.map((log: { name: string }) => log.name)).toEqual([
@@ -1482,3 +1625,95 @@ function storedZip(
   end.writeUInt32LE(offset, 16)
   return Buffer.concat([...local, directory, end])
 }
+
+test('scores completed turns from the next save, rounding combined city yields and retaining completed districts', () => {
+  const game = createScoreInputs('1v1', 3, [
+    { slot: 0, team: 0, leader: 'A' },
+    { slot: 1, team: 1, leader: 'B' },
+  ])
+  const first = opening(2)
+  const district = {
+    globalId: 10,
+    id: 1,
+    cityId: 1,
+    x: 3,
+    y: 4,
+    type: civHash('DISTRICT_NEIGHBORHOOD'),
+    damage: 0,
+    wallDamage: 0,
+    wall: 0,
+    cost: 10,
+    built: 1,
+    pillage: 0,
+  }
+  const cities = ['Alpha', 'Beta'].map((name, id) =>
+    city({ id, name, yields: [{ hash: civHash('YIELD_GOLD'), value: 1.0625 }] }),
+  )
+  const districts = [
+    district,
+    { ...district, id: 2, type: civHash('DISTRICT_CITY_CENTER') },
+    { ...district, id: 3, type: civHash('DISTRICT_WONDER') },
+    { ...district, id: 4, built: 0 },
+  ]
+  for (const tile of first.map.tiles) tile.owner = null
+  Object.assign(first.map.tiles[0]!, { owner: 0, improvement: 1 })
+  first.players.players = [
+    player({
+      cities,
+      districts,
+      districtCount: 4,
+      units: [unit(1), { ...unit(0), type: 2 }],
+      unitDefinitions: [{ type: 1, attack: 25, hp: 100 }],
+    }),
+    player({ id: 1, cities: [], unitDefinitions: [{ type: 2, attack: 40, hp: 100 }] }),
+  ]
+  game.add(first)
+  game.add(
+    snapshot(4, [
+      player({ cities: cities.slice(1), districts: [{ ...district, x: 7 }], districtCount: 1 }),
+      player({ id: 1, cities: cities.slice(0, 1) }),
+    ]),
+  )
+  const [a, b] = game.finish().seats
+  expect(a!.col.gold[1]).toBeCloseTo(2.1)
+  expect(a!.col.gold[2]).toBeNaN()
+  expect(a!.col.militaryStrength[1]).toBe(24)
+  expect(a!.col.improvedTiles[1]).toBe(1)
+  expect(a!.col.districts[1]).toBe(1)
+  expect(a!.col.districts[3]).toBe(1)
+  expect(a!.col.lost[3]).toBe(1)
+  expect(b!.col.captured[3]).toBe(1)
+})
+
+test('ratings survive compact import and labels follow the confirmed winning team', () => {
+  const turn = snapshot(
+    1,
+    Array.from({ length: 6 }, (_, id) => player({ id })),
+  )
+  for (const p of turn.observedPlayers!) p.team = p.slot % 2
+  const report = project([turn])
+  report.ratings = [49, 50, 48, 50, 49, 15].map((score, slot) => ({
+    slot,
+    score,
+    parts: { economy: score - 50, timing: 0, expansion: 0, fighting: 0, front: 0 },
+  }))
+  const compact = compactPostgameReport(report)
+  expect(parsePostgameReport(compact).ratings).toEqual(report.ratings)
+  expect(playerRatingLabels(report, null).size).toBe(0)
+  expect([...playerRatingLabels(report, 0)]).toEqual([
+    [0, 'MVP'],
+    [4, 'MVP'],
+    [1, 'ACE'],
+    [3, 'ACE'],
+  ])
+  expect([...playerRatingLabels(report, 1)]).toEqual([
+    [1, 'MVP'],
+    [3, 'MVP'],
+  ])
+  report.ratings[2]!.score = 49
+  expect(playerRatingLabels(report, 0).has(0)).toBe(false)
+  expect(() => parsePostgameReport(report)).toThrow()
+  expect(playerRatingLabels({ ...report, players: report.players.slice(0, 2) }, 0).size).toBe(0)
+  for (const p of report.players) p.identities[0]!.team = p.slot
+  expect(playerRatingLabels(report, 0).size).toBe(0)
+})

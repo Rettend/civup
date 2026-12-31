@@ -113,9 +113,10 @@ export async function beginAccount(linkSteam = false) {
     const value = (await response.json()) as { url?: string }
     const target = new URL(value.url ?? '')
     if (
-      target.origin !== window.location.origin ||
-      target.pathname !== path ||
-      !target.searchParams.has('link_code') ||
+      target.origin !== 'https://steamcommunity.com' ||
+      target.pathname !== '/openid/login' ||
+      target.username ||
+      target.password ||
       target.searchParams.has('token')
     )
       throw new Error('Invalid account linking destination')

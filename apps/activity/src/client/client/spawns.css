@@ -1,0 +1,113 @@
+.sw-table {
+  display: grid;
+  --sw-score: ;
+  --sw-wonders: ;
+  --sw-reasons: minmax(0, 1fr) minmax(0, 1.5fr);
+}
+.sw-table[data-scored] {
+  --sw-score: 48px;
+}
+.sw-table[data-wonders] {
+  --sw-wonders: 124px;
+}
+.sw-row {
+  display: grid;
+  grid-template-columns: 148px var(--sw-score) var(--sw-reasons) var(--sw-wonders) 104px;
+  align-items: center;
+  column-gap: 16px;
+  min-height: 46px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+.sw-row[data-team-start] {
+  margin-top: 10px;
+}
+.sw-row[data-you] {
+  background: linear-gradient(90deg, var(--accent-subtle), transparent 60%);
+  box-shadow: inset 0 0 0 1px var(--accent-muted);
+}
+.sw-head {
+  min-height: 26px;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.sw-player {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.sw-player > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sw-score {
+  font-size: 24px;
+  line-height: 1;
+}
+.sw-reason {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 56px 28px;
+  align-items: center;
+  gap: 8px;
+}
+.sw-facts,
+.sw-spot,
+.sw-hills,
+.sw-wonders > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.sw-facts {
+  gap: 6px;
+}
+.sw-hills {
+  margin-right: 2px;
+  font-weight: 600;
+}
+.sw-spot {
+  gap: 1px;
+  height: 28px;
+  padding: 0 4px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.05);
+}
+.sw-glyph {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--fg-muted);
+}
+.sw-glyph[data-kind='fresh'],
+.sw-glyph[data-kind='coast'] {
+  color: #6fb7e9;
+}
+.sw-wonders {
+  display: grid;
+  gap: 2px;
+  font-size: 12px;
+}
+.sw-enemy {
+  padding-left: 16px;
+  border-left: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+@media (max-width: 1240px) {
+  .sw-reason {
+    grid-template-columns: minmax(0, 1fr) 28px;
+  }
+  .sw-reason .rt-lane {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .pg-starts .sw-table {
+    overflow-x: auto;
+  }
+  .sw-row {
+    min-width: 820px;
+  }
+}

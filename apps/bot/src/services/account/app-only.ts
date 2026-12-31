@@ -1,5 +1,5 @@
 import type { Env } from '../../env.ts'
-import { getSessionTokenFromRequest } from '@rttnd/gau/core'
+import { getSessionTokenFromRequest } from '@rttnd/gau'
 
 const uploadPath =
   /^\/api\/(?:uploads\/autosaves\/(?:init|[^/]+\/(?:complete|parts\/\d+))|external-games(?:\/[^/]+\/uploads)?|games\/[^/]+\/attempts\/[^/]+\/(?:uploads|analysis))$/
@@ -9,14 +9,25 @@ export function isAppOnly(env: { ACCOUNT_APP_ONLY?: string }): boolean {
   return env.ACCOUNT_APP_ONLY !== 'false'
 }
 
-/** Website sign-in and session cookies are turned away. Provider callbacks finish flows only the app can start. */
+export const accountSession = { ttl: 7 * 24 * 3600, acceptV1: true }
+export const accountCookies = { secure: true, httpOnly: true, sameSite: 'lax', path: '/' } as const
+
+export function accountToken(request: Request) {
+  return getSessionTokenFromRequest(request, {
+    session: accountSession,
+    cookieOptions: accountCookies,
+    development: false,
+  })
+}
+
+/** Provider callbacks and confirmation forms finish flows only the app can start. */
 export function isAppAccountRequest(request: Request, desktopCallback: string | null): boolean {
   const url = new URL(request.url)
   const path = url.pathname.slice('/api/account'.length)
   if (/^\/callback\/(discord|steam)$/.test(path)) return true
   if (path === '/discord') return desktopCallback !== null && url.searchParams.get('redirectTo') === desktopCallback
-  if (path === '/link/steam' && url.searchParams.has('link_code')) return true
-  const { source } = getSessionTokenFromRequest(request)
+  if (path === '/link/steam' && (url.searchParams.has('link_code') || request.method === 'POST')) return true
+  const { source } = accountToken(request)
   return source === 'bearer' || (path === '/token' && source === undefined)
 }
 

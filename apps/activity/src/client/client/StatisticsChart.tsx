@@ -22,9 +22,10 @@ export { formatPercent, formatStatistic }
 export function chartColor(index: number) {
   return colors[index % colors.length]!
 }
-/** Leaves out the second colour, which is too close to the gold of the highlighted line. */
+/** Leaves out the colours close to the gold of the highlighted line. */
+const otherColors = colors.filter(color => !['#f5b972', '#e2d67c', '#e6ad8b'].includes(color))
 export function otherColor(index: number) {
-  return chartColor(index > 0 ? index + 1 : index)
+  return otherColors[index % otherColors.length]!
 }
 export function chartDomains(series: readonly ChartSeries[]) {
   let minX = Infinity

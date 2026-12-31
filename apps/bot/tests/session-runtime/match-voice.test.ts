@@ -8,6 +8,7 @@ import { DEFAULT_DRAFT_CONFIG } from '../../src/services/lobby/normalize.ts'
 import { syncSocialProfile } from '../../src/services/social/profiles.ts'
 import { MATCH_VOICE_KEY } from '../../src/session-runtime/match-voice.ts'
 import { SessionDO } from '../../src/session-runtime/session-do.ts'
+import { createDiscordUser } from '../helpers/account.ts'
 import { createSqliteD1Database } from '../helpers/d1.ts'
 import { createFakeDurableObjectState, createFakeSessionWebSocket } from '../helpers/session-runtime.ts'
 import { createTestDatabase, createTestKv } from '../helpers/test-env.ts'
@@ -636,8 +637,7 @@ test('venue authority rechecks the current app moderator role rather than suppli
   const { sqlite } = await createTestDatabase()
   const db = createSqliteD1Database(sqlite),
     adapter = createAccountAdapter(db)
-  const user = await adapter.createUser({ name: 'Moderator' })
-  await adapter.linkAccount({ userId: user.id, provider: 'discord', providerAccountId: spectator })
+  const user = await createDiscordUser(adapter, spectator, 'Moderator')
   sqlite.prepare('UPDATE auth_users SET role=? WHERE id=?').run('moderator', user.id)
   const { call, view } = await setup({ DB: db })
   try {

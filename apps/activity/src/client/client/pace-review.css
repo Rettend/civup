@@ -474,86 +474,6 @@
   font-size: 11px;
   font-weight: 600;
 }
-.pg-start-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px 24px;
-}
-.pg-start {
-  display: grid;
-  grid-template-columns: 32px 40px 112px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  min-height: 44px;
-  padding: 4px 8px;
-  border-radius: 6px;
-}
-.pg-start[data-you] {
-  background: linear-gradient(90deg, var(--accent-subtle), transparent 60%);
-  box-shadow: inset 0 0 0 1px var(--accent-muted);
-}
-.pg-start-place {
-  display: flex;
-  gap: 4px;
-}
-.pg-start-glyph {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  color: var(--fg-muted);
-}
-.pg-start-glyph[data-kind='river'],
-.pg-start-glyph[data-kind='lake'],
-.pg-start-glyph[data-kind='oasis'],
-.pg-start-glyph[data-kind='coast'] {
-  color: #6fb7e9;
-}
-.pg-start-glyph[data-kind='unknown'] {
-  color: var(--fg-subtle);
-}
-.pg-start-glyph[data-kind='ally'] {
-  color: var(--team-1);
-}
-.pg-start-glyph[data-kind='enemy'] {
-  color: var(--team-2);
-}
-.pg-start-yields {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  font-size: 12px;
-  font-weight: 600;
-}
-.pg-start-yields > span {
-  display: grid;
-  grid-template-columns: 16px 20px minmax(0, 1fr);
-  align-items: center;
-  gap: 5px;
-}
-.pg-start-resources {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-  font-size: 11px;
-}
-.pg-start-wonder {
-  display: inline-flex;
-  margin-left: 6px;
-}
-.pg-start-near {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
-  font-weight: 600;
-}
-.pg-start-near > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
 .pg-board {
   gap: 0;
   padding: 0;
@@ -682,7 +602,6 @@
   .pg-charts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .pg-start-grid,
   .pg-detail {
     grid-template-columns: minmax(0, 1fr);
   }

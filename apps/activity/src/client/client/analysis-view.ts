@@ -7,7 +7,7 @@ import type {
   CivupPostgameReport,
   FrontContact,
   MilitaryPlayer,
-  StartFacts,
+  PlayerSpawn,
   winProbability,
 } from '@civup/analyzer/postgame'
 import type {
@@ -68,8 +68,8 @@ export interface AnalysisView {
   /** Gold sent between subjects in deals, or null when no deal log was recorded. */
   transfers: (GameGoldTransfer & { from: string; to: string })[] | null
   pace?: CivupPaceSection
-  /** Absent in reports made before starts were read. */
-  starts?: StartFacts[]
+  /** Only from a first save on this computer. */
+  spawns?: PlayerSpawn[]
   /** How a game recorded on this computer ended, when the game reported it. */
   outcome?: PublicMatchOutcome
   military?: { players: MilitaryPlayer[] }
@@ -88,7 +88,7 @@ export function netGoldReport<T extends Pick<PublicGameAnalysis, 'players'>>(rep
 export function canonicalAnalysisView(
   report: Pick<
     PublicGameAnalysis,
-    'coverage' | 'players' | 'events' | 'goldTransfers' | 'pace' | 'starts' | 'military' | 'frontContacts'
+    'coverage' | 'players' | 'events' | 'goldTransfers' | 'pace' | 'military' | 'frontContacts'
   >,
   roster: readonly AnalysisRosterEntry[],
 ): AnalysisView {
@@ -124,7 +124,6 @@ export function canonicalAnalysisView(
         to: toPlayerId,
       })) ?? null,
     ...(report.pace && { pace: report.pace }),
-    ...(report.starts && { starts: report.starts }),
     ...(report.military && { military: report.military }),
     ...(report.frontContacts && { frontContacts: report.frontContacts }),
   }
@@ -505,7 +504,7 @@ export function localAnalysisView(report: CivupPostgameReport, slotLabel: (slot:
           to: `slot:${to}`,
         })) ?? null,
     ...(report.pace && { pace: report.pace }),
-    ...(report.starts && { starts: report.starts }),
+    ...(report.spawns && { spawns: report.spawns }),
     ...(report.military && { military: report.military }),
     ...(report.frontContacts && { frontContacts: report.frontContacts }),
   }

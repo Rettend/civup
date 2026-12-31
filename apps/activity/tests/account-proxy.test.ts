@@ -4,7 +4,7 @@ import worker from '../src/server'
 import { isClientApiRequest } from '../src/server/account-proxy'
 
 const origin = 'https://app.example'
-const cookie = '__gau-session-token=verified-at-bot'
+const cookie = '__Host-gau-session=verified-at-bot'
 function setup() {
   const requests: Request[] = []
   return {
@@ -33,7 +33,7 @@ function setup() {
               status: 302,
               headers: {
                 'Location': 'https://discord.com/oauth2/authorize',
-                'Set-Cookie': '__gau-oauth-transaction=opaque; Secure; HttpOnly',
+                'Set-Cookie': '__Host-gau-oauth-transaction-example=opaque; Secure; HttpOnly',
                 'X-CivUp-Internal-Secret': 'never-expose',
               },
             })
@@ -186,7 +186,7 @@ test('account login preserves provider query and cookies while stripping all sup
   expect(requests[0]!.headers.get('Cookie')).toBe(cookie)
   expect(requests[0]!.headers.get('Authorization')).toBe('Bearer native-token')
   expect([...requests[0]!.headers.keys()].some(name => name.startsWith('x-civup-'))).toBe(false)
-  expect(response.headers.get('Set-Cookie')).toContain('__gau-oauth-transaction=opaque')
+  expect(response.headers.get('Set-Cookie')).toContain('__Host-gau-oauth-transaction-example=opaque')
   expect(response.headers.get('X-CivUp-Internal-Secret')).toBeNull()
 })
 
@@ -445,14 +445,14 @@ test('Gau callbacks use the canonical account route and preserve transaction coo
     new Request(`${origin}/api/account/callback/discord?code=code&state=state`, {
       headers: {
         Accept: 'text/html',
-        Cookie: '__gau-oauth-transaction=opaque; __Host-civup-oauth=obsolete',
+        Cookie: '__Host-gau-oauth-transaction-example=opaque; __Host-civup-oauth=obsolete',
       },
     }),
     env,
   )
   expect(response.status).toBe(200)
   expect(requests[0]!.url).toBe('https://bot.internal/api/account/callback/discord?code=code&state=state')
-  expect(requests[0]!.headers.get('Cookie')).toBe('__gau-oauth-transaction=opaque')
+  expect(requests[0]!.headers.get('Cookie')).toBe('__Host-gau-oauth-transaction-example=opaque')
 })
 
 test('account downloads stream their body and attachment headers without trusted identity headers', async () => {

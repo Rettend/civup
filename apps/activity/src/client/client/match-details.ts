@@ -2,9 +2,10 @@ import type { PublicMatch } from './public-data'
 import type { CivupPostgameReport } from '@civup/analyzer/postgame'
 import type { PublicGameAnalysis } from '@civup/session/game-archive'
 import { invoke } from '@tauri-apps/api/core'
-import { parsePostgameReport } from '@civup/analyzer/postgame'
+import { parseLocalPostgameReport } from '@civup/analyzer/postgame'
 import { reviewPlayers } from '@civup/analyzer/review-values'
 import { withLoggedYields } from './analysis-view'
+import { confirmedEnding, confirmedWinners, localRating } from './game-outcome'
 import { boundAnalysis } from './statistics-model'
 
 export function localMatchDetails(
@@ -73,23 +74,45 @@ export function preferDetails(local: PublicGameAnalysis | null, remote: PublicGa
   return local
 }
 
+export type SavedDetails = PublicGameAnalysis & {
+  rating?: ReturnType<typeof localRating>
+  spawns?: CivupPostgameReport['spawns']
+  rankedAttempt?: string
+}
+
+/** What only this computer knows about the shown game. */
+export function matchedDetails(local: SavedDetails | null, shown: PublicGameAnalysis | null) {
+  if (!local || !shown || local.matchId !== shown.matchId) return undefined
+  if (local === shown) return local
+  if (local.rankedAttempt && local.rankedAttempt !== shown.attemptId) return undefined
+  if (
+    shown.players.length !== local.players.length ||
+    !local.players.every(p =>
+      shown.players.some(q => q.playerId === p.playerId && q.slot === p.slot && q.team === p.team),
+    )
+  )
+    return undefined
+  return local
+}
+
 export async function savedMatchDetails(match: PublicMatch, signal: AbortSignal) {
   const ids = await invoke<string[]>('companion_match_analyses', { matchId: match.id })
   if (!ids?.length || signal.aborted) return null
   const { draftLeaderType } = await import('@civup/civ6-mod/leader-types')
-  let best: PublicGameAnalysis | null = null
+  let best: SavedDetails | null = null
   for (const id of ids) {
     if (signal.aborted) return null
     try {
       const game = JSON.parse(await invoke<string>('companion_analysis', { id }))
       if (signal.aborted || !game.matchIds?.includes(match.id)) continue
-      const value = localMatchDetails(
-        parsePostgameReport(game.report),
-        match,
-        draftLeaderType,
-        game.rankedAttempt ?? id,
-      )
-      best = preferDetails(best, value)
+      const report = parseLocalPostgameReport(game.report)
+      const value = localMatchDetails(report, match, draftLeaderType, game.rankedAttempt ?? id)
+      if (!value || preferDetails(best, value) !== value) continue
+      const winners = confirmedWinners(match)
+      const slots = winners.length
+        ? winners.map(winner => value.players.find(p => p.playerId === winner.playerId)?.slot)
+        : (confirmedEnding(report, Array.isArray(game.endings) ? game.endings : [], game.newestSaveAt)?.slots ?? [])
+      best = { ...value, rankedAttempt: game.rankedAttempt, rating: localRating(report, slots), spawns: report.spawns }
     } catch {
       // A deleted or locked recording does not prevent reading another copy.
     }

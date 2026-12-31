@@ -781,7 +781,10 @@ export function zipGameLogs(bytes: Uint8Array): CivupGameLogTexts {
   return logs
 }
 
-function playerValues(player: CivReplayPlayerSnapshot, strength: number | null | undefined): CivupAnalysisValues {
+export function playerValues(
+  player: CivReplayPlayerSnapshot,
+  strength: number | null | undefined,
+): CivupAnalysisValues {
   const values = emptyValues()
   const cityListComplete = player.cityCount === player.cities.length
   if (cityListComplete) {

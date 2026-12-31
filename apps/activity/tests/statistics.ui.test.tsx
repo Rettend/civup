@@ -256,7 +256,7 @@ test('the compact analysis the server sends reads the same as the full form', ()
   expect(compact.schemaVersion).toBe(2)
   full.players[0]!.turns[1]!.values.science = 12.3
   expect(boundAnalysis(compact, match())).toEqual(boundAnalysis(full, match()))
-  expect(canonicalAnalysisView(boundAnalysis(compact, match())!, match().participants).starts).toEqual(full.starts)
+  expect(boundAnalysis(compact, match())!.starts).toEqual(full.starts)
   compact.events.rows[0][2] = 5
   expect(boundAnalysis(compact, match())).toBeNull()
   const broken = JSON.parse(JSON.stringify(compactPublicGameAnalysis(report())))
@@ -621,7 +621,7 @@ function showExplorer(component: () => JSX.Element) {
   return render(() => <Router />)
 }
 
-test('the comparison ignores old filters, keeps all players, and offers only additional recorded metrics', async () => {
+test('the comparison ignores old filters, keeps all players, and offers only recorded metrics', async () => {
   chooseLanguage('en')
   flush()
   const source = report()
@@ -648,11 +648,15 @@ test('the comparison ignores old filters, keeps all players, and offers only add
     />
   ))
   const buttons = within(screen.getByRole('group', { name: 'Metric' })).getAllByRole('button')
-  expect(buttons.map(button => button.getAttribute('aria-label'))).toEqual(['Treasury', metricLabel('technologies')])
+  expect(buttons.map(button => button.getAttribute('aria-label'))).toEqual([
+    'Science',
+    'Treasury',
+    metricLabel('technologies'),
+  ])
   expect(page.container.querySelectorAll('g[data-series]')).toHaveLength(2)
   expect(screen.queryByRole('slider')).toBeNull()
   expect(screen.queryByRole('table')).toBeNull()
-  fireEvent.click(buttons[1]!)
+  fireEvent.click(buttons[2]!)
   flush()
   expect(page.container.querySelector('figcaption')?.textContent).toBe(metricLabel('technologies'))
   expect(screen.getByRole('button', { name: 'Player 102' }).getAttribute('aria-pressed')).toBe('true')
@@ -662,8 +666,8 @@ test('the comparison ignores old filters, keeps all players, and offers only add
   expect(screen.getByRole('status').textContent).toContain('Turn 4')
   fireEvent.keyDown(plot, { key: 'ArrowLeft' })
   flush()
-  expect(screen.getByRole('status').textContent).toContain('—')
-  fireEvent.click(buttons[0]!)
+  expect(page.container.querySelector('.pg-lines')!.textContent).toContain('—')
+  fireEvent.click(buttons[1]!)
   flush()
   const paths = () => [...page.container.querySelectorAll('svg path')].map(path => path.getAttribute('d'))
   const original = paths()
@@ -727,7 +731,7 @@ test('local players use readable leader names and the selected player’s named 
   flush()
   expect(search().pacePlayer).toBe('1')
   expect(screen.getByRole('button', { name: 'Mariner' }).getAttribute('aria-pressed')).toBe('true')
-  expect(page.container.querySelector('.pg-end[data-active]')?.textContent).toBe('Mariner')
+  expect(page.container.querySelector('.pg-end[data-active]')?.textContent).toContain('Mariner')
   expect(timeline()).toContain('Oracle')
   expect(timeline()).not.toContain('Pyramids')
 })

@@ -2,6 +2,8 @@ use super::*;
 use civup_native::{CaptureStore, ExportLease};
 use std::sync::mpsc::{self, Receiver};
 
+const LOCAL_LOG_VERSION: u64 = 2;
+
 struct Rebuild {
     id: String,
     stamp: u64,
@@ -19,17 +21,23 @@ fn pending(root: &Path) -> Vec<Rebuild> {
             continue;
         };
         let path = directory(root).join(format!("{id}.json"));
-        let Some(game) = super::super::model::load::<Value>(&path, 64 << 20) else {
+        let Some(mut game) = super::super::model::load::<Value>(&path, 64 << 20) else {
             continue;
         };
+        update_ranked_phase(root, &mut game);
         let report = &game["report"];
-        if game.get("ranked").is_some() || game["localLogVersion"].as_u64().unwrap_or(0) >= 1 {
+        if (game.get("ranked").is_some() && game["ranked"] != "reported")
+            || game["localLogVersion"].as_u64().unwrap_or(0) >= LOCAL_LOG_VERSION
+        {
             continue;
         }
         let Some(hashes) = capture_hashes(report) else {
             continue;
         };
-        if game.get("newestSaveAt").is_none() && !hashes.iter().any(|hash| hash == id) {
+        if game.get("newestSaveAt").is_none()
+            && game["ranked"] != "reported"
+            && !hashes.iter().any(|hash| hash == id)
+        {
             continue;
         }
         jobs.push(Rebuild {
@@ -57,6 +65,62 @@ fn capture_hashes(report: &Value) -> Option<Vec<String>> {
         .collect()
 }
 
+fn pace_players(report: &Value) -> &[Value] {
+    report["pace"]["players"]
+        .as_array()
+        .map_or(&[], Vec::as_slice)
+}
+
+fn loses_logs(old: &Value, new: &Value) -> bool {
+    (old["military"].is_object() && !new["military"].is_object())
+        || ["combat", "mayhem", "deals"].iter().any(|key| {
+            old["logs"][key]["status"] == "recorded"
+                && (new["logs"][key]["status"] != "recorded"
+                    || new["logs"][key]["rows"].as_u64() < old["logs"][key]["rows"].as_u64())
+        })
+        || pace_players(old).iter().any(|player| {
+            player["logTurns"].as_array().is_some_and(|turns| {
+                !turns.is_empty()
+                    && !pace_players(new).iter().any(|row| {
+                        row["slot"] == player["slot"]
+                            && row["logTurns"]
+                                .as_array()
+                                .is_some_and(|fresh| turns.iter().all(|turn| fresh.contains(turn)))
+                    })
+            })
+        })
+}
+
+fn refresh_report(old: &mut Value, mut new: Value) {
+    if !loses_logs(old, &new) {
+        for key in ["starts", "spawns"] {
+            if new.get(key).is_none() && old.get(key).is_some() {
+                new[key] = old[key].take();
+            }
+        }
+        *old = new;
+        return;
+    }
+    for key in ["ratings", "starts", "spawns"] {
+        if new[key].is_array() {
+            old[key] = new[key].take();
+        }
+    }
+    if let Some(players) = old
+        .get_mut("pace")
+        .and_then(|pace| pace["players"].as_array_mut())
+    {
+        for player in players {
+            if let Some(fresh) = pace_players(&new)
+                .iter()
+                .find(|row| row["slot"] == player["slot"] && row["districts"].is_array())
+            {
+                player["districts"] = fresh["districts"].clone();
+            }
+        }
+    }
+}
+
 impl Rebuild {
     fn time(&self, store: &CaptureStore) -> Option<u64> {
         self.newest.or_else(|| {
@@ -79,13 +143,6 @@ impl Rebuild {
         {
             return None;
         }
-        if !civup_native::log_names(&logs)
-            .ok()?
-            .iter()
-            .any(|name| report_log(name).is_some())
-        {
-            return None;
-        }
         let leases = self
             .hashes
             .iter()
@@ -95,26 +152,30 @@ impl Rebuild {
         Some((logs, leases, hold))
     }
 
-    fn replace(&self, root: &Path, output: &Path) -> Result<()> {
+    fn replace(
+        &self,
+        root: &Path,
+        output: &Path,
+        write: impl FnOnce(&Path, &Value) -> Result<()>,
+    ) -> Result<()> {
         let path = directory(root).join(format!("{}.json", self.id));
-        let game = super::super::model::load::<Value>(output, 64 << 20)
+        let mut game = super::super::model::load::<Value>(output, 64 << 20)
             .ok_or_else(|| Failure::new("bundle_incomplete"))?;
-        let report = &game["report"];
-        let stats = report["pace"]["players"].as_array().is_some_and(|players| {
-            players.iter().any(|p| {
-                p["logTurns"]
-                    .as_array()
-                    .is_some_and(|turns| !turns.is_empty())
-            })
-        });
-        let recorded = ["combat", "mayhem", "deals"]
-            .iter()
-            .any(|key| report["logs"][key]["status"] == "recorded");
-        if game["localLogVersion"] != 1
-            || (!stats && !recorded && !report["military"].is_object())
+        if game["localLogVersion"] != LOCAL_LOG_VERSION
             || capture_hashes(&game["report"]).as_ref() != Some(&self.hashes)
             || stamp(&path) != Some(self.stamp)
         {
+            return Err(Failure::new("recording_changed"));
+        }
+        let mut current = super::super::model::load::<Value>(&path, 64 << 20)
+            .ok_or_else(|| Failure::new("recording_missing"))?;
+        if capture_hashes(&current["report"]).as_ref() != Some(&self.hashes) {
+            return Err(Failure::new("recording_changed"));
+        }
+        refresh_report(&mut current["report"], game["report"].take());
+        current["localLogVersion"] = json!(LOCAL_LOG_VERSION);
+        write(output, &current)?;
+        if stamp(&path) != Some(self.stamp) {
             return Err(Failure::new("recording_changed"));
         }
         store_analysis(output, &directory(root), &self.id)
@@ -133,9 +194,7 @@ impl Rebuild {
                 lease.file()?.try_clone().map_err(failed)
             })
             .collect::<Result<Vec<_>>>()?;
-        if !pack_until(&input, files, Some(logs), || !idle())? {
-            return Err(Failure::new("bundle_incomplete"));
-        }
+        pack_until(&input, files, Some(logs), || !idle())?;
         let outputs = run(&input, root, Mode::Rebuild)?;
         let [output] = outputs.files.as_slice() else {
             return Err(Failure::new("bundle_incomplete"));
@@ -143,7 +202,7 @@ impl Rebuild {
         if !idle() {
             return Err(Failure::new("cancelled"));
         }
-        self.replace(root, output)
+        self.replace(root, output, write_checked)
     }
 }
 
@@ -179,7 +238,7 @@ impl Practice {
         store: &CaptureStore,
         root: &Path,
     ) {
-        if self.rebuilding() {
+        if self.rebuilding() || !idle() {
             return;
         }
         if self
@@ -193,7 +252,7 @@ impl Practice {
             self.rebuild.ready.clear();
             let dir = root.to_owned();
             tauri::async_runtime::spawn_blocking(move || {
-                let _ = send.send(pending(&dir));
+                let _ = send.send(civup_native::quietly(|| pending(&dir)));
             });
         }
         let Some((_, jobs)) = &self.rebuild.jobs else {
@@ -262,7 +321,7 @@ mod tests {
         assert_eq!(queue.ready.len(), 2);
         let job = queue.ready.pop().unwrap();
         assert_eq!(job.id, hash);
-        assert!(job.open(&store, root).is_none());
+        assert!(job.open(&store, root).is_some());
         civup_native::write_log(&root.join(format!("logs/{game}/CombatLog.csv")), b"combat")
             .unwrap();
         assert!(job.open(&store, root).is_some());
@@ -274,13 +333,16 @@ mod tests {
         };
         assert!(missing.open(&store, root).is_none());
         let output = directory(root).join("replacement");
+        let replace =
+            |job: &Rebuild| job.replace(root, &output, super::super::super::model::persist);
         fs::write(&output, "{}").unwrap();
-        assert!(job.replace(root, &output).is_err());
+        assert!(replace(&job).is_err());
         assert_eq!(fs::read_to_string(path(&hash)).unwrap(), old.to_string());
         let mut new = old.clone();
         new["localLogVersion"] = json!(1);
         fs::write(&output, new.to_string()).unwrap();
-        assert!(job.replace(root, &output).is_err());
+        assert!(replace(&job).is_err());
+        new["localLogVersion"] = json!(LOCAL_LOG_VERSION);
         new["report"]["logs"] = json!({"deals":{"status":"recorded"}});
         fs::write(&output, new.to_string()).unwrap();
         let stale = Rebuild {
@@ -288,15 +350,59 @@ mod tests {
             hashes: job.hashes.clone(),
             ..missing
         };
-        assert!(stale.replace(root, &output).is_err());
+        assert!(replace(&stale).is_err());
         assert_eq!(fs::read_to_string(path(&hash)).unwrap(), old.to_string());
         queue.failed.lock().unwrap().insert(root.join(&hash));
         queue.load(root, &store, pending(root));
         assert_eq!(queue.ready.len(), 1);
         assert_ne!(queue.ready[0].id, hash);
-        job.replace(root, &output).unwrap();
+        assert!(job
+            .replace(root, &output, |_, _| Err(Failure::new("bundle_incomplete")))
+            .is_err());
+        assert_eq!(fs::read_to_string(path(&hash)).unwrap(), old.to_string());
+        replace(&job).unwrap();
         assert_eq!(fs::read_to_string(path(&hash)).unwrap(), new.to_string());
-        assert_eq!(pending(root).len(), 1);
-        assert_ne!(pending(root)[0].id, hash);
+        let mut remaining = pending(root);
+        assert_eq!(remaining.len(), 1);
+        let mut older_job = remaining.pop().unwrap();
+        let older_path = path(&older_job.id);
+        older["report"]["starts"] = json!([{"slot":1}]);
+        let mut rebuilt = old.clone();
+        rebuilt["localLogVersion"] = json!(LOCAL_LOG_VERSION);
+        rebuilt["report"]["spawns"] = json!([{"slot":1,"score":63}]);
+        rebuilt["report"]["pace"] = json!({"players":[{"slot":1,"districts":[{"type":3,"placed":5,"built":null,"discounted":true}]}]});
+        for ranked in [false, true] {
+            if ranked {
+                older["ranked"] = json!("reported");
+            }
+            fs::write(&older_path, older.to_string()).unwrap();
+            older_job.stamp = stamp(&older_path).unwrap();
+            fs::write(&output, rebuilt.to_string()).unwrap();
+            replace(&older_job).unwrap();
+            let saved = super::super::super::model::load::<Value>(&older_path, 64 << 20).unwrap();
+            assert_eq!(saved["report"]["starts"], older["report"]["starts"]);
+            assert_eq!(saved["report"]["spawns"], rebuilt["report"]["spawns"]);
+            assert_eq!(saved["report"]["pace"], rebuilt["report"]["pace"]);
+            assert_eq!(saved["ranked"], older["ranked"]);
+            assert!(pending(root).is_empty());
+        }
+        older["localLogVersion"] = json!(1);
+        older["report"]["logs"] = json!({"deals":{"status":"recorded"}});
+        older["report"]["pace"] = json!({"players":[{"slot":1,"districts":[]}]});
+        fs::write(&older_path, older.to_string()).unwrap();
+        older_job.stamp = stamp(&older_path).unwrap();
+        let ratings = json!([{"slot":1,"score":null,"parts":null}]);
+        rebuilt["report"]["ratings"] = ratings.clone();
+        fs::write(&output, rebuilt.to_string()).unwrap();
+        replace(&older_job).unwrap();
+        older["localLogVersion"] = json!(LOCAL_LOG_VERSION);
+        older["report"]["ratings"] = ratings;
+        older["report"]["spawns"] = rebuilt["report"]["spawns"].take();
+        older["report"]["pace"] = rebuilt["report"]["pace"].take();
+        assert_eq!(
+            super::super::super::model::load::<Value>(&older_path, 64 << 20).unwrap(),
+            older
+        );
+        assert!(pending(root).is_empty());
     }
 }

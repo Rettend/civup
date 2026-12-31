@@ -119,12 +119,12 @@ export function MatchView(props: {
   vote?: MatchVote | null
 }) {
   const loaded = () => (props.state.status === 'ready' ? props.state.data : null)
+  const read = createMatchAnalysis(loaded, () => !!props.analysis)
   const votedMatch = createMemo(() => (props.analysis ? loaded()?.id : undefined))
   const vote = createMemo(() => {
     const viewerId = props.viewerId
-    return votedMatch() ? untrack(() => openMatchVote(loaded()!, viewerId)) : null
+    return votedMatch() ? untrack(() => openMatchVote(loaded()!, viewerId, () => !!read.rating())) : null
   })
-  const read = createMatchAnalysis(loaded, () => !!props.analysis)
   const report = () => (props.analysis ? read.report() : (props.report ?? null))
   const recording = createMatchRecording(
     () => (props.analysis ? loaded() : null),
@@ -187,7 +187,7 @@ export function MatchView(props: {
                 : header({})}
               <MatchVoteRow vote={props.analysis ? vote() : props.vote} />
               <Show when={props.analysis}>
-                <MatchPlayers read={read} viewerId={props.viewerId} />
+                <MatchPlayers vote={vote()} read={read} viewerId={props.viewerId} />
               </Show>
               <Scoreboard match={match()} ownerId={props.viewerId} report={report()} />
               <Show when={props.analysis}>
@@ -204,7 +204,7 @@ export function MatchView(props: {
                 )}
               </Show>
               <Show when={props.analysis}>
-                <MatchStatistics match={match()} read={read} viewerId={props.viewerId} />
+                <MatchStatistics vote={vote()} match={match()} read={read} viewerId={props.viewerId} />
               </Show>
               <Show when={scouting}>
                 <ScoutingPlayersPanel players={match().participants} />

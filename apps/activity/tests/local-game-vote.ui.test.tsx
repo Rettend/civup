@@ -13,7 +13,16 @@ vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(async (command: string) =>
     command === 'companion_analysis'
       ? JSON.stringify({
-          report: { coverage: { turns: [], gaps: [], failed: [] }, players: [], events: [] },
+          report: {
+            coverage: { turns: [], gaps: [], failed: [] },
+            players: [],
+            events: [],
+            ratings: Array.from({ length: 8 }, (_, slot) => ({
+              slot,
+              score: 61,
+              parts: { economy: 11, timing: 0, expansion: 0, fighting: 0, front: 0 },
+            })),
+          },
           matchIds: ['m-4v4'],
         })
       : null,
@@ -34,7 +43,7 @@ vi.mock('../src/client/client/account', async importOriginal => ({
 }))
 vi.mock('@civup/analyzer/postgame', async importOriginal => ({
   ...(await importOriginal<object>()),
-  parsePostgameReport: (report: unknown) => report,
+  parseLocalPostgameReport: (report: unknown) => report,
 }))
 vi.mock('../src/client/client/game-outcome', async importOriginal => ({
   ...(await importOriginal<object>()),
@@ -45,7 +54,7 @@ vi.mock('../src/client/client/game-outcome', async importOriginal => ({
 test('a recorded CivUp match asks in the Overview only, and looking at another player changes nothing', async () => {
   chooseLanguage('en')
   flush()
-  localStorage.setItem('civup.match-votes', 'yes')
+  localStorage.removeItem('civup.match-votes')
   const match: PublicMatch = { ...MATCH_4V4, completedAt: Date.now() - 1000 }
   const [viewer, , mate] = match.participants
   mocks.viewer = viewer!.playerId
@@ -63,6 +72,8 @@ test('a recorded CivUp match asks in the Overview only, and looking at another p
   const { container } = render(() => <Router />)
   const question = () => screen.queryByRole('region', { name: 'Who played best?' })
   await waitFor(() => expect(question()).toBeTruthy())
+  const score = () => container.querySelector('.rt-score strong')?.textContent
+  expect(score()).toBe('')
   const pressed = () => container.querySelector('.cu-vote [aria-pressed="true"]')?.textContent
   fireEvent.click(
     [...container.querySelectorAll('.cu-vote-team button')].find(b => b.textContent === mate!.displayName)!,
@@ -76,4 +87,7 @@ test('a recorded CivUp match asks in the Overview only, and looking at another p
   await waitFor(() => expect(question()).toBeNull())
   fireEvent.click(screen.getByText('Overview'))
   await waitFor(() => expect(pressed()).toBe(mate!.displayName))
+  expect(score()).toBe('')
+  fireEvent.click(screen.getByRole('button', { name: 'Skip' }))
+  await waitFor(() => expect(score()).toBe('61'))
 })

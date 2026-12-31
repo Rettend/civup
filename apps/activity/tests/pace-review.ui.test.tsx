@@ -43,6 +43,7 @@ const pace: CivupPaceSection = {
         productionSource: null,
       })),
       timings: { firstSettler: 8, secondCity: 25 },
+      districts: [],
     },
     {
       slot: 4,

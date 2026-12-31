@@ -273,7 +273,7 @@ describe('browser Discord OAuth', () => {
         `${ORIGIN}/api/auth/discord/callback?code=oauth-code&state=${encodeURIComponent(authorization.searchParams.get('state')!)}`,
         {
           headers: {
-            Cookie: `${cookiePair(start.headers.get('Set-Cookie')!, OAUTH_TRANSACTION_COOKIE)}; __gau-session-token=expired-account`,
+            Cookie: `${cookiePair(start.headers.get('Set-Cookie')!, OAUTH_TRANSACTION_COOKIE)}; __gau-session-token=expired-account; __Host-gau-session=expired`,
           },
         },
       ),
@@ -285,6 +285,7 @@ describe('browser Discord OAuth', () => {
     expect(cookies.some(value => value.startsWith(`${BROWSER_SESSION_COOKIE}=`) && !value.includes('Max-Age=0'))).toBe(
       true,
     )
+    expect(cookies).toContain('__Host-gau-session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax')
     expect(cookies).toContain('__gau-session-token=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax')
   })
 

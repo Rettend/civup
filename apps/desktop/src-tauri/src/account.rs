@@ -92,6 +92,7 @@ pub struct CallbackClaim {
     generation: u64,
     pending: Pending,
     code: Option<String>,
+    steam_linked: bool,
 }
 impl Default for AccountState {
     fn default() -> Self {
@@ -209,10 +210,14 @@ impl AccountState {
             .auth_slots
             .try_acquire()
             .map_err(|_| "Too many account requests. Try again in a moment.")?;
-        let code = claim.code.ok_or(FAILED)?;
         if claim.pending.expires_at < now() {
             return Err(FAILED.into());
         }
+        // Older servers finish a Steam link with a code instead.
+        if claim.pending.link_steam && claim.steam_linked {
+            return Ok(true);
+        }
+        let code = claim.code.ok_or(FAILED)?;
         let token = exchange(code, claim.pending.verifier).await?;
         if token.is_empty() || token.len() > 16384 {
             return Err(FAILED.into());
@@ -330,6 +335,8 @@ impl AccountState {
 
 #[derive(Serialize, Deserialize)]
 struct Pending {
+    #[serde(default)]
+    link_steam: bool,
     verifier: String,
     expires_at: u64,
 }
@@ -506,6 +513,7 @@ pub async fn account_begin(
         url
     };
     let pending = Pending {
+        link_steam,
         verifier,
         expires_at: now() + 600,
     };
@@ -568,6 +576,7 @@ pub fn claim_callback(state: &AccountState, url: &str) -> Result<CallbackClaim, 
         generation,
         pending,
         code: callback_code(url),
+        steam_linked: url == format!("{CALLBACK}?linked=steam"),
     })
 }
 pub async fn accept_callback(app: tauri::AppHandle, claim: CallbackClaim) {
@@ -705,6 +714,7 @@ mod tests {
             .save_pending(
                 generation,
                 &Pending {
+                    link_steam: false,
                     verifier: "proof".into(),
                     expires_at: now() + 600,
                 },
@@ -721,6 +731,7 @@ mod tests {
         let first = state.replace_transaction().unwrap();
         let second = state.replace_transaction().unwrap();
         let pending = Pending {
+            link_steam: false,
             verifier: "new".into(),
             expires_at: now() + 600,
         };
@@ -937,6 +948,7 @@ mod tests {
             .save_pending(
                 first,
                 &Pending {
+                    link_steam: false,
                     verifier: "first-proof".into(),
                     expires_at: now() + 600,
                 },
@@ -953,6 +965,7 @@ mod tests {
             .save_pending(
                 second,
                 &Pending {
+                    link_steam: false,
                     verifier: "second-proof".into(),
                     expires_at: now() + 600,
                 },
@@ -973,6 +986,7 @@ mod tests {
             .save_pending(
                 generation,
                 &Pending {
+                    link_steam: false,
                     verifier: "reserved-proof".into(),
                     expires_at: now() + 600,
                 },
@@ -990,6 +1004,56 @@ mod tests {
             .unwrap());
         assert_eq!(state.snapshot().unwrap().0.as_deref(), Some("account-a"));
     }
+    #[tokio::test]
+    async fn steam_link_keeps_the_existing_session_without_a_token_exchange() {
+        let state = state();
+        state.save_session(0, "original").unwrap();
+        let generation = state.replace_transaction().unwrap();
+        state
+            .save_pending(
+                generation,
+                &Pending {
+                    link_steam: true,
+                    verifier: "proof".into(),
+                    expires_at: now() + 60,
+                },
+            )
+            .unwrap();
+        let claim = claim_callback(&state, "civup://oauth/callback?linked=steam").unwrap();
+        assert!(state
+            .exchange_callback(claim, |_, _| async {
+                panic!("Steam cannot issue a session")
+            })
+            .await
+            .unwrap());
+        assert_eq!(state.snapshot().unwrap().0.as_deref(), Some("original"));
+    }
+    #[tokio::test]
+    async fn steam_link_still_accepts_a_code_from_an_older_server() {
+        let state = state();
+        state.save_session(0, "original").unwrap();
+        let generation = state.replace_transaction().unwrap();
+        state
+            .save_pending(
+                generation,
+                &Pending {
+                    link_steam: true,
+                    verifier: "proof".into(),
+                    expires_at: now() + 60,
+                },
+            )
+            .unwrap();
+        let claim = claim_callback(&state, "civup://oauth/callback?code=handoff").unwrap();
+        assert!(state
+            .exchange_callback(claim, |code, verifier| async move {
+                assert_eq!((code.as_str(), verifier.as_str()), ("handoff", "proof"));
+                Ok("renewed".to_string())
+            })
+            .await
+            .unwrap());
+        assert_eq!(state.snapshot().unwrap().0.as_deref(), Some("renewed"));
+    }
+
     #[test]
     fn callback_is_exact_and_single_code() {
         assert_eq!(

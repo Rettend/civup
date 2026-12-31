@@ -1,7 +1,7 @@
 import type { AnalysisView } from '../client/analysis-view'
 import type { Benchmark, BenchmarkMode, LivePace } from '../client/pace/types'
 import type { CivupPacePlayer, CivupPaceSection, RankBand } from '@civup/analyzer/pace'
-import type { CivupPostgameReport, FrontContact, MilitaryPlayer, StartFacts } from '@civup/analyzer/postgame'
+import type { CivupPostgameReport, FrontContact, MilitaryPlayer, PlayerSpawn } from '@civup/analyzer/postgame'
 import { winProbability } from '@civup/analyzer/postgame'
 import { canonicalAnalysisView, localAnalysisView } from '../client/analysis-view'
 import { civHash } from '../components/stats/game-types'
@@ -397,7 +397,7 @@ function recordedGameView(
       mode: slots.length === 2 ? 'duel' : 'squad',
       players: pace.players.filter(player => slots.includes(player.slot)),
     },
-    starts: STARTS.filter(start => slots.includes(start.seat)),
+    spawns: SPAWNS.filter(spawn => slots.includes(spawn.slot)),
   } as unknown as CivupPostgameReport
   const view = localAnalysisView(
     {
@@ -563,7 +563,7 @@ export function comparisonView(): AnalysisView {
       })),
       events,
       pace: { ...pace, mode: 'duo', players: players.map(pacePlayer) },
-      starts: STARTS.slice(0, 4),
+      spawns: SPAWNS.slice(0, 4),
       goldTransfers: [
         { turn: 25, from: 0, to: 1, amount: 90, duration: 0 },
         { turn: 55, from: 2, to: 3, amount: 5, duration: 30 },
@@ -607,37 +607,28 @@ export function uploadedGameView(): AnalysisView {
   )
 }
 
-const RESOURCES = [
-  ['WHEAT', 'bonus'],
-  ['STONE', 'bonus'],
-  ['DEER', 'bonus'],
-  ['SILK', 'luxury'],
-  ['TEA', 'luxury'],
-  ['HONEY', 'luxury'],
-  ['HORSES', 'strategic'],
-  ['IRON', 'strategic'],
-  ['CATTLE', 'bonus'],
-  ['WINE', 'luxury'],
-] as const
-const WATER = ['river', 'coast', 'river', 'lake', 'none', 'river', 'oasis', 'coast'] as const
+const LUXURIES = ['SILK', 'TEA', 'HONEY', 'WINE'].map(name => civHash(`RESOURCE_${name}`))
+const WATER = ['fresh', 'coast', 'fresh', 'dry'] as const
 
-/** Made-up starts. */
-export const STARTS: StartFacts[] = GAME.players.map(({ slot }) => ({
-  seat: slot,
-  water: WATER[slot % WATER.length]!,
-  hills: slot % 3 !== 1,
-  food: 9 + ((slot * 5) % 7),
-  production: 5 + ((slot * 3) % 8),
-  goodTiles: 4 + (slot % 4),
-  chops: slot % 5,
-  resources: Array.from({ length: 4 + ((slot * 3) % 7) }, (_, index) => {
-    const [type, kind] = RESOURCES[(slot * 3 + index) % RESOURCES.length]!
-    return { type: `RESOURCE_${type}`, kind, distance: 1 + (index >> 1) }
-  }),
-  nearestAlly: 9 + (slot % 4),
-  nearestEnemy: 11 + ((slot * 3) % 8),
-  naturalWonder: slot === 3 ? 'FEATURE_CRATER_LAKE' : null,
-}))
+/** Made-up spawns. */
+export const SPAWNS: PlayerSpawn[] = GAME.players.map(({ slot }) => {
+  const capital = ((slot * 7) % 25) - 12
+  const cities = ((slot * 5) % 15) - 7
+  const site = (at: number) => ({
+    water: WATER[at % WATER.length]!,
+    luxuries: LUXURIES.slice(at % LUXURIES.length).slice(0, 2),
+  })
+  return {
+    slot,
+    score: 50 + capital + cities,
+    parts: { capital, cities },
+    enemyTiles: 11 + ((slot * 3) % 8),
+    hills: 4 + slot,
+    ...site(slot),
+    wonders: slot === 3 ? [civHash('FEATURE_CRATER_LAKE')] : [],
+    spots: [0, 1, 2].map(spot => ({ plot: slot * 10 + spot, ...site(slot + spot) })),
+  }
+})
 
 /** The uploaded game as if it came from CivGG, with made-up strength and completion records. */
 export function winChanceView(): AnalysisView {
@@ -690,10 +681,7 @@ export function duelView(): AnalysisView {
       mode: 'duel',
       players: view.pace!.players.filter(player => subjects.some(subject => subject.slot === player.slot)),
     },
-    starts: STARTS.filter(start => subjects.some(subject => subject.slot === start.seat)).map(start => ({
-      ...start,
-      nearestAlly: null,
-    })),
+    spawns: SPAWNS.filter(spawn => subjects.some(subject => subject.slot === spawn.slot)),
   }
 }
 

@@ -39,6 +39,8 @@ function unlockedKinds(view: AnalysisView, subject: AnalysisSubject, districts: 
 }
 export type UnlockedKind = ReturnType<typeof unlockedKinds>[number]
 
+const ONE_PER_PLAYER = new Set<string>(['GOVERNMENT', 'DIPLOMATIC_QUARTER'])
+
 /** What the game page's discount chip calls few and many, from this many districts on. */
 const DISCOUNT_LIMITS = { placed: 8, few: 0.25, many: 0.45 }
 
@@ -80,6 +82,33 @@ export function discountStory(view: AnalysisView, subject: AnalysisSubject | nul
     kinds: unlocked.filter(kind => kind.turn <= index + 1).length,
     finished: placed.filter(district => district.built != null && district.built <= index + 1).length,
   }))
-  return { last, unlocked, placed, counts, waiting }
+  const rows = [...Map.groupBy([...unlocked, ...placed], ({ type }) => districtFamily(type)!)].map(
+    ([family, items]) => {
+      const own = placed.filter(({ type }) => districtFamily(type) === family)
+      const unlock = unlocked.find(({ type }) => districtFamily(type) === family)
+      const from = Math.min(unlock?.turn ?? last, own[0]?.placed ?? last)
+      // The same check the game makes: enough finished for the unlocked kinds, and fewer of this one than average.
+      const possible = spans(
+        counts.filter(({ turn, kinds, finished }) => {
+          const before = own.filter(district => district.placed < turn).length
+          if (!kinds || turn < from || (before && ONE_PER_PLAYER.has(family))) return false
+          return finished >= kinds && before < finished / kinds
+        }),
+      )
+      return { type: items[0]!.type, unlock, from, placed: own, possible }
+    },
+  )
+  return { last, rows: rows.sort((a, b) => a.from - b.from), unlocked, placed, counts, waiting }
+}
+
+/** Neighbouring turns joined into stretches. */
+function spans(turns: readonly { turn: number }[]) {
+  const joined: { from: number; to: number }[] = []
+  for (const { turn } of turns) {
+    const open = joined.at(-1)
+    if (open?.to === turn - 1) open.to = turn
+    else joined.push({ from: turn, to: turn })
+  }
+  return joined
 }
 export type DiscountStory = NonNullable<ReturnType<typeof discountStory>>

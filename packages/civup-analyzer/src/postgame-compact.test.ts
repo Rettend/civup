@@ -1,7 +1,7 @@
 import type { CivupPaceSection } from './pace/section.ts'
 import type { CivupAnalysisEvent, CivupAnalysisValues, CivupPostgameReport } from './postgame-types.ts'
 import { expect, test } from 'bun:test'
-import { compactPostgameReport, packColumn, unpackColumn } from './postgame-compact.ts'
+import { compactPostgameReport, packColumn, packRows, unpackColumn, unpackRows } from './postgame-compact.ts'
 import { buildAnalysisTeams } from './postgame-teams.ts'
 import { CIVUP_ANALYSIS_METRICS } from './postgame-types.ts'
 import { parsePostgameReport } from './postgame.ts'
@@ -181,6 +181,26 @@ test('columns use the shortest form and read back to one value per turn', () => 
   expect(unpackColumn({ runs: [1, 3] }, 2, integer)).toBeNull()
   expect(unpackColumn([1, 2, 3], 2, integer)).toBeNull()
   expect(unpackColumn('text', 2, integer)).toBeNull()
+})
+
+test('event rows keep detail order, references and own property names across changing shapes', () => {
+  const events = Array.from({ length: 8 }, (_, i) => ({
+    head: ['a'],
+    fixed: [i],
+    details: { hash: 5, items: [8, 9], mixed: i ? 1 : [1], ['__proto__']: true },
+  }))
+  const other = { head: ['a'], fixed: [8], details: { items: [8, 9], hash: 5, mixed: 1, ['__proto__']: true } }
+  const rows = [...events, other, events[0]!]
+  const packed = packRows(rows)
+  expect(packed.shapes).toEqual([
+    ['a', 'hash', 'items', 'mixed', '__proto__'],
+    ['a', 'items', 'hash', 'mixed', '__proto__'],
+  ])
+  expect(packed.refs).toEqual([[0, 1], []])
+  expect(packed.values).toEqual([5, 8, 9])
+  const restored = unpackRows(packed, 1, 1)!
+  expect(JSON.stringify(restored)).toBe(JSON.stringify(rows))
+  expect(Object.getPrototypeOf(restored[0]!.details)).toBe(Object.prototype)
 })
 
 test('malformed compact reports are rejected', () => {

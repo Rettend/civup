@@ -1,1 +1,0 @@
-{"version":3,"file":"token.d.ts","sourceRoot":"","sources":["../../../src/client/token.ts"],"names":[],"mappings":"AAEA,eAAO,MAAM,iBAAiB,wBAAwB,CAAA;AAEtD,eAAO,MAAM,sBAAsB,sBAAsB,CAAA;AAEzD,wBAAgB,iBAAiB,CAAC,KAAK,EAAE,MAAM,QAO9C;AAED,wBAAgB,eAAe,IAAI,MAAM,GAAG,IAAI,CAS/C;AAED,wBAAgB,iBAAiB,SAOhC;AAED,wBAAgB,oBAAoB,CAAC,QAAQ,EAAE,QAAQ,GAAG,IAAI,CAM7D;AAED,wBAAsB,YAAY;;;GAsBjC"}

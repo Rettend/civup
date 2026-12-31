@@ -1,13 +1,6 @@
-import type { Account, Adapter, NewAccount, User, VerificationStore } from '@rttnd/gau/core'
+import type { Account, Adapter, NewUser, User, VerificationStore } from '@rttnd/gau'
 
 type AuthDatabase = Pick<D1Database, 'prepare' | 'batch'>
-
-interface UserRow {
-  id: string
-  name: string | null
-  image: string | null
-  role: string
-}
 
 export function createVerificationStore(db: AuthDatabase): VerificationStore {
   return {
@@ -38,10 +31,11 @@ export function createVerificationStore(db: AuthDatabase): VerificationStore {
   }
 }
 
-/** Raw D1 keeps Gau's atomic contract independent of its newer Drizzle peer version. */
-export function createAccountAdapter(db: AuthDatabase): Adapter {
-  async function getUser(id: string): Promise<User | null> {
-    return db.prepare('SELECT id, name, image, role FROM auth_users WHERE id = ?').bind(id).first<UserRow>()
+/** D1 must create the Discord identity, player and their mapping in one transaction. */
+export function createAccountAdapter(db: AuthDatabase, replacingSteam = false): Adapter {
+  const userFields = 'u.id, u.name, u.image, u.role, u.session_version AS sessionVersion'
+  function getUser(id: string) {
+    return db.prepare(`SELECT ${userFields} FROM auth_users u WHERE u.id = ?`).bind(id).first<User>()
   }
 
   async function getAccounts(userId: string): Promise<Account[]> {
@@ -51,38 +45,19 @@ export function createAccountAdapter(db: AuthDatabase): Adapter {
       )
       .bind(userId)
       .all<Account>()
-    return rows.results
+    // Only the Steam callback may replace a link. Gau otherwise rejects it before commitSignIn.
+    return replacingSteam ? rows.results.filter(account => account.provider !== 'steam') : rows.results
   }
 
-  async function linkAccount(data: NewAccount) {
-    if (data.provider === 'discord') {
-      if (!/^\d{1,20}$/.test(data.providerAccountId)) throw new Error('Invalid Discord identity')
-      const user = await getUser(data.userId)
-      if (!user) throw new Error('Missing account')
-      await db.batch([
-        db
-          .prepare('INSERT INTO auth_accounts (user_id, provider, provider_account_id) VALUES (?, ?, ?)')
-          .bind(data.userId, 'discord', data.providerAccountId),
-        db
-          .prepare(
-            'INSERT INTO players (id, display_name, avatar_url, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO NOTHING',
-          )
-          .bind(data.providerAccountId, user.name ?? data.providerAccountId, user.image ?? null, Date.now()),
-        db
-          .prepare('INSERT INTO account_players (account_id, player_id, discord_id) VALUES (?, ?, ?)')
-          .bind(data.userId, data.providerAccountId, data.providerAccountId),
-      ])
-      return
-    }
-    if (data.provider !== 'steam' || !/^7656119\d{10}$/.test(data.providerAccountId))
-      throw new Error('Invalid Steam identity')
-    // Replacing a verified link is one statement. A competing owner fails the identity PK,
-    // rolling back the replacement; historical participants and accepted rosters are untouched.
-    await db
-      .prepare(`INSERT INTO auth_accounts (user_id, provider, provider_account_id) VALUES (?, 'steam', ?)
-      ON CONFLICT(user_id, provider) DO UPDATE SET provider_account_id = excluded.provider_account_id`)
-      .bind(data.userId, data.providerAccountId)
-      .run()
+  function insertUser(id: string, data: NewUser) {
+    return db
+      .prepare("INSERT INTO auth_users (id, name, image, role, created_at) VALUES (?, ?, ?, 'user', ?)")
+      .bind(id, data.name ?? null, data.image ?? null, Date.now())
+  }
+
+  function conflict(error: unknown): 'conflict' {
+    if (error instanceof Error && error.message.includes('UNIQUE constraint failed')) return 'conflict'
+    throw error
   }
 
   return {
@@ -92,27 +67,87 @@ export function createAccountAdapter(db: AuthDatabase): Adapter {
     getUserByEmail: async () => null,
     async getUserByAccount(provider, id) {
       return db
-        .prepare(`SELECT u.id, u.name, u.image, u.role FROM auth_users u
+        .prepare(`SELECT ${userFields} FROM auth_users u
         JOIN auth_accounts a ON a.user_id = u.id WHERE a.provider = ? AND a.provider_account_id = ?`)
         .bind(provider, id)
-        .first<UserRow>()
+        .first<User>()
     },
     async getUserAndAccounts(id) {
-      const user = await getUser(id)
-      return user ? { user, accounts: await getAccounts(id) } : null
+      const { results } = await db
+        .prepare(`SELECT ${userFields}, a.provider, a.provider_account_id AS providerAccountId
+        FROM auth_users u LEFT JOIN auth_accounts a ON a.user_id = u.id WHERE u.id = ?`)
+        .bind(id)
+        .all<User & { provider: string | null; providerAccountId: string | null }>()
+      if (!results[0]) return null
+      const { name, image, role, sessionVersion } = results[0]
+      const accounts = results.flatMap(({ provider, providerAccountId }) =>
+        provider && providerAccountId ? [{ userId: id, provider, providerAccountId }] : [],
+      )
+      return { user: { id, name, image, role, sessionVersion }, accounts }
     },
     async createUser(data) {
-      const id = crypto.randomUUID()
-      await db
-        .prepare("INSERT INTO auth_users (id, name, image, role, created_at) VALUES (?, ?, ?, 'user', ?)")
-        .bind(id, data.name ?? null, data.image ?? null, Date.now())
-        .run()
+      const id = data.id ?? crypto.randomUUID()
+      await insertUser(id, data).run()
       return (await getUser(id))!
     },
-    linkAccount,
-    async updateAccount() {
-      // Ordinary identity login needs no stored Discord OAuth tokens. Steam issues none.
+    async createUserWithAccount({ user, account, claimEmail }) {
+      const discordId = account.providerAccountId
+      if (claimEmail || account.provider !== 'discord' || !/^\d{1,20}$/.test(discordId))
+        throw new Error('Invalid Discord identity')
+      try {
+        await db.batch([
+          insertUser(user.id, user),
+          db
+            .prepare("INSERT INTO auth_accounts (user_id, provider, provider_account_id) VALUES (?, 'discord', ?)")
+            .bind(user.id, discordId),
+          db
+            .prepare(
+              'INSERT INTO players (id, display_name, avatar_url, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO NOTHING',
+            )
+            .bind(discordId, user.name ?? discordId, user.image ?? null, Date.now()),
+          db
+            .prepare('INSERT INTO account_players (account_id, player_id, discord_id) VALUES (?, ?, ?)')
+            .bind(user.id, discordId, discordId),
+        ])
+      } catch (error) {
+        return conflict(error)
+      }
+      return (await getUser(user.id))!
     },
+    async commitSignIn({ expected, account, isNewAccount, claimEmail }) {
+      const { id, role, sessionVersion } = expected
+      const { provider, providerAccountId } = account
+      if (claimEmail || expected.email || expected.emailVerified) return 'conflict'
+      const current = db
+        .prepare(`SELECT ${userFields} FROM auth_users u
+        JOIN auth_accounts a ON a.user_id = u.id WHERE u.id = ? AND u.role = ? AND u.session_version = ?
+        AND a.provider = ? AND a.provider_account_id = ?`)
+        .bind(id, role ?? null, sessionVersion, provider, providerAccountId)
+      if (!isNewAccount) return (await current.first<User>()) ?? 'conflict'
+      if (provider !== 'steam' || !/^7656119\d{10}$/.test(providerAccountId)) throw new Error('Invalid Steam identity')
+      // A competing owner fails the primary key and leaves the previous link intact.
+      const replace = db
+        .prepare(`INSERT INTO auth_accounts (user_id, provider, provider_account_id)
+        SELECT id, 'steam', ? FROM auth_users WHERE id = ? AND role = ? AND session_version = ?
+        ON CONFLICT(user_id, provider) DO UPDATE SET provider_account_id = excluded.provider_account_id`)
+        .bind(providerAccountId, id, role ?? null, sessionVersion)
+      try {
+        const [, stored] = await db.batch<User>([replace, current])
+        return stored!.results[0] ?? 'conflict'
+      } catch (error) {
+        return conflict(error)
+      }
+    },
+    async incrementSessionVersion(id) {
+      return Boolean(
+        await db
+          .prepare('UPDATE auth_users SET session_version = session_version + 1 WHERE id = ? RETURNING id')
+          .bind(id)
+          .first(),
+      )
+    },
+    // CivUp never stores provider access or refresh tokens.
+    rotateAccount: async () => false,
     async unlinkAccount({ userId, provider, providerAccountId, loginProviders }) {
       if (provider === 'discord') {
         const accounts = await getAccounts(userId)

@@ -833,5 +833,6 @@
   "social_system_denied": "系统提醒已被阻止。请在浏览器设置中允许通知。",
   "social_system_unavailable": "此处无法使用系统提醒。在 Windows 上请使用已安装的桌面应用或受支持的浏览器。",
   "social_system_waiting": "系统提醒需要你在此设备上授权。",
-  "social_defer_limit": "对局进行期间，最多保留 16 条提醒，保留时间为 90 秒。更早的提醒不会发声。此版本不会检测游戏窗口是否处于前台。"
+  "social_defer_limit": "对局进行期间，最多保留 16 条提醒，保留时间为 90 秒。更早的提醒不会发声。此版本不会检测游戏窗口是否处于前台。",
+  "stats_pace_starts": "出生点"
 }

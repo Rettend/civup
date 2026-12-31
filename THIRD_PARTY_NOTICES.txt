@@ -7,7 +7,6 @@ retain their respective licenses and copyright notices.
 Source included in this repository
 ----------------------------------
 
-Gau: vendor/gau/LICENSE and vendor/gau/PROVENANCE.json.
 Civ Blitz (mod generator data and resources): packages/civ6-mod/vendor/civ-blitz/LICENSE.txt
 and packages/civ6-mod/vendor/civ-blitz/UPSTREAM.txt.
 BetterGameExperience (BGE): packages/civup-components/vendor/bge/LICENSE

@@ -1,6 +1,5 @@
 import type { Env } from '../env.ts'
 import type { Hono } from 'hono'
-import { getSessionTokenFromRequest } from '@rttnd/gau/core'
 import {
   CIVUP_ACTIVITY_USER_ID_HEADER,
   CIVUP_ACTIVITY_DISPLAY_NAME_HEADER,
@@ -11,7 +10,7 @@ import {
   readAuthorizedActivityIdentity,
   isPublicReadRequest,
 } from '@civup/utils'
-import { appRequestRefusal, isAppAccountRequest, isAppOnly } from '../services/account/app-only.ts'
+import { accountToken, appRequestRefusal, isAppAccountRequest, isAppOnly } from '../services/account/app-only.ts'
 import {
   ACCOUNT_BASE_PATH,
   accountConfiguration,
@@ -77,7 +76,7 @@ export function registerAccountRoutes(app: Hono<Env>) {
     if (new URL(request.url).pathname.startsWith(`${ACCOUNT_BASE_PATH}/`)) return next()
     if (!request.headers.has('Authorization') && readAuthorizedActivityIdentity(request.headers, c.env.CIVUP_SECRET))
       return next()
-    const { token, source } = getSessionTokenFromRequest(request)
+    const { token, source } = accountToken(request)
     if (!token) return next()
     try {
       const config = accountConfiguration(c.env)
@@ -117,13 +116,13 @@ export function registerAccountRoutes(app: Hono<Env>) {
 }
 
 export async function handleAccountRequest(request: Request, env: Env['Bindings']): Promise<Response> {
-  const account = createAccountAuth(env)
+  const url = new URL(request.url)
+  const path = url.pathname.slice(ACCOUNT_BASE_PATH.length)
+  const account = createAccountAuth(env, path === '/callback/steam')
   if (!account) return error('Sign-in is not available right now.', 503)
   const { config, auth, handler } = account
   if (isAppOnly(env) && !isAppAccountRequest(request, config.desktopCallback))
     return error('Sign-in is not available right now.', 503)
-  const url = new URL(request.url)
-  const path = url.pathname.slice(ACCOUNT_BASE_PATH.length)
   if (request.headers.has('Origin') && !trustedOrigin(request, config.trustedOrigins))
     return error('This request is not allowed.', 403)
   if (url.searchParams.has('token') || url.searchParams.has('callbackUri') || url.searchParams.has('profile'))
@@ -133,7 +132,9 @@ export async function handleAccountRequest(request: Request, env: Env['Bindings'
   const isCallback = /^\/callback\/(discord|steam)$/.test(path)
   const isLogin = path === '/discord'
   const isLink = path === '/link/steam'
-  const isPost = ['/token', '/signout', '/unlink/steam', '/unlink/discord'].includes(path)
+  const confirmation = isLink && request.method === 'POST'
+  if (confirmation && request.headers.get('Origin') !== config.origin) return error('This request is not allowed.', 403)
+  const isPost = confirmation || ['/token', '/signout', '/unlink/steam', '/unlink/discord'].includes(path)
   if (
     !(request.method === 'GET' && (isCallback || isLogin || isLink || path === '/session')) &&
     !(request.method === 'POST' && isPost)
@@ -166,7 +167,7 @@ export async function handleAccountRequest(request: Request, env: Env['Bindings'
       return error('Choose a CivUp page to return to.', 400)
     if (url.searchParams.has('redirectTo')) url.searchParams.set('redirectTo', destination.href)
   }
-  const { token, source } = getSessionTokenFromRequest(request)
+  const { token, source } = accountToken(request)
   if (
     source === 'cookie' &&
     ((isLink && !url.searchParams.has('link_code')) || request.method === 'POST') &&
@@ -175,7 +176,7 @@ export async function handleAccountRequest(request: Request, env: Env['Bindings'
     return error('This request is not allowed.', 403)
   if (isLink || path === '/unlink/steam') {
     // link_code is opaque and consumed by Gau; its saved bearer was checked on issuance.
-    if (!(isLink && url.searchParams.has('link_code'))) {
+    if (!confirmation && !(isLink && url.searchParams.has('link_code'))) {
       if (!token || !(await resolveAccountIdentity(request, env, account)))
         return error('Sign in with Discord to continue.', 401)
     }
@@ -183,7 +184,7 @@ export async function handleAccountRequest(request: Request, env: Env['Bindings'
   if (path === '/session') {
     const identity = await resolveAccountIdentity(request, env, account)
     if (!identity) return Response.json({ user: null }, { headers: { 'Cache-Control': 'no-store' } })
-    const accounts = await auth.getAccounts(identity.accountId)
+    const accounts = await auth.adapter.getAccounts(identity.accountId)
     return Response.json(
       {
         user: {
@@ -219,7 +220,7 @@ export async function bridgeAccountSocketRequest(
   if (!new URL(request.url).pathname.startsWith('/parties/')) return null
   if (!request.headers.has('Authorization') && readAuthorizedActivityIdentity(request.headers, env.CIVUP_SECRET))
     return null
-  const { token, source } = getSessionTokenFromRequest(request)
+  const { token, source } = accountToken(request)
   if (!token) return null
   if (
     request.method !== 'GET' ||

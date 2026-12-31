@@ -1,8 +1,10 @@
 import type { AnalysisView } from './analysis-view'
 import type { ExplorerProps } from './GameReview'
+import type { SavedDetails } from './match-details'
+import type { MatchVote } from './match-votes'
 import type { PublicMatch, PublicRead } from './public-data'
 import type { CivupAnalysisMetric } from '@civup/analyzer/postgame'
-import type { PublicGameAnalysis, PublicGameAnalysisResponse, PublicGameFiles } from '@civup/session/game-archive'
+import type { PublicGameAnalysisResponse, PublicGameFiles } from '@civup/session/game-archive'
 import { useSearchParams } from '@solidjs/router'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { CIVUP_ANALYSIS_METRICS, CIVUP_DEAL_METRICS, CIVUP_MAYHEM_METRICS } from '@civup/analyzer/postgame'
@@ -18,7 +20,7 @@ import { ArchiveFileList, validArchiveFiles } from './ArchiveFiles'
 import { GameReview, PlayerBar } from './GameReview'
 import { t } from './i18n'
 import { CombatSummary, GoldSummary } from './LogSummaries'
-import { preferDetails, savedMatchDetails } from './match-details'
+import { matchedDetails, preferDetails, savedMatchDetails } from './match-details'
 import { PaceReview, reviewEntries } from './PaceReview'
 import { createPublicRead, searchValue } from './public-data'
 import { metricLabel, metricUnit, supportedMetrics } from './statistics-labels'
@@ -102,7 +104,7 @@ export function createMatchAnalysis(match: () => PublicMatch | null, enabled: ()
     '/api/public/games',
     reload,
   )
-  const [saved, setSaved] = createSignal<PublicGameAnalysis | null>(null)
+  const [saved, setSaved] = createSignal<SavedDetails | null>(null)
   createEffect(
     () => {
       const current = match()
@@ -141,11 +143,14 @@ export function createMatchAnalysis(match: () => PublicMatch | null, enabled: ()
     const value = state()
     return value.status === 'ready' ? value.data : null
   }
+  const local = createMemo(() => matchedDetails(saved(), report()))
   const view = createMemo(() => {
     const value = report()
-    return value && canonicalAnalysisView(value, match()!.participants)
+    const spawns = local()?.spawns
+    return value && { ...canonicalAnalysisView(value, match()!.participants), ...(spawns && { spawns }) }
   })
-  return { state, response, report, view, reload: () => setReload(value => value + 1) }
+  const rating = () => local()?.rating
+  return { state, response, report, view, rating, reload: () => setReload(value => value + 1) }
 }
 export type MatchAnalysisRead = ReturnType<typeof createMatchAnalysis>
 
@@ -211,7 +216,12 @@ export function MatchReview(props: { match: PublicMatch; read: MatchAnalysisRead
 }
 
 /** Team comparisons and statistics for the same player as the review. */
-export function MatchStatistics(props: { match: PublicMatch; read: MatchAnalysisRead; viewerId?: string | null }) {
+export function MatchStatistics(props: {
+  vote?: MatchVote | null
+  match: PublicMatch
+  read: MatchAnalysisRead
+  viewerId?: string | null
+}) {
   const [search, setSearch] = useSearchParams()
   return (
     <Show when={props.read.view()}>
@@ -219,6 +229,8 @@ export function MatchStatistics(props: { match: PublicMatch; read: MatchAnalysis
         <Panel title={t('statistics')} class="stats-analysis">
           <AnalysisExplorer
             reviewPart="teams"
+            rating={props.read.rating()}
+            vote={props.vote}
             view={view()}
             teamMode={props.match.gameMode !== 'ffa'}
             viewerId={props.viewerId}
@@ -231,12 +243,21 @@ export function MatchStatistics(props: { match: PublicMatch; read: MatchAnalysis
   )
 }
 
-export function MatchPlayers(props: { read: MatchAnalysisRead; viewerId?: string | null }) {
+export function MatchPlayers(props: { vote: MatchVote | null; read: MatchAnalysisRead; viewerId?: string | null }) {
   const [search, update] = useSearchParams()
   if (isEmbedded()) return null
   return (
     <Show when={props.read.view()}>
-      {view => <PlayerBar view={view()} viewerId={props.viewerId} search={search} update={update} />}
+      {view => (
+        <PlayerBar
+          rating={props.read.rating()}
+          vote={props.vote}
+          view={view()}
+          viewerId={props.viewerId}
+          search={search}
+          update={update}
+        />
+      )}
     </Show>
   )
 }

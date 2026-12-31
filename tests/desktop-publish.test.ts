@@ -50,11 +50,21 @@ function fixture() {
       if (args[1] === 'create') {
         expect(args[args.indexOf('--target') + 1]).toBe(commit)
         expect(args).toContain('--latest=false')
+        if (tag === n.tag) expect(args.slice(-4)).toEqual(['--title', 'CivUp 0.1.1', '--notes', 'New things'])
         create(tag)
       } else if (args[1] === 'upload') {
         const file = basename(args.at(-1)!)
         expect(args).not.toContain('--clobber')
         asset(tag, file)
+      } else if (args[1] === 'edit') {
+        expect(args).toContain('--latest')
+        expect(tag).toBe(n.tag)
+        expect(
+          data.releases
+            .find(r => r.tag_name === tag)!
+            .assets.map(a => a.name)
+            .sort(),
+        ).toEqual([...files].sort())
       } else {
         expect(args[2]).toBe('DELETE')
         const removed = Number(args.at(-1)!.split('/').at(-1))
@@ -62,7 +72,8 @@ function fixture() {
       }
     },
   }
-  const run = (publish = true) => publishDesktop(store, version, tree, 'out', hashes, publish, line => log.push(line))
+  const run = (publish = true) =>
+    publishDesktop(store, version, tree, 'out', hashes, 'New things', publish, line => log.push(line))
   return { create, asset, run, store, data, bytes, writes, log, backups, reads }
 }
 
@@ -111,8 +122,10 @@ test('partial uploads resume; manifest backup precedes deletion; missing manifes
   f.store.write = write
   f.writes.length = 0
   await f.run()
-  expect(f.writes).toHaveLength(1)
-  expect(f.writes[0]![2]).toBe(channel)
+  expect(f.writes.map(a => a.slice(1, 3))).toEqual([
+    ['edit', n.tag],
+    ['upload', channel],
+  ])
 })
 
 test('mismatches, orphan tags, newer versions and wrong tag targets all refuse', async () => {

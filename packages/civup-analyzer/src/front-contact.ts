@@ -59,3 +59,33 @@ export function frontContacts(
   }
   return result
 }
+
+/** The scoring baseline spreads each enemy's visits evenly from first contact to last. */
+export function contactColumns(rows: readonly FrontContact[], slot: number, turns: number) {
+  const own = rows.filter(row => row.slot === slot)
+  const enemies = Map.groupBy(own, row => row.enemy)
+  function cumulative(direction: 'outgoing' | 'incoming') {
+    const values = new Float32Array(turns + 1)
+    const observed = new Uint16Array(turns + 1)
+    for (const visits of enemies.values()) {
+      let first = Infinity,
+        last = 0,
+        count = 0
+      for (const row of visits) {
+        if (row[direction] == null) continue
+        if (row.turn <= turns) observed[row.turn]!++
+        if (!row[direction]) continue
+        first = Math.min(first, row.turn)
+        last = Math.max(last, row.turn)
+        count++
+      }
+      if (!count) continue
+      const per = count / (last - first + 1)
+      for (let t = first; t <= Math.min(last, turns); t++) values[t]! += per
+    }
+    for (let t = 1; t <= turns; t++) values[t]! += values[t - 1]!
+    for (let t = 1; t <= turns; t++) if (!enemies.size || observed[t] !== enemies.size) values[t] = NaN
+    return values
+  }
+  return { contactOut: cumulative('outgoing'), contactIn: cumulative('incoming') }
+}

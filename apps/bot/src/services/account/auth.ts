@@ -1,9 +1,10 @@
 import type { Env } from '../../env.ts'
 import type { AuthUser } from '@rttnd/gau/oauth'
-import { createAuth, createHandler, escapeHtml, getSessionTokenFromRequest } from '@rttnd/gau/core'
+import { createAuth, createHandler, getSessionTokenFromRequest } from '@rttnd/gau'
 import { Discord, Steam } from '@rttnd/gau/oauth'
+import { html } from 'hono/html'
 import { createAccountAdapter } from './adapter.ts'
-import { isAppOnly } from './app-only.ts'
+import { accountCookies, accountSession, isAppOnly } from './app-only.ts'
 import { checkMembership, membershipRefusal } from './membership.ts'
 
 export const ACCOUNT_BASE_PATH = '/api/account'
@@ -67,59 +68,65 @@ export function accountConfiguration(env: Env['Bindings']) {
   return { origin: origin.origin, trustedOrigins: [...new Set(trustedOrigins)], desktopCallback }
 }
 
-export function createAccountAuth(env: Env['Bindings']) {
+export function createAccountAuth(env: Env['Bindings'], replacingSteam = false) {
   const config = accountConfiguration(env)
   if (!config) return null
   const db = env.DB.withSession?.('first-primary') ?? env.DB
-  const adapter = createAccountAdapter(db)
+  const adapter = createAccountAdapter(db, replacingSteam)
   const discord = Discord({
     clientId: env.DISCORD_CLIENT_ID?.trim() || env.DISCORD_APPLICATION_ID,
     clientSecret: env.DISCORD_CLIENT_SECRET!,
     redirectUri: `${config.origin}${ACCOUNT_BASE_PATH}/callback/discord`,
-    scope: ['identify'],
+    scopes: ['identify'],
   })
-  // Bind Discord state, verifier, redirect, and browser to the same shared CAS store as Steam.
-  discord.requiresTransaction = true
   const auth = createAuth({
     adapter,
     providers: [discord, Steam({ linkOnly: true, redirectUri: `${config.origin}${ACCOUNT_BASE_PATH}/callback/steam` })],
-    requiredProviders: ['discord'],
+    baseURL: config.origin,
     basePath: ACCOUNT_BASE_PATH,
-    autoLink: false,
-    updateUserInfoOnLink: false,
-    async onOAuthExchange({ providerId, providerUser }) {
-      if (providerId !== 'discord' || !isAppOnly(env)) return { handled: false }
-      const refusal = membershipRefusal(await checkMembership(env, providerUser.id), 'sign in again')
-      return refusal ? { handled: true, response: signInPage(refusal) } : { handled: false }
-    },
-    async mapExternalProfile({ providerId, providerUser }) {
-      if (providerId === 'discord') {
-        const existing = await adapter.getUserByAccount('discord', providerUser.id)
-        if (existing) await refreshDiscordProfile(db, existing.id, providerUser, !isAppOnly(env))
-      }
-      return providerId === 'steam'
-        ? { ...providerUser, name: undefined, avatar: undefined, email: undefined, emailVerified: undefined }
-        : providerUser
-    },
+    development: false,
+    linking: { byVerifiedEmail: false, updateUserInfoOnLink: false, preventUnlink: ['discord'] },
     jwt: {
       algorithm: 'HS256',
       secret: env.ACCOUNT_AUTH_SECRET,
       iss: config.origin,
       aud: 'civup-account',
-      ttl: 7 * 24 * 3600,
     },
-    cookies: { secure: true, httpOnly: true, sameSite: 'lax', path: '/' },
+    session: accountSession,
+    cookies: accountCookies,
     cors: false,
-    trustHosts: config.trustedOrigins.map(origin => new URL(origin).host),
-    roles: { defaultRole: 'user', adminRoles: ['moderator'] },
-    async onAfterLinkAccount({ providerId, userId, providerUser, action }) {
-      if (providerId !== 'discord' || action !== 'link') return
-      await refreshDiscordProfile(db, userId, providerUser, !isAppOnly(env))
-    },
-    onError({ error, request }) {
-      console.error('[account:auth]', error.code)
-      const status = error.status >= 500 ? 503 : error.status === 401 ? 401 : error.status === 403 ? 403 : 400
-      return Response.json({ error: accountFailureMessage(request) }, { status })
+    trustedOrigins: config.trustedOrigins,
+    redirectSchemes: config.desktopCallback ? ['civup:'] : [],
+    hooks: {
+      async onOAuthExchange({ providerId, providerUser, redirectTo, state, request }) {
+        const first = await adapter.verification.set(
+          {
+            id: `account-callback:${state}`,
+            value: 'used',
+            version: 0,
+            expiresAt: Date.now() + 600_000,
+          },
+          null,
+        )
+        if (!first)
+          return { handled: true, response: Response.json({ error: accountFailureMessage(request) }, { status: 403 }) }
+        if (providerId !== 'discord' || (!isAppOnly(env) && redirectTo !== config.desktopCallback)) return
+        const refusal = membershipRefusal(await checkMembership(env, providerUser.id), 'sign in again')
+        if (refusal) return { handled: true, response: signInPage(refusal) }
+      },
+      mapExternalProfile({ providerId }) {
+        return providerId === 'steam'
+          ? { name: undefined, avatar: null, email: null, emailVerified: null }
+          : { email: null, emailVerified: null }
+      },
+      async onAfterLinkAccount({ providerId, userId, providerUser }) {
+        if (providerId === 'discord') await refreshDiscordProfile(db, userId, providerUser, !isAppOnly(env))
+      },
+      onError({ error, request }) {
+        console.error('[account:auth]', error.code)
+        const status = error.status >= 500 ? 503 : error.status === 401 ? 401 : error.status === 403 ? 403 : 400
+        return Response.json({ error: accountFailureMessage(request) }, { status })
+      },
     },
   })
   return { auth, handler: createHandler(auth), config, db }
@@ -128,7 +135,17 @@ export function createAccountAuth(env: Env['Bindings']) {
 // Sign-in ends in the player's browser, and the app cannot show the reason itself.
 function signInPage({ message, status }: { message: string; status: number }): Response {
   return new Response(
-    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>CivUp</title><body style="font:18px system-ui;margin:20vh auto;max-width:30rem;padding:0 1rem;text-align:center;background:#111;color:#eee"><p>${escapeHtml(message)}</p></body></html>`,
+    html`<!doctype html>
+      <html lang="en">
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width" />
+        <title>CivUp</title>
+        <body
+          style="font:18px system-ui;margin:20vh auto;max-width:30rem;padding:0 1rem;text-align:center;background:#111;color:#eee"
+        >
+          <p>${message}</p>
+        </body>
+      </html>`.toString(),
     { status, headers: { 'Content-Type': 'text/html; charset=utf-8' } },
   )
 }
@@ -142,7 +159,7 @@ async function refreshDiscordProfile(
   const raw = profile.raw as Record<string, unknown> | undefined
   const globalName = typeof raw?.global_name === 'string' ? raw.global_name : null
   const locale = typeof raw?.locale === 'string' ? raw.locale : null
-  const username = profile.name || profile.id
+  const username = typeof raw?.username === 'string' && raw.username ? raw.username : profile.name || profile.id
   const displayName = globalName || username
   await db.batch([
     db
@@ -173,9 +190,9 @@ export async function resolveAccountIdentity(
   account = createAccountAuth(env),
 ): Promise<AccountIdentity | null> {
   if (!account) return null
-  const { token } = getSessionTokenFromRequest(request)
+  const { token } = getSessionTokenFromRequest(request, account.auth)
   if (!token) return null
-  const claims = await account.auth.verifyJWT<{ sub?: string; exp?: number; iat?: number }>(token)
+  const claims = (await account.auth.validateSession(token))?.session
   if (
     !claims ||
     typeof claims.sub !== 'string' ||
@@ -191,8 +208,8 @@ export async function resolveAccountIdentity(
     p.display_name AS displayName, p.avatar_url AS avatarUrl, u.role
     FROM account_players m JOIN auth_users u ON u.id = m.account_id
     JOIN auth_accounts a ON a.user_id = m.account_id AND a.provider = 'discord' AND a.provider_account_id = m.discord_id
-    JOIN players p ON p.id = m.player_id WHERE m.account_id = ?`)
-    .bind(claims.sub)
+    JOIN players p ON p.id = m.player_id WHERE m.account_id = ? AND u.session_version = ?`)
+    .bind(claims.sub, claims.sessionVersion)
     .first<{
       accountId: string
       userId: string

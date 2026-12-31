@@ -66,6 +66,7 @@ fn update_ranked_phase(root: &Path, game: &mut Value) {
 pub(super) enum Mode<'a> {
     Open,
     Rebuild,
+    Check,
     Local { imported: bool },
     Ranked { reported: bool, attempt: &'a str },
 }
@@ -82,7 +83,7 @@ fn run_sidecar(input: &Path, output: &Path, mode: Mode<'_>) -> Result<std::proce
             BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW,
         };
         let mut flags = CREATE_NO_WINDOW;
-        if matches!(mode, Mode::Rebuild) {
+        if matches!(mode, Mode::Rebuild | Mode::Check) {
             flags |= BELOW_NORMAL_PRIORITY_CLASS;
         }
         command.creation_flags(flags);
@@ -96,6 +97,9 @@ fn run_sidecar(input: &Path, output: &Path, mode: Mode<'_>) -> Result<std::proce
         .arg(input)
         .arg(output);
     match mode {
+        Mode::Check => {
+            command.arg("check");
+        }
         Mode::Ranked { reported, attempt } => {
             command
                 .arg("ranked")
@@ -138,6 +142,15 @@ fn run_sidecar(input: &Path, output: &Path, mode: Mode<'_>) -> Result<std::proce
             return Err(Failure::new("cancelled"));
         }
     }
+}
+
+// Check the merged report against its own captures and players before replacing the cache.
+fn write_checked(temp: &Path, game: &Value) -> Result<()> {
+    super::model::persist(temp, game)?;
+    if !run_sidecar(temp, temp, Mode::Check)?.success() {
+        return Err(Failure::new("bundle_incomplete"));
+    }
+    Ok(())
 }
 
 pub(super) fn zip_options(meta: &fs::Metadata) -> Result<zip::write::FullFileOptions<'static>> {
@@ -722,10 +735,13 @@ mod tests {
         let now = 1_800_000_000_000;
         let mut game = cached(now);
         game["report"]["starts"] = json!([{"seat":0}]);
+        game["report"]["spawns"] = json!([{"slot":0}]);
         filter_starts(&mut game, None, Some(false), now);
         assert!(game["report"]["starts"].is_array());
+        assert!(game["report"]["spawns"].is_array());
         filter_starts(&mut game, None, None, now);
         assert!(game["report"].get("starts").is_none());
+        assert!(game["report"].get("spawns").is_none());
     }
 
     #[test]
@@ -752,7 +768,9 @@ mod tests {
         let mut fresh = json!({"report":{"source":{"sha256":id},"starts":[{"seat":0}]}});
         assert!(merge_starts(&mut game, &fresh).is_err());
         fresh["report"]["source"]["sha256"] = json!(hash);
+        fresh["report"]["spawns"] = json!([{"slot":0}]);
         merge_starts(&mut game, &fresh).unwrap();
+        assert_eq!(game["report"]["spawns"], fresh["report"]["spawns"]);
         assert!(cache_opening(&mut game, &id, Some(false), now).is_none());
         assert_eq!(game["report"]["starts"], fresh["report"]["starts"]);
         assert_eq!(game["report"]["coverage"]["turns"], json!([1, 2]));
@@ -786,6 +804,7 @@ mod tests {
         stored["ranked"] = json!("active");
         stored["rankedAttempt"] = json!("attempt-a");
         stored["report"]["starts"] = json!([{"seat":0}]);
+        stored["report"]["spawns"] = json!([{"slot":0}]);
         remember_reported(temp.path(), "attempt-b");
         for at in [
             Value::Null,
@@ -798,6 +817,7 @@ mod tests {
             update_ranked_phase(temp.path(), &mut view);
             assert!(cache_opening(&mut view, &id, Some(false), now).is_none());
             assert!(view["report"].get("starts").is_none());
+            assert!(view["report"].get("spawns").is_none());
         }
         let mut old = stored.clone();
         old["newestSaveAt"] = json!(now - 86_400_001);
@@ -1111,7 +1131,9 @@ async fn filter_local_recording(
     id: Option<&str>,
     running: fn() -> Option<bool>,
 ) {
-    if game.get("ranked").is_some() || game["report"].get("starts").is_none() {
+    if game.get("ranked").is_some()
+        || (game["report"].get("starts").is_none() && game["report"].get("spawns").is_none())
+    {
         return;
     }
     let hashes: Vec<_> = game["report"]["captures"]
@@ -1157,6 +1179,7 @@ fn filter_starts(game: &mut Value, id: Option<&str>, running: Option<bool>, now:
     }
     if let Some(report) = game["report"].as_object_mut() {
         report.remove("starts");
+        report.remove("spawns");
     }
     false
 }
@@ -1171,7 +1194,8 @@ fn cache_opening(game: &mut Value, id: &str, running: Option<bool>, now: u64) ->
 fn opening_hash(game: &Value) -> Option<&str> {
     let report = &game["report"];
     let first = &report["captures"][0];
-    if report.get("starts").is_some()
+    if report.get("spawns").is_some()
+        || report.get("starts").is_some()
         || first["turnBasis"] != "save-metadata"
         || !first["duplicateOf"].is_null()
         || !matches!(first["turn"].as_u64(), Some(1 | 2))
@@ -1190,7 +1214,7 @@ fn refresh_starts(path: &Path, game: &mut Value, file: File) -> Result<()> {
     let _guard = ANALYZER
         .try_lock()
         .map_err(|_| Failure::new("upload_busy"))?;
-    let current = super::model::load::<Value>(path, 64 << 20)
+    let mut current = super::model::load::<Value>(path, 64 << 20)
         .ok_or_else(|| Failure::new("recording_missing"))?;
     if current["localLogVersion"] != game["localLogVersion"] {
         return Err(Failure::new("recording_changed"));
@@ -1215,9 +1239,13 @@ fn refresh_starts(path: &Path, game: &mut Value, file: File) -> Result<()> {
     }
     let fresh = super::model::load::<Value>(&output, limit)
         .ok_or_else(|| Failure::new("bundle_incomplete"))?;
-    merge_starts(game, &fresh)?;
+    merge_starts(&mut current, &fresh)?;
+    write_checked(&output, &current)?;
+    let checked = super::model::load::<Value>(&output, limit)
+        .ok_or_else(|| Failure::new("bundle_incomplete"))?;
     let modified = path.metadata().and_then(|m| m.modified()).map_err(failed)?;
-    super::model::persist(path, game)?;
+    super::model::persist(path, &checked)?;
+    *game = checked;
     let _ = File::options()
         .write(true)
         .open(path)
@@ -1230,13 +1258,19 @@ fn merge_starts(game: &mut Value, fresh: &Value) -> Result<()> {
     if fresh["report"]["source"]["sha256"] != hash {
         return Err(Failure::new("recording_changed"));
     }
-    if !fresh["report"]["starts"]
-        .as_array()
-        .is_some_and(|rows| !rows.is_empty())
-    {
+    let mut found = false;
+    for key in ["starts", "spawns"] {
+        if fresh["report"][key]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
+        {
+            game["report"][key] = fresh["report"][key].clone();
+            found = true;
+        }
+    }
+    if !found {
         return Err(Failure::new("bundle_incomplete"));
     }
-    game["report"]["starts"] = fresh["report"]["starts"].clone();
     Ok(())
 }
 

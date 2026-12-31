@@ -76,6 +76,9 @@ for (const mode of ['duo', 'squad'] as const) {
     expect(timingRows(player, findReference, 24)).toMatchObject([
       { id: 'campus', turn: 24, difference: 4, reference: { p50: 20, cohort: { leader: team.leader } } },
     ])
+    const missed = { ...player, timings: {} }
+    expect(timingRows(missed, findReference, 24)).toEqual([])
+    expect(timingRows({ ...missed, districts: [] }, findReference, 24)).toMatchObject([{ id: 'campus', turn: null }])
     const log = paceTarget(section, player, 'log', 'civgg')
     expect(find(log, 'science', 24)?.point).toEqual(point)
     expect(referenceFinder([reference(team.leader)], section, rows, log)('campus', null)?.p50).toBe(20)

@@ -1,10 +1,10 @@
 import type { Env } from '../../src/env.ts'
 import { afterEach, expect, spyOn, test } from 'bun:test'
-import { SESSION_COOKIE_NAME } from '@rttnd/gau/core'
 import { CIVUP_ACTIVITY_USER_ID_HEADER, CIVUP_INTERNAL_SECRET_HEADER } from '@civup/utils'
 import { bridgeAccountSocketRequest } from '../../src/routes/account.ts'
 import { createAccountAdapter } from '../../src/services/account/adapter.ts'
 import { createAccountAuth } from '../../src/services/account/auth.ts'
+import { createDiscordUser, SESSION_COOKIE_NAME } from '../helpers/account.ts'
 import { createBotTestApp, createExecutionContextHarness } from '../helpers/app-harness.ts'
 import { createSqliteD1Database } from '../helpers/d1.ts'
 import { createTestDatabase, createTestKv } from '../helpers/test-env.ts'
@@ -51,9 +51,8 @@ async function setup(settings: Partial<Env['Bindings']> = {}) {
 
 async function enroll(env: Env['Bindings'], id: string) {
   const adapter = createAccountAdapter(env.DB)
-  const user = await adapter.createUser({ name: 'App name' })
-  await adapter.linkAccount({ userId: user.id, provider: 'discord', providerAccountId: id })
-  return { accountId: user.id, token: await createAccountAuth(env)!.auth.createSession(user.id) }
+  const user = await createDiscordUser(adapter, id, 'App name')
+  return { accountId: user.id, token: (await createAccountAuth(env)!.auth.issueSession(user.id)).token }
 }
 
 const bearer = (token: string) => ({ 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' })
@@ -73,9 +72,9 @@ function discord(id: string, joined: string[] | 'down') {
   const checks: string[] = []
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = input instanceof Request ? input.url : String(input)
-    if (url === 'https://discord.com/api/oauth2/token')
+    if (url === 'https://discord.com/api/v10/oauth2/token')
       return Response.json({ access_token: 'provider-token', token_type: 'Bearer', expires_in: 3600 })
-    if (url === 'https://discord.com/api/users/@me')
+    if (url === 'https://discord.com/api/v10/users/@me')
       return Response.json({ id, username: 'app-name', global_name: 'App name', avatar: null, locale: 'en-GB' })
     const server = servers.find(value => url === `https://discord.com/api/v10/guilds/${value}/members/${id}`)
     if (!server) throw new Error(`Unexpected request: ${url}`)
@@ -105,7 +104,7 @@ async function appSignIn(send: Awaited<ReturnType<typeof setup>>['send']) {
   )
   const page = await returned.clone().text()
   if (returned.status !== 200) return returned
-  const code = new URL(JSON.parse(/const url = ("[^"]+");/.exec(page)![1]!)).searchParams.get('code')!
+  const code = new URL(/data-redirect-url="([^"]+)"/.exec(page)![1]!).searchParams.get('code')!
   return send('/api/account/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

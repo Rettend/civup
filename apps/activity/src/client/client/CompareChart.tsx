@@ -9,8 +9,8 @@ import { t } from './i18n'
 import { chartSegments } from './statistics-model'
 import { chartDomains, otherColor } from './StatisticsChart'
 
-/** One colour per team, or per player without teams, that stays the same whoever is selected. */
-function playerColors(view: AnalysisView) {
+/** One colour per team, or per player without teams. A chart shows the selected player in gold instead. */
+export function playerColors(view: AnalysisView) {
   const subjects = playerOrder(view)
   const sides = [...new Set(subjects.map(subject => subject.team ?? subject.key))]
   return new Map(
@@ -21,15 +21,29 @@ function playerColors(view: AnalysisView) {
   )
 }
 
+export const compareHeight = (players: number) => Math.max(204, players * 26)
+
 export function CompareChart(props: {
   title: string
   view: AnalysisView
   series: ChartSeries[]
   selected?: AnalysisSubject | null
+  /** The turn to mark, for a page that shares it with another chart. */
+  cursor?: number | null
+  onCursor?: (turn: number | null) => void
 }) {
-  const [hover, setHover] = createSignal<number | null>(null)
+  const [own, setOwn] = createSignal<number | null>(null)
+  const hover = () => {
+    if (!props.onCursor) return own()
+    const index = turns().findIndex(point => point.x === props.cursor)
+    return index < 0 ? null : index
+  }
+  const setHover = (index: number | null) => {
+    setOwn(index)
+    props.onCursor?.(index == null ? null : (turns()[index]?.x ?? null))
+  }
   const domain = createMemo(() => chartDomains(props.series))
-  const height = () => Math.max(204, props.series.length * 26)
+  const height = () => compareHeight(props.series.length)
   const x = (turn: number) => (100 * (turn - domain().minX)) / (domain().maxX - domain().minX)
   const y = (value: number) => (height() * (domain().maxY - value)) / (domain().maxY - domain().minY)
   const ticks = (low: number, high: number) => [...new Set(niceTicks(low, high, 6))]
@@ -38,7 +52,7 @@ export function CompareChart(props: {
     props.series
       .map(series => {
         const active = series.id === props.selected?.key
-        const color = colors().get(series.id)
+        const color = active ? 'var(--accent)' : colors().get(series.id)
         const segments = chartSegments(series.points)
         const last = segments.at(-1)?.at(-1)
         return {
@@ -73,11 +87,13 @@ export function CompareChart(props: {
     const index = hover()
     const turn = index == null ? null : turns()[index]?.x
     if (index == null || turn == null) return null
-    const rows = paths()
-      .map(row => ({ series: row.series, color: row.color, active: row.active, value: row.series.points[index]?.y }))
-      .sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity))
+    const rows = paths().map(row => ({ color: row.color, value: row.series.points[index]?.y }))
     return { turn, rows, left: x(turn) }
   })
+  const valueAt = (series: ChartSeries) => {
+    const value = series.points[hover() ?? series.points.length - 1]?.y
+    return value == null ? '—' : formatStatistic(value)
+  }
   const move = (event: PointerEvent & { currentTarget: HTMLElement }) => {
     const box = event.currentTarget.getBoundingClientRect()
     const turn = domain().minX + ((event.clientX - box.left) / box.width) * (domain().maxX - domain().minX)
@@ -103,7 +119,7 @@ export function CompareChart(props: {
           if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
           event.preventDefault()
           const last = turns().length - 1
-          setHover(value => Math.max(0, Math.min(last, (value ?? last) + (event.key === 'ArrowLeft' ? -1 : 1))))
+          setHover(Math.max(0, Math.min(last, (hover() ?? last) + (event.key === 'ArrowLeft' ? -1 : 1))))
         }}
       >
         <For each={ticks(domain().minY, domain().maxY)}>
@@ -119,7 +135,7 @@ export function CompareChart(props: {
               <g
                 data-series={row.series.id}
                 stroke={row.color}
-                stroke-width={row.active ? 3.5 : 1.6}
+                stroke-width={row.active ? 2.5 : 1.6}
                 opacity={row.active ? 1 : 0.6}
               >
                 <For each={row.paths}>{path => <path d={path} vector-effect="non-scaling-stroke" />}</For>
@@ -131,8 +147,12 @@ export function CompareChart(props: {
           {row => (
             <>
               <svg class="pg-connector" style={{ left: `${x(row.lastTurn!)}%` }} aria-hidden="true">
-                <line x1="0" x2="20" y1={row.end} y2={row.position} stroke={row.color} />
+                <line x1="7" x2="20" y1={row.end} y2={row.position} />
               </svg>
+              <span
+                class="cu-chart-dot pg-last"
+                style={{ left: `${x(row.lastTurn!)}%`, top: `${row.end}px`, background: row.color }}
+              />
               <span
                 class="pg-end"
                 data-active={row.active || undefined}
@@ -140,6 +160,7 @@ export function CompareChart(props: {
               >
                 <LeaderPortrait leaderId={row.series.leaderId ?? null} size={20} plain />
                 <span>{row.series.label}</span>
+                <b>{valueAt(row.series)}</b>
               </span>
             </>
           )}
@@ -163,25 +184,9 @@ export function CompareChart(props: {
                   </Show>
                 )}
               </For>
-              <div
-                class="pg-hover"
-                role="status"
-                style={{ left: `${point().left}%` }}
-                data-left={point().left > 50 || undefined}
-              >
-                <strong>
-                  {t('stats_turn')} {point().turn}
-                </strong>
-                <For each={point().rows}>
-                  {row => (
-                    <div data-active={row.active || undefined}>
-                      <LeaderPortrait leaderId={row.series.leaderId ?? null} size={20} plain />
-                      <span>{row.series.label}</span>
-                      <b style={{ color: row.color }}>{row.value == null ? '—' : formatStatistic(row.value)}</b>
-                    </div>
-                  )}
-                </For>
-              </div>
+              <span class="pg-turn" role="status" style={{ left: `${point().left}%` }}>
+                {t('stats_turn')} {point().turn}
+              </span>
             </>
           )}
         </Show>

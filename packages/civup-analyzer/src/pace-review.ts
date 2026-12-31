@@ -301,7 +301,8 @@ export function timingRows(
   return PACE_TIMINGS.flatMap(id => {
     const turn = player.timings[id] ?? null
     const reference = find(id, null)
-    if (turn == null && (!reference || reference.p50 > lastTurn)) return []
+    // Older analyses have no districts and never looked for many of these steps.
+    if (turn == null && (!player.districts || !reference || reference.p50 > lastTurn)) return []
     return [
       {
         id,

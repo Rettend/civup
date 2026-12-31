@@ -2,7 +2,6 @@ import type { Env } from '../../src/env.ts'
 import type { Connection } from '../../src/session-runtime/socket-server.ts'
 import type { CompetitiveTier } from '@civup/game'
 import { afterEach, expect, test } from 'bun:test'
-import { SESSION_COOKIE_NAME } from '@rttnd/gau/core'
 import { and, eq, isNull } from 'drizzle-orm'
 import {
   divisionRankPolicies,
@@ -33,6 +32,7 @@ import {
   startSessionDraft,
 } from '../../src/session-runtime/session-do-client.ts'
 import { hashStandaloneIntent } from '../../src/session-runtime/standalone-admission.ts'
+import { createDiscordUser, SESSION_COOKIE_NAME } from '../helpers/account.ts'
 import { createBotTestApp, createExecutionContextHarness } from '../helpers/app-harness.ts'
 import { createSqliteD1Database } from '../helpers/d1.ts'
 import { setRankProof } from '../helpers/rank-proof.ts'
@@ -73,9 +73,8 @@ async function setup() {
   const auth = createAccountAuth(env)!.auth
   const tokens = new Map<string, string>()
   for (const id of ids) {
-    const user = await adapter.createUser({ name: `Player ${id.slice(-1)}` })
-    await adapter.linkAccount({ userId: user.id, provider: 'discord', providerAccountId: id })
-    tokens.set(id, await auth.createSession(user.id))
+    const user = await createDiscordUser(adapter, id, `Player ${id.slice(-1)}`)
+    tokens.set(id, (await auth.issueSession(user.id)).token)
   }
   const headers = (id: string, transport: 'web' | 'desktop' | 'activity' = 'web'): HeadersInit => ({
     'Content-Type': 'application/json',

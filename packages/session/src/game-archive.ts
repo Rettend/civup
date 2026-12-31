@@ -247,7 +247,7 @@ function unpackSeries(series: CompactGameAnalysisSeries, reportTurns: readonly n
 }
 
 function packMilestones(events: readonly (GameAnalysisMilestone & { at: number })[]): CivupPackedRows {
-  return packRows(events.map(event => ({ head: [event.type], fixed: [event.turn, event.at], details: event.details })))
+  return packRows(events, event => ({ head: [event.type], fixed: [event.turn, event.at], details: event.details }))
 }
 
 function unpackMilestones(packed: unknown) {
@@ -273,10 +273,14 @@ export function compactPublicGameAnalysis(analysis: PublicGameAnalysis): Compact
   const index = new Map(players.map((player, at) => [player.playerId, at]))
   // Older readers accept only numeric and boolean event details.
   const cityNames: Record<number, string> = {}
-  const packed = events.map(({ playerId, ...event }, i) => {
-    const { name, ...details } = event.details
-    if (event.type === 'cityOwnerChanged' && typeof name === 'string') cityNames[i] = name
-    return { ...event, details, at: index.get(playerId)! }
+  const packed = packRows(events, (event, i) => {
+    let details = event.details
+    if (Object.hasOwn(details, 'name')) {
+      const { name, ...withoutName } = details
+      if (event.type === 'cityOwnerChanged' && typeof name === 'string') cityNames[i] = name
+      details = withoutName
+    }
+    return { head: [event.type], fixed: [event.turn, index.get(event.playerId)!], details }
   })
   return {
     ...rest,
@@ -284,7 +288,7 @@ export function compactPublicGameAnalysis(analysis: PublicGameAnalysis): Compact
     schemaVersion: 2,
     ...(pace && { pace: packPace(pace) }),
     players: players.map(({ turns, ...player }) => ({ ...player, ...packSeries(turns, analysis.coverage.turns) })),
-    events: packMilestones(packed),
+    events: packed,
   }
 }
 

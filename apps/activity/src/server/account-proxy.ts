@@ -5,7 +5,7 @@ interface AccountProxyEnv {
   BOT?: Fetcher
 }
 
-const cookieName = '__gau-session-token'
+export const ACCOUNT_SESSION_COOKIES = ['__Host-gau-session', '__gau-session-token']
 /** Set by the Activity worker's own browser sign-in; see browser-auth.ts. */
 export const BROWSER_SESSION_COOKIE = '__Host-civup-session'
 const segment = '[A-Za-z0-9_-]{1,160}'
@@ -77,7 +77,9 @@ export function isClientApiRequest(method: string, path: string): boolean {
 export function hasAccountCredentials(request: Request): boolean {
   return (
     request.headers.get('Authorization')?.startsWith('Bearer ') === true ||
-    (request.headers.get('Cookie') ?? '').split(';').some(cookie => cookie.trim().startsWith(`${cookieName}=`))
+    (request.headers.get('Cookie') ?? '')
+      .split(';')
+      .some(cookie => ACCOUNT_SESSION_COOKIES.some(name => cookie.trim().startsWith(`${name}=`)))
   )
 }
 
@@ -170,7 +172,8 @@ export async function proxyAccountTransport(request: Request, env: AccountProxyE
     allowed =
       (request.method === 'GET' &&
         /^\/api\/account\/(discord|session|link\/steam|callback\/(discord|steam))$/.test(url.pathname)) ||
-      (request.method === 'POST' && /^\/api\/account\/(token|signout|unlink\/(discord|steam))$/.test(url.pathname))
+      (request.method === 'POST' &&
+        /^\/api\/account\/(token|signout|link\/steam|unlink\/(discord|steam))$/.test(url.pathname))
   } else if (socket) {
     allowed = request.method === 'GET' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket'
   } else if (matchVotes.test(url.pathname)) {
@@ -230,7 +233,7 @@ export async function proxyAccountTransport(request: Request, env: AccountProxyE
   const cookies = (request.headers.get('Cookie') ?? '')
     .split(';')
     .map(cookie => cookie.trim())
-    .filter(cookie => /^__gau-[A-Za-z0-9_-]+=/.test(cookie))
+    .filter(cookie => /^__(?:Host-)?gau-[A-Za-z0-9_-]+=/.test(cookie))
     .join('; ')
   if (cookies) headers.set('Cookie', cookies)
   const forward = async (path: string) =>
@@ -313,7 +316,15 @@ function safeResponse(upstream: Response, allowRedirect = false): Response {
   if (!allowRedirect && upstream.status >= 300 && upstream.status < 400)
     return failure('Could not reach CivUp right now.', 503)
   const headers = new Headers({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' })
-  for (const name of ['content-type', 'content-disposition', 'content-length', 'location', 'retry-after', 'etag']) {
+  for (const name of [
+    'content-type',
+    'content-security-policy',
+    'content-disposition',
+    'content-length',
+    'location',
+    'retry-after',
+    'etag',
+  ]) {
     const value = upstream.headers.get(name)
     if (value) headers.set(name, value)
   }

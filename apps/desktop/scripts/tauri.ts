@@ -1,6 +1,7 @@
 import { copyFile, mkdir, readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import brand from '../../../config/brand.json'
+import { analyzerAssets } from '../../../config/game-data'
 import base from '../src-tauri/tauri.conf.json'
 import { discordRuntimeResources, discordSocialConfig } from './discord-runtime'
 import { assertNativeDesktopConfig, desktopServiceConfig, desktopServiceCsp } from './service-config'
@@ -116,6 +117,7 @@ if (import.meta.main) {
           'build',
           resolve(prepared.cwd, '../../packages/civup-analyzer/scripts/desktop.ts'),
           '--compile',
+          ...analyzerAssets(),
           '--outfile',
           resolve(dir, 'civup-analysis.exe'),
         ],

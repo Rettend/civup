@@ -1,2 +1,0 @@
-function e(){return Array.from(crypto.getRandomValues(/* @__PURE__ */ new Uint8Array(32)),e=>e.toString(16).padStart(2,`0`)).join(``)}async function t(e){let t=await crypto.subtle.digest(`SHA-256`,new TextEncoder().encode(e));return Array.from(new Uint8Array(t),e=>e.toString(16).padStart(2,`0`)).join(``)}function n(){let e=/* @__PURE__ */ new Uint32Array(1);do crypto.getRandomValues(e);while(e[0]>=4294e6);return String(e[0]%1e6).padStart(6,`0`)}export{e as n,t as r,n as t};
-//# sourceMappingURL=crypto-Dnh43iFL.js.map

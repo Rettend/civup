@@ -1,3 +1,0 @@
-#!/usr/bin/env node
-import{Buffer as e}from"node:buffer";import t from"node:process";async function n(){let t=await crypto.subtle.generateKey({name:`ECDSA`,namedCurve:`P-256`},!0,[`sign`,`verify`]),n=await crypto.subtle.exportKey(`pkcs8`,t.privateKey);return e.from(n).toString(`base64`).replace(/\+/g,`-`).replace(/\//g,`_`).replace(/=/g,``)}async function r(){if(t.argv.slice(2)[0]===`secret`){let e=await n();console.log(`Add this to your .env file:\n\nAUTH_SECRET=${e}`)}else console.log(`Usage: bunx gau secret`)}r().catch(console.error);export{};
-//# sourceMappingURL=index.js.map

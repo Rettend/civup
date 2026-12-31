@@ -1,9 +1,9 @@
 import type { Env } from '../../src/env.ts'
 import { afterEach, expect, spyOn, test } from 'bun:test'
-import { SESSION_COOKIE_NAME } from '@rttnd/gau/core'
 import { CIVUP_ACTIVITY_USER_ID_HEADER, CIVUP_INTERNAL_SECRET_HEADER } from '@civup/utils'
 import { createAccountAdapter } from '../../src/services/account/adapter.ts'
 import { createAccountAuth } from '../../src/services/account/auth.ts'
+import { createDiscordUser, SESSION_COOKIE_NAME } from '../helpers/account.ts'
 import { createBotTestApp } from '../helpers/app-harness.ts'
 import { createSqliteD1Database } from '../helpers/d1.ts'
 import { createTestDatabase } from '../helpers/test-env.ts'
@@ -47,9 +47,8 @@ async function setup(mode = '3v3', teams = 2) {
   const app = createBotTestApp()
   const token = async (id: string) => {
     const adapter = createAccountAdapter(env.DB)
-    const user = await adapter.createUser({ name: 'Player' })
-    await adapter.linkAccount({ userId: user.id, provider: 'discord', providerAccountId: id })
-    return createAccountAuth(env)!.auth.createSession(user.id)
+    const user = await createDiscordUser(adapter, id, 'Player')
+    return (await createAccountAuth(env)!.auth.issueSession(user.id)).token
   }
   const auth = await token('100')
   sqlite.run(

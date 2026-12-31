@@ -607,8 +607,9 @@ function addFallbackGameInt(game: ParsedGameData, key: string, markerBytes: Uint
 }
 
 function findPacketInt32(bytes: Uint8Array, markerBytes: Uint8Array): number | null {
+  const markerValue = readUint32(markerBytes, 0)
   for (let offset = 0; offset <= bytes.length - 20; offset += 1) {
-    if (!markerEquals(bytes.subarray(offset, offset + 4), markerBytes)) continue
+    if (bytes[offset] !== markerBytes[0] || readUint32(bytes, offset) !== markerValue) continue
     const type = readUint32(bytes, offset + 4)
     if (type !== DATA_TYPES.INTEGER && type !== 3) continue
     return readUint32(bytes, offset + 16) | 0
@@ -617,9 +618,7 @@ function findPacketInt32(bytes: Uint8Array, markerBytes: Uint8Array): number | n
 }
 
 function findMarkerKey(markerBytes: Uint8Array, markers: MarkerMap): string | null {
-  for (const [key, value] of Object.entries(markers)) {
-    if (markerEquals(markerBytes, value)) return key
-  }
+  for (const key in markers) if (Object.hasOwn(markers, key) && markerEquals(markerBytes, markers[key]!)) return key
   return null
 }
 
@@ -669,7 +668,10 @@ function markerEquals(left: Uint8Array, right: Uint8Array): boolean {
 
 function indexOfMarker(bytes: Uint8Array, markerBytes: Uint8Array, from: number): number {
   for (let offset = from; offset <= bytes.length - markerBytes.length; offset += 1) {
-    if (markerEquals(bytes.subarray(offset, offset + markerBytes.length), markerBytes)) return offset
+    if (bytes[offset] !== markerBytes[0]) continue
+    let index = 1
+    while (index < markerBytes.length && bytes[offset + index] === markerBytes[index]) index++
+    if (index === markerBytes.length) return offset
   }
   return -1
 }

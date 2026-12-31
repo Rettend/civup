@@ -558,7 +558,30 @@ export interface FrontContact {
   units?: number | null
 }
 
+export const RATING_PARTS = ['economy', 'timing', 'fighting', 'expansion', 'front'] as const
+export interface PlayerRating {
+  slot: number
+  score: number | null
+  parts: Record<(typeof RATING_PARTS)[number], number> | null
+}
+
+export type SpawnWater = 'fresh' | 'coast' | 'dry'
+/** Local only. The first save's T1 city or lone settler includes moves already made that turn. */
+export interface PlayerSpawn {
+  slot: number
+  score: number | null
+  parts: { capital: number; cities: number } | null
+  enemyTiles: number | null
+  water: SpawnWater
+  hills: number
+  luxuries: number[]
+  wonders: number[]
+  spots: { plot: number; water: SpawnWater; luxuries: number[] }[]
+}
+
 export interface CivupPostgameReport {
+  ratings?: PlayerRating[]
+  spawns?: PlayerSpawn[]
   tool: 'civup-analyzer'
   kind: 'postgame-analysis'
   schemaVersion: 1

@@ -2,22 +2,28 @@ import type { AnalysisView } from './analysis-view'
 import type { LocalAnalysisFailure } from './local-analysis'
 import { useSearchParams } from '@solidjs/router'
 import { createSignal, Show } from 'solid-js'
-import { parsePostgameReport } from '@civup/analyzer/postgame'
+import { parseLocalPostgameReport } from '@civup/analyzer/postgame'
 import { SkeletonRows } from '../components/stats/Figures'
 import { Button } from '../components/ui/Button'
 import { localAnalysisView } from './analysis-view'
+import { localRating } from './game-outcome'
 import { t } from './i18n'
 import { analyzeLocalGame } from './local-analysis'
 import { AnalysisExplorer } from './MatchAnalysis'
 import { formatStatistic } from './StatisticsChart'
 import './statistics.css'
 
-const [game, setGame] = createSignal<{ name: string; view: AnalysisView } | null>(null)
+const [game, setGame] = createSignal<{
+  name: string
+  view: AnalysisView
+  rating: ReturnType<typeof localRating>
+} | null>(null)
 const [status, setStatus] = createSignal<'idle' | 'reading' | LocalAnalysisFailure>('idle')
 
-function showGame(name: string, report: ReturnType<typeof parsePostgameReport>) {
+function showGame(name: string, report: ReturnType<typeof parseLocalPostgameReport>) {
   setGame({
     name,
+    rating: localRating(report, []),
     view: localAnalysisView(report, slot => `${t('stats_external_player')} ${formatStatistic(slot + 1)}`),
   })
 }
@@ -31,7 +37,7 @@ async function open(files: File[], folder: boolean) {
     return
   }
   try {
-    const report = parsePostgameReport(result.report)
+    const report = parseLocalPostgameReport(result.report)
     const name = folder ? (files[0]!.webkitRelativePath.split('/')[0] ?? files[0]!.name) : files[0]!.name
     showGame(name, report)
     setStatus('idle')
@@ -106,6 +112,7 @@ export function LocalGame() {
             </div>
             <AnalysisExplorer
               view={value().view}
+              rating={value().rating}
               teamMode={value().view.subjects.some(subject => subject.team != null)}
               search={search}
               update={setSearch}

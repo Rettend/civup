@@ -24,33 +24,35 @@ export function archiveText(value: unknown): value is string {
   return typeof value === 'string' && /^[A-Za-z0-9._:-]{1,100}$/.test(value)
 }
 
+const publicDetailKeys = [
+  'hash',
+  'itemHash',
+  'districtType',
+  'unitType',
+  'boosted',
+  'population',
+  'research',
+  'previousValue',
+  'currentValue',
+  'cityId',
+  'unitId',
+  'governorType',
+  'previousOwner',
+  'previousGovernment',
+  'currentPantheon',
+  'currentGovernment',
+  'currentHasGoldenAge',
+  'currentHasDarkAge',
+  'previousHasGoldenAge',
+  'previousHasDarkAge',
+]
+
 /** No arbitrary detail keys, labels, paths or observed identities enter public milestones. */
 export function publicArchiveEventDetails(details: Record<string, unknown>): Record<string, number | boolean> {
-  return Object.fromEntries(
-    [
-      'hash',
-      'itemHash',
-      'districtType',
-      'unitType',
-      'boosted',
-      'population',
-      'research',
-      'previousValue',
-      'currentValue',
-      'cityId',
-      'unitId',
-      'governorType',
-      'previousOwner',
-      'previousGovernment',
-      'currentPantheon',
-      'currentGovernment',
-      'currentHasGoldenAge',
-      'currentHasDarkAge',
-      'previousHasGoldenAge',
-      'previousHasDarkAge',
-    ].flatMap(key => {
-      const value = details[key]
-      return typeof value === 'number' || typeof value === 'boolean' ? [[key, value]] : []
-    }),
-  )
+  const result: Record<string, number | boolean> = {}
+  for (const key of publicDetailKeys) {
+    const value = details[key]
+    if (typeof value === 'number' || typeof value === 'boolean') result[key] = value
+  }
+  return result
 }

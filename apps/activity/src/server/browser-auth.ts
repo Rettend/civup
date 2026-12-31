@@ -1,11 +1,10 @@
 import { createActivitySession } from '@civup/utils'
-import { BROWSER_SESSION_COOKIE } from './account-proxy.ts'
+import { ACCOUNT_SESSION_COOKIES, BROWSER_SESSION_COOKIE } from './account-proxy.ts'
 import { exchangeDiscordAuthorizationCode, loadDiscordIdentity } from './discord-auth.ts'
 
 export { BROWSER_SESSION_COOKIE }
 
 export const OAUTH_TRANSACTION_COOKIE = '__Host-civup-oauth'
-const ACCOUNT_SESSION_COOKIE = '__gau-session-token'
 export const BROWSER_SESSION_MAX_AGE_SECONDS = 8 * 60 * 60
 export const OAUTH_TRANSACTION_MAX_AGE_SECONDS = 10 * 60
 
@@ -183,8 +182,10 @@ async function finishBrowserOAuth(request: Request, env: BrowserAuthEnvironment)
     headers.append('Set-Cookie', browserSessionCookie(session))
     headers.append('Set-Cookie', clearTransactionCookie())
     // A leftover website account cookie would otherwise take precedence over this sign-in.
-    if (readCookie(request, ACCOUNT_SESSION_COOKIE) !== null)
-      headers.append('Set-Cookie', `${ACCOUNT_SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`)
+    for (const name of ACCOUNT_SESSION_COOKIES) {
+      if (readCookie(request, name) !== null)
+        headers.append('Set-Cookie', `${name}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`)
+    }
     return new Response(null, { status: 303, headers })
   } catch (error) {
     console.error('[browser-auth] callback failed', error)

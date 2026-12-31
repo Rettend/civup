@@ -179,8 +179,51 @@ test('a linked local report wins on equal coverage and server details fill in a 
   expect(preferDetails(local, report)).toBe(local)
   const longer = { ...report, coverage: { ...report.coverage, turns: [1, 2, 3] } }
   expect(preferDetails(local, longer)).toBe(longer)
+  const rating = {
+    ratings: [{ slot: 0, score: 57, parts: { economy: 7, timing: 0, expansion: 0, fighting: 0, front: 0 } }],
+    labels: new Map(),
+  }
+  const saved = { ...local!, rating }
+  expect(details.matchedDetails(saved, longer)).toBe(saved)
+  expect(details.matchedDetails({ ...saved, rankedAttempt: 'different' }, longer)).toBeUndefined()
+  expect(
+    details.matchedDetails(saved, { ...longer, players: longer.players.map(p => ({ ...p, slot: 1 - p.slot })) }),
+  ).toBeUndefined()
+  expect(details.matchedDetails(null, longer)).toBeUndefined()
   expect(preferDetails(longer, report)).toBe(longer)
   expect(preferDetails({ ...report, matchId: 'other' }, report)).toBe(report)
+})
+
+test('the server report of a game shows the spawns saved here, but not those of another attempt', async () => {
+  const spawns = players.map((_, slot) => ({
+    slot,
+    score: 60 - slot * 20,
+    parts: { capital: 6 - slot * 12, cities: 4 - slot * 8 },
+    enemyTiles: 14,
+    water: 'fresh' as const,
+    hills: 5,
+    luxuries: [],
+    wonders: [],
+    spots: [],
+  }))
+  const longer = { ...report, coverage: { ...report.coverage, turns: [1, 2, 3] } }
+  const local = vi.spyOn(details, 'savedMatchDetails')
+  const desktop = vi.spyOn(platform, 'isDesktop').mockReturnValue(true)
+  vi.stubGlobal('__TAURI_INTERNALS__', { invoke: vi.fn(async () => null) })
+  try {
+    for (const rankedAttempt of ['sample-attempt', 'another-attempt']) {
+      local.mockResolvedValue({ ...report, spawns, rankedAttempt })
+      const { container, unmount } = open('102', '', longer)
+      await waitFor(() => expect(headings(container)).toContain('Statistics'))
+      const scores = () => [...container.querySelectorAll('.sw-score')].map(node => node.textContent)
+      await waitFor(() => expect(scores()).toEqual(rankedAttempt === 'sample-attempt' ? ['60', '40'] : []))
+      unmount()
+      forgetPublicPages()
+    }
+  } finally {
+    local.mockRestore()
+    desktop.mockRestore()
+  }
 })
 
 test('the review comes right after the scoreboard and the statistics after the overview', async () => {
@@ -214,11 +257,11 @@ test('a player named in the address wins over the viewer', async () => {
 
 test('the match shares one player picker across the review and statistics panels', async () => {
   const { container } = open('102')
-  await waitFor(() => expect(container.querySelector('.pg-end[data-active]')?.textContent).toBe('Player 102'))
+  await waitFor(() => expect(container.querySelector('.pg-end[data-active]')?.textContent).toContain('Player 102'))
   expect(container.querySelectorAll('.pg-players')).toHaveLength(1)
   fireEvent.click(container.querySelector('.pg-players button')!)
   await waitFor(() => {
-    expect(container.querySelector('.pg-end[data-active]')?.textContent).toBe('Player 101')
+    expect(container.querySelector('.pg-end[data-active]')?.textContent).toContain('Player 101')
     expect(container.querySelector('.pg-player-result')?.textContent).toContain('Player 101Victory')
   })
 })

@@ -8248,6 +8248,13 @@ export const stats_best_players: ((inputs?: Stats_Best_PlayersInputs, options?: 
 /**
 * | output |
 * | --- |
+* | "Biggest gaps" |
+*
+*/
+export const stats_biggest_gaps: ((inputs?: Stats_Biggest_GapsInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Biggest_GapsInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
+/**
+* | output |
+* | --- |
 * | "Build" |
 *
 */
@@ -8336,13 +8343,6 @@ export const stats_col_score: ((inputs?: Stats_Col_ScoreInputs, options?: { loca
 *
 */
 export const stats_compare: ((inputs?: Stats_CompareInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_CompareInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
-/**
-* | output |
-* | --- |
-* | "Compare players" |
-*
-*/
-export const stats_compare_players: ((inputs?: Stats_Compare_PlayersInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Compare_PlayersInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
 /**
 * | output |
 * | --- |
@@ -8609,13 +8609,6 @@ export const stats_districts_third_city: ((inputs?: Stats_Districts_Third_CityIn
 *
 */
 export const stats_districts_total: ((inputs?: Stats_Districts_TotalInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Districts_TotalInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
-/**
-* | output |
-* | --- |
-* | "Unlocked" |
-*
-*/
-export const stats_districts_unlocked: ((inputs?: Stats_Districts_UnlockedInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Districts_UnlockedInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
 /**
 * | output |
 * | --- |
@@ -10112,7 +10105,7 @@ export const stats_pace_source_civup: ((inputs?: Stats_Pace_Source_CivupInputs, 
 /**
 * | output |
 * | --- |
-* | "Starts" |
+* | "Spawns" |
 *
 */
 export const stats_pace_starts: ((inputs?: Stats_Pace_StartsInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Pace_StartsInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
@@ -10315,10 +10308,59 @@ export const stats_rated_games: ((inputs?: Stats_Rated_GamesInputs, options?: { 
 /**
 * | output |
 * | --- |
+* | "Player rating" |
+*
+*/
+export const stats_rating: ((inputs?: Stats_RatingInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_RatingInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
+/**
+* | output |
+* | --- |
 * | "Rating change" |
 *
 */
 export const stats_rating_change: ((inputs?: Stats_Rating_ChangeInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Rating_ChangeInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
+/**
+* | output |
+* | --- |
+* | "Economy" |
+*
+*/
+export const stats_rating_economy: ((inputs?: Stats_Rating_EconomyInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Rating_EconomyInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
+/**
+* | output |
+* | --- |
+* | "Expansion" |
+*
+*/
+export const stats_rating_expansion: ((inputs?: Stats_Rating_ExpansionInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Rating_ExpansionInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
+/**
+* | output |
+* | --- |
+* | "Fighting" |
+*
+*/
+export const stats_rating_fighting: ((inputs?: Stats_Rating_FightingInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Rating_FightingInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
+/**
+* | output |
+* | --- |
+* | "Front" |
+*
+*/
+export const stats_rating_front: ((inputs?: Stats_Rating_FrontInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Rating_FrontInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
+/**
+* | output |
+* | --- |
+* | "Played at {rank} level" |
+*
+*/
+export const stats_rating_level: ((inputs: Stats_Rating_LevelInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Rating_LevelInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
+/**
+* | output |
+* | --- |
+* | "Timing" |
+*
+*/
+export const stats_rating_timing: ((inputs?: Stats_Rating_TimingInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Rating_TimingInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
 /**
 * | output |
 * | --- |
@@ -10594,6 +10636,34 @@ export const stats_show_scoreboard: ((inputs?: Stats_Show_ScoreboardInputs, opti
 /**
 * | output |
 * | --- |
+* | "Fresh water" |
+*
+*/
+export const stats_spawn_fresh: ((inputs?: Stats_Spawn_FreshInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Spawn_FreshInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
+/**
+* | output |
+* | --- |
+* | "City spots" |
+*
+*/
+export const stats_spawn_spots: ((inputs?: Stats_Spawn_SpotsInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Spawn_SpotsInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
+/**
+* | output |
+* | --- |
+* | "{count} tiles" |
+*
+*/
+export const stats_spawn_tiles: ((inputs: Stats_Spawn_TilesInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Spawn_TilesInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
+/**
+* | output |
+* | --- |
+* | "Natural wonder" |
+*
+*/
+export const stats_spawn_wonder: ((inputs?: Stats_Spawn_WonderInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Spawn_WonderInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
+/**
+* | output |
+* | --- |
 * | "Squad" |
 *
 */
@@ -10605,13 +10675,6 @@ export const stats_squad: ((inputs?: Stats_SquadInputs, options?: { locale?: "en
 *
 */
 export const stats_standard: ((inputs?: Stats_StandardInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_StandardInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
-/**
-* | output |
-* | --- |
-* | "Nearest ally" |
-*
-*/
-export const stats_start_ally: ((inputs?: Stats_Start_AllyInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Start_AllyInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
 /**
 * | output |
 * | --- |
@@ -10640,27 +10703,6 @@ export const stats_start_enemy: ((inputs?: Stats_Start_EnemyInputs, options?: { 
 *
 */
 export const stats_start_hills: ((inputs?: Stats_Start_HillsInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Start_HillsInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
-/**
-* | output |
-* | --- |
-* | "Lake" |
-*
-*/
-export const stats_start_lake: ((inputs?: Stats_Start_LakeInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Start_LakeInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
-/**
-* | output |
-* | --- |
-* | "Oasis" |
-*
-*/
-export const stats_start_oasis: ((inputs?: Stats_Start_OasisInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Start_OasisInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
-/**
-* | output |
-* | --- |
-* | "River" |
-*
-*/
-export const stats_start_river: ((inputs?: Stats_Start_RiverInputs, options?: { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }) => LocalizedString) & __ParaglideMessageMetadata<Stats_Start_RiverInputs, { locale?: "en" | "de" | "fr" | "ja" | "ko" | "zh" | "ru" }, {}>;
 /**
 * | output |
 * | --- |
@@ -13646,6 +13688,7 @@ export type Stats_AverageInputs = {};
 export type Stats_Ban_RateInputs = {};
 export type Stats_BannedInputs = {};
 export type Stats_Best_PlayersInputs = {};
+export type Stats_Biggest_GapsInputs = {};
 export type Stats_BuildInputs = {};
 export type Stats_Captured_TurnsInputs = {};
 export type Stats_ChampionInputs = {};
@@ -13659,7 +13702,6 @@ export type Stats_Col_ProductionInputs = {};
 export type Stats_Col_ScienceInputs = {};
 export type Stats_Col_ScoreInputs = {};
 export type Stats_CompareInputs = {};
-export type Stats_Compare_PlayersInputs = {};
 export type Stats_Completed_MatchInputs = {};
 export type Stats_Contribution_ExplanationInputs = {};
 export type Stats_CoverageInputs = {};
@@ -13698,7 +13740,6 @@ export type Stats_Districts_PlacedInputs = {};
 export type Stats_Districts_Second_CityInputs = {};
 export type Stats_Districts_Third_CityInputs = {};
 export type Stats_Districts_TotalInputs = {};
-export type Stats_Districts_UnlockedInputs = {};
 export type Stats_DownloadInputs = {};
 export type Stats_DraftInputs = {};
 export type Stats_Draft_PartialInputs = {};
@@ -13937,7 +13978,14 @@ export type Stats_Rank_Graph_DescriptionInputs = {};
 export type Stats_Rank_PendingInputs = {};
 export type Stats_RankedInputs = {};
 export type Stats_Rated_GamesInputs = {};
+export type Stats_RatingInputs = {};
 export type Stats_Rating_ChangeInputs = {};
+export type Stats_Rating_EconomyInputs = {};
+export type Stats_Rating_ExpansionInputs = {};
+export type Stats_Rating_FightingInputs = {};
+export type Stats_Rating_FrontInputs = {};
+export type Stats_Rating_LevelInputs = { rank: NonNullable<unknown> };
+export type Stats_Rating_TimingInputs = {};
 export type Stats_Ratings_PendingInputs = {};
 export type Stats_RecordedInputs = {};
 export type Stats_Recorded_GamesInputs = {};
@@ -13975,16 +14023,16 @@ export type Stats_Setting_Turntimer1Inputs = {};
 export type Stats_Setting_WraparoundInputs = {};
 export type Stats_Show_MoreInputs = {};
 export type Stats_Show_ScoreboardInputs = {};
+export type Stats_Spawn_FreshInputs = {};
+export type Stats_Spawn_SpotsInputs = {};
+export type Stats_Spawn_TilesInputs = { count: NonNullable<unknown> };
+export type Stats_Spawn_WonderInputs = {};
 export type Stats_SquadInputs = {};
 export type Stats_StandardInputs = {};
-export type Stats_Start_AllyInputs = {};
 export type Stats_Start_CoastInputs = {};
 export type Stats_Start_DryInputs = {};
 export type Stats_Start_EnemyInputs = {};
 export type Stats_Start_HillsInputs = {};
-export type Stats_Start_LakeInputs = {};
-export type Stats_Start_OasisInputs = {};
-export type Stats_Start_RiverInputs = {};
 export type Stats_Strong_AgainstInputs = {};
 export type Stats_Strong_WithInputs = {};
 export type Stats_Summary_TruncatedInputs = {};

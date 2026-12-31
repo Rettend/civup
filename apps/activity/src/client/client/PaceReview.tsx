@@ -28,6 +28,7 @@ import {
 import { isEmbedded } from '../platform/desktop-platform'
 import { playerOrder } from './analysis-view'
 import { benchmarkReferences, loadBenchmarks } from './benchmarks'
+import { CompareSection, TEAM_METRICS } from './CompareSection'
 import { discountShare, discountTone, placedDistricts } from './discount-story'
 import { DistrictSections } from './DistrictSections'
 import { createGoalResults, GoalChip } from './Habits'
@@ -60,7 +61,8 @@ import {
 } from './pace-review'
 import { PlayerFacts } from './PlayerFacts'
 import { searchValue } from './public-data'
-import { Starts } from './StartFacts'
+import { Spawns } from './Spawns'
+import { STAT_ORDER } from './stat-order'
 import { metricLabel } from './statistics-labels'
 import { formatStatistic } from './StatisticsChart'
 import './pace-review.css'
@@ -313,13 +315,21 @@ export function PaceReview(props: {
       </Show>
       <Show when={props.part !== 'player'}>
         <TeamBlocks view={props.view} you={you()} />
-        <Show when={isEmbedded()} fallback={<DistrictSections view={props.view} you={you()} update={props.update} />}>
+        <Show
+          when={isEmbedded()}
+          fallback={
+            <>
+              <CompareSection view={props.view} you={you()} search={props.search} update={props.update} />
+              <DistrictSections view={props.view} you={you()} update={props.update} />
+            </>
+          }
+        >
           <Districts view={props.view} you={you()} />
         </Show>
         <Show when={!props.part}>
           <Board view={props.view} entries={subjects()} you={you()} data={data()} search={props.search} />
         </Show>
-        <Starts view={props.view} you={you()} />
+        <Spawns view={props.view} you={you()} />
       </Show>
     </div>
   )
@@ -424,24 +434,26 @@ function PlayerPace(props: {
     return null
   }
   const charts = createMemo(() =>
-    PACE_CHARTS.map(chart => {
-      const values = paceValues(player(), subject().turns, basis(), chart.metric)
-      const turn = Math.min(props.cursor, values.at(-1)?.turn ?? props.cursor)
-      const value = valueAtTurn(values, turn)
-      const cohort = finder()(target(), chart.metric, turn)
-      const comparison = settled()(turn) ? compareValue(value, cohort?.point) : null
-      const typical = comparison && Math.round(cohort!.point.p50)
-      return {
-        ...chart,
-        values,
-        turn,
-        value,
-        similar: cohort ?? similarUntil(chart.metric, turn),
-        typical,
-        delta: typical == null ? undefined : Math.round(value!) - typical,
-        color: comparison?.color,
-      }
-    }).filter(chart => chart.values.some(point => point.value != null)),
+    PACE_CHARTS.toSorted((a, b) => STAT_ORDER.indexOf(a.save) - STAT_ORDER.indexOf(b.save))
+      .map(chart => {
+        const values = paceValues(player(), subject().turns, basis(), chart.metric)
+        const turn = Math.min(props.cursor, values.at(-1)?.turn ?? props.cursor)
+        const value = valueAtTurn(values, turn)
+        const cohort = finder()(target(), chart.metric, turn)
+        const comparison = settled()(turn) ? compareValue(value, cohort?.point) : null
+        const typical = comparison && Math.round(cohort!.point.p50)
+        return {
+          ...chart,
+          values,
+          turn,
+          value,
+          similar: cohort ?? similarUntil(chart.metric, turn),
+          typical,
+          delta: typical == null ? undefined : Math.round(value!) - typical,
+          color: comparison?.color,
+        }
+      })
+      .filter(chart => chart.values.some(point => point.value != null)),
   )
   const cohort = createMemo(() => charts().find(chart => chart.similar)?.similar ?? null)
   const references = createMemo(() => reviewReferences(section(), props.data, target()))
@@ -831,16 +843,6 @@ function KeywordDetail(props: {
   )
 }
 
-const TEAM_METRICS = [
-  { metric: 'science', icon: 'ICON_SCIENCE', label: () => t('stats_col_science') },
-  { metric: 'culture', icon: 'ICON_CULTURE', label: () => t('stats_col_culture') },
-  { metric: 'production', icon: 'ICON_PRODUCTION', label: () => t('stats_col_production') },
-  { metric: 'goldIncome', icon: 'ICON_GOLD', label: () => t('stats_col_gold') },
-  { metric: 'cities', icon: 'ICON_CAPITAL', label: () => t('stats_col_cities') },
-  { metric: 'population', icon: 'ICON_CITIZEN', label: () => t('stats_col_population') },
-  { metric: 'militaryStrength', icon: 'ICON_STRENGTH', label: () => metricLabel('militaryStrength') },
-] as const satisfies readonly { metric: CivupAnalysisMetric; icon: string; label: () => string }[]
-
 interface Sides {
   own: AnalysisSubject[]
   other: AnalysisSubject[]
@@ -850,7 +852,7 @@ interface Sides {
  * The two teams, or the two players of a duel. Null for free-for-all and other player counts.
  * Yours is first in Discord. The game page keeps the order of its player buttons.
  */
-function sidesOf(view: AnalysisView, you: AnalysisSubject | null): Sides | null {
+export function sidesOf(view: AnalysisView, you: AnalysisSubject | null): Sides | null {
   const lead = isEmbedded()
     ? (you ?? view.subjects.find(subject => subject.placement === 1) ?? view.subjects[0])
     : playerOrder(view)[0]
@@ -869,7 +871,7 @@ function sidesOf(view: AnalysisView, you: AnalysisSubject | null): Sides | null 
 type Totals = (side: AnalysisSubject[], metric: CivupAnalysisMetric, turn: number) => number | null
 
 /** Sums a side at a turn. Null when anyone's value is missing; an eliminated player adds nothing. */
-function sideTotals(view: AnalysisView): Totals {
+export function sideTotals(view: AnalysisView): Totals {
   const index = new Map(
     view.subjects.map(subject => [subject.key, new Map(subject.turns.map(point => [point.turn, point]))]),
   )
@@ -892,7 +894,9 @@ function TeamBlocks(props: { view: AnalysisView; you: AnalysisSubject | null }) 
       {value => (
         <>
           <WinChance view={props.view} own={value().own} />
-          <TeamSection view={props.view} sides={value()} />
+          <Show when={isEmbedded()}>
+            <TeamSection view={props.view} sides={value()} />
+          </Show>
         </>
       )}
     </Show>
@@ -942,7 +946,7 @@ function WinChance(props: { view: AnalysisView; own: AnalysisSubject[] }) {
   )
 }
 
-const sideName = (side: AnalysisSubject[]) => (side.length > 1 ? teamName(side[0]!.team ?? 0) : side[0]!.label)
+export const sideName = (side: AnalysisSubject[]) => (side.length > 1 ? teamName(side[0]!.team ?? 0) : side[0]!.label)
 
 function SideValue(props: { side: AnalysisSubject[]; value: number | null; color: string }) {
   return (
@@ -976,7 +980,7 @@ function TeamSection(props: { view: AnalysisView; sides: Sides }) {
       }),
     })).filter(entry => entry.points.filter(point => point.value != null).length > 1),
   )
-  const [metric, setMetric] = createSignal<CivupAnalysisMetric>('science')
+  const [metric, setMetric] = createSignal<CivupAnalysisMetric>('production')
   const [hover, setHover] = createSignal<number | null>(null)
   const current = () => series().find(entry => entry.metric === metric()) ?? series()[0]
   const duel = () => props.sides.own.length === 1 && props.sides.other.length === 1
@@ -1030,15 +1034,9 @@ function TeamSection(props: { view: AnalysisView; sides: Sides }) {
               cursor={hover()}
               onCursor={setHover}
               label={
-                !isEmbedded()
-                  ? t('stats_pace_side_lead', {
-                      metric: entry().label(),
-                      side: sideName(props.sides.own),
-                      other: sideName(props.sides.other),
-                    })
-                  : duel()
-                    ? t('stats_pace_lead_label', { metric: entry().label() })
-                    : t('stats_pace_team_lead_label', { metric: entry().label() })
+                duel()
+                  ? t('stats_pace_lead_label', { metric: entry().label() })
+                  : t('stats_pace_team_lead_label', { metric: entry().label() })
               }
             />
           </section>
@@ -1048,7 +1046,7 @@ function TeamSection(props: { view: AnalysisView; sides: Sides }) {
   )
 }
 
-const whole = (value: number) => formatStatistic(Math.round(value))
+export const whole = (value: number) => formatStatistic(Math.round(value))
 
 /** The districts a player completed, in the order they placed them. */
 export function completedDistricts(view: AnalysisView, subject: AnalysisSubject) {

@@ -833,5 +833,6 @@
   "social_system_denied": "Systemhinweise blockiert. Erlaube Benachrichtigungen in den Browsereinstellungen.",
   "social_system_unavailable": "Systemhinweise sind hier nicht verfügbar. Verwende unter Windows die installierte Desktop-App oder einen unterstützten Browser.",
   "social_system_waiting": "Systemhinweise benötigen deine Erlaubnis auf diesem Gerät.",
-  "social_defer_limit": "Während dein Spiel läuft, werden bis zu 16 Hinweise für 90 Sekunden aufbewahrt. Ältere Hinweise bleiben stumm. Das aktive Spielfenster wird in dieser Version nicht erkannt."
+  "social_defer_limit": "Während dein Spiel läuft, werden bis zu 16 Hinweise für 90 Sekunden aufbewahrt. Ältere Hinweise bleiben stumm. Das aktive Spielfenster wird in dieser Version nicht erkannt.",
+  "stats_pace_starts": "Spawns"
 }

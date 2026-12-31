@@ -1178,6 +1178,7 @@
 /** @typedef {{}} Stats_Ban_RateInputs */
 /** @typedef {{}} Stats_BannedInputs */
 /** @typedef {{}} Stats_Best_PlayersInputs */
+/** @typedef {{}} Stats_Biggest_GapsInputs */
 /** @typedef {{}} Stats_BuildInputs */
 /** @typedef {{}} Stats_Captured_TurnsInputs */
 /** @typedef {{}} Stats_ChampionInputs */
@@ -1191,7 +1192,6 @@
 /** @typedef {{}} Stats_Col_ScienceInputs */
 /** @typedef {{}} Stats_Col_ScoreInputs */
 /** @typedef {{}} Stats_CompareInputs */
-/** @typedef {{}} Stats_Compare_PlayersInputs */
 /** @typedef {{}} Stats_Completed_MatchInputs */
 /** @typedef {{}} Stats_Contribution_ExplanationInputs */
 /** @typedef {{}} Stats_CoverageInputs */
@@ -1230,7 +1230,6 @@
 /** @typedef {{}} Stats_Districts_Second_CityInputs */
 /** @typedef {{}} Stats_Districts_Third_CityInputs */
 /** @typedef {{}} Stats_Districts_TotalInputs */
-/** @typedef {{}} Stats_Districts_UnlockedInputs */
 /** @typedef {{}} Stats_DownloadInputs */
 /** @typedef {{}} Stats_DraftInputs */
 /** @typedef {{}} Stats_Draft_PartialInputs */
@@ -1469,7 +1468,14 @@
 /** @typedef {{}} Stats_Rank_PendingInputs */
 /** @typedef {{}} Stats_RankedInputs */
 /** @typedef {{}} Stats_Rated_GamesInputs */
+/** @typedef {{}} Stats_RatingInputs */
 /** @typedef {{}} Stats_Rating_ChangeInputs */
+/** @typedef {{}} Stats_Rating_EconomyInputs */
+/** @typedef {{}} Stats_Rating_ExpansionInputs */
+/** @typedef {{}} Stats_Rating_FightingInputs */
+/** @typedef {{}} Stats_Rating_FrontInputs */
+/** @typedef {{ rank: NonNullable<unknown> }} Stats_Rating_LevelInputs */
+/** @typedef {{}} Stats_Rating_TimingInputs */
 /** @typedef {{}} Stats_Ratings_PendingInputs */
 /** @typedef {{}} Stats_RecordedInputs */
 /** @typedef {{}} Stats_Recorded_GamesInputs */
@@ -1507,16 +1513,16 @@
 /** @typedef {{}} Stats_Setting_WraparoundInputs */
 /** @typedef {{}} Stats_Show_MoreInputs */
 /** @typedef {{}} Stats_Show_ScoreboardInputs */
+/** @typedef {{}} Stats_Spawn_FreshInputs */
+/** @typedef {{}} Stats_Spawn_SpotsInputs */
+/** @typedef {{ count: NonNullable<unknown> }} Stats_Spawn_TilesInputs */
+/** @typedef {{}} Stats_Spawn_WonderInputs */
 /** @typedef {{}} Stats_SquadInputs */
 /** @typedef {{}} Stats_StandardInputs */
-/** @typedef {{}} Stats_Start_AllyInputs */
 /** @typedef {{}} Stats_Start_CoastInputs */
 /** @typedef {{}} Stats_Start_DryInputs */
 /** @typedef {{}} Stats_Start_EnemyInputs */
 /** @typedef {{}} Stats_Start_HillsInputs */
-/** @typedef {{}} Stats_Start_LakeInputs */
-/** @typedef {{}} Stats_Start_OasisInputs */
-/** @typedef {{}} Stats_Start_RiverInputs */
 /** @typedef {{}} Stats_Strong_AgainstInputs */
 /** @typedef {{}} Stats_Strong_WithInputs */
 /** @typedef {{}} Stats_Summary_TruncatedInputs */
@@ -6491,6 +6497,10 @@ export const stats_best_players = /** @type {(inputs: Stats_Best_PlayersInputs) 
 	return /** @type {LocalizedString} */ (`Best players`)
 };
 
+export const stats_biggest_gaps = /** @type {(inputs: Stats_Biggest_GapsInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`Biggest gaps`)
+};
+
 export const stats_build = /** @type {(inputs: Stats_BuildInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Build`)
 };
@@ -6541,10 +6551,6 @@ export const stats_col_score = /** @type {(inputs: Stats_Col_ScoreInputs) => Loc
 
 export const stats_compare = /** @type {(inputs: Stats_CompareInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Compare`)
-};
-
-export const stats_compare_players = /** @type {(inputs: Stats_Compare_PlayersInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Compare players`)
 };
 
 export const stats_completed_match = /** @type {(inputs: Stats_Completed_MatchInputs) => LocalizedString} */ () => {
@@ -6697,10 +6703,6 @@ export const stats_districts_third_city = /** @type {(inputs: Stats_Districts_Th
 
 export const stats_districts_total = /** @type {(inputs: Stats_Districts_TotalInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Total`)
-};
-
-export const stats_districts_unlocked = /** @type {(inputs: Stats_Districts_UnlockedInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Unlocked`)
 };
 
 export const stats_download = /** @type {(inputs: Stats_DownloadInputs) => LocalizedString} */ () => {
@@ -7540,7 +7542,7 @@ export const stats_pace_source_civup = /** @type {(inputs: Stats_Pace_Source_Civ
 };
 
 export const stats_pace_starts = /** @type {(inputs: Stats_Pace_StartsInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Starts`)
+	return /** @type {LocalizedString} */ (`Spawns`)
 };
 
 export const stats_pace_team_lead = /** @type {(inputs: Stats_Pace_Team_LeadInputs) => LocalizedString} */ () => {
@@ -7655,8 +7657,36 @@ export const stats_rated_games = /** @type {(inputs: Stats_Rated_GamesInputs) =>
 	return /** @type {LocalizedString} */ (`matches with RP records`)
 };
 
+export const stats_rating = /** @type {(inputs: Stats_RatingInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`Player rating`)
+};
+
 export const stats_rating_change = /** @type {(inputs: Stats_Rating_ChangeInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Rating change`)
+};
+
+export const stats_rating_economy = /** @type {(inputs: Stats_Rating_EconomyInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`Economy`)
+};
+
+export const stats_rating_expansion = /** @type {(inputs: Stats_Rating_ExpansionInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`Expansion`)
+};
+
+export const stats_rating_fighting = /** @type {(inputs: Stats_Rating_FightingInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`Fighting`)
+};
+
+export const stats_rating_front = /** @type {(inputs: Stats_Rating_FrontInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`Front`)
+};
+
+export const stats_rating_level = /** @type {(inputs: Stats_Rating_LevelInputs) => LocalizedString} */ (i) => {
+	return /** @type {LocalizedString} */ (`Played at ${i?.rank} level`)
+};
+
+export const stats_rating_timing = /** @type {(inputs: Stats_Rating_TimingInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`Timing`)
 };
 
 export const stats_ratings_pending = /** @type {(inputs: Stats_Ratings_PendingInputs) => LocalizedString} */ () => {
@@ -7807,16 +7837,28 @@ export const stats_show_scoreboard = /** @type {(inputs: Stats_Show_ScoreboardIn
 	return /** @type {LocalizedString} */ (`Show scoreboard`)
 };
 
+export const stats_spawn_fresh = /** @type {(inputs: Stats_Spawn_FreshInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`Fresh water`)
+};
+
+export const stats_spawn_spots = /** @type {(inputs: Stats_Spawn_SpotsInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`City spots`)
+};
+
+export const stats_spawn_tiles = /** @type {(inputs: Stats_Spawn_TilesInputs) => LocalizedString} */ (i) => {
+	return /** @type {LocalizedString} */ (`${i?.count} tiles`)
+};
+
+export const stats_spawn_wonder = /** @type {(inputs: Stats_Spawn_WonderInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`Natural wonder`)
+};
+
 export const stats_squad = /** @type {(inputs: Stats_SquadInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Squad`)
 };
 
 export const stats_standard = /** @type {(inputs: Stats_StandardInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Standard`)
-};
-
-export const stats_start_ally = /** @type {(inputs: Stats_Start_AllyInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Nearest ally`)
 };
 
 export const stats_start_coast = /** @type {(inputs: Stats_Start_CoastInputs) => LocalizedString} */ () => {
@@ -7833,18 +7875,6 @@ export const stats_start_enemy = /** @type {(inputs: Stats_Start_EnemyInputs) =>
 
 export const stats_start_hills = /** @type {(inputs: Stats_Start_HillsInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Hills`)
-};
-
-export const stats_start_lake = /** @type {(inputs: Stats_Start_LakeInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Lake`)
-};
-
-export const stats_start_oasis = /** @type {(inputs: Stats_Start_OasisInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`Oasis`)
-};
-
-export const stats_start_river = /** @type {(inputs: Stats_Start_RiverInputs) => LocalizedString} */ () => {
-	return /** @type {LocalizedString} */ (`River`)
 };
 
 export const stats_strong_against = /** @type {(inputs: Stats_Strong_AgainstInputs) => LocalizedString} */ () => {

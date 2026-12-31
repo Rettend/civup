@@ -7,7 +7,7 @@ import { t } from './i18n'
 import './match-vote.css'
 
 export function MatchVoteRow(props: { vote: MatchVote | null | undefined }) {
-  return <Show when={props.vote && !props.vote.skipped() && props.vote}>{vote => <VoteRow vote={vote()} />}</Show>
+  return <Show when={props.vote && props.vote.visible() && props.vote}>{vote => <VoteRow vote={vote()} />}</Show>
 }
 
 function VoteRow(props: { vote: MatchVote }) {

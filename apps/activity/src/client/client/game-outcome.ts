@@ -1,6 +1,7 @@
 import type { AnalysisSubject, AnalysisView } from './analysis-view'
 import type { CivupPostgameReport } from '@civup/analyzer/postgame'
 import type { PublicMatch, PublicMatchOutcome } from '@civup/session/public-statistics'
+import { playerRatingLabels } from '@civup/analyzer/postgame'
 import { t } from './i18n'
 
 /** How a recorded game ended, as the game reported it on this computer. */
@@ -86,6 +87,14 @@ function sameGame(ending: GameEnding, report: CivupPostgameReport, newestSaveAt:
   )
 }
 
+export function confirmedEnding(report: CivupPostgameReport, endings: readonly GameEnding[], newestSaveAt: unknown) {
+  if (typeof newestSaveAt !== 'number') return null
+  const found = endings
+    .filter(ending => endingOutcome(ending) && sameGame(ending, report, newestSaveAt))
+    .toSorted((a, b) => Number(b.concession) - Number(a.concession) || b.at - a.at)[0]
+  return found && { slots: winningSlots(found), outcome: endingOutcome(found)! }
+}
+
 /** Adds who won and how, when a recorded ending clearly belongs to this game. */
 export function withEnding(
   view: AnalysisView,
@@ -93,19 +102,16 @@ export function withEnding(
   endings: readonly GameEnding[],
   newestSaveAt: unknown,
 ): AnalysisView {
-  if (typeof newestSaveAt !== 'number') return view
-  const found = endings
-    .filter(ending => endingOutcome(ending) && sameGame(ending, report, newestSaveAt))
-    .toSorted((a, b) => Number(b.concession) - Number(a.concession) || b.at - a.at)[0]
+  const found = confirmedEnding(report, endings, newestSaveAt)
   if (!found) return view
-  const slots = winningSlots(found)
+  const { slots } = found
   const winners = view.subjects.filter(subject => subject.slot != null && slots.includes(subject.slot))
   if (!winners.length || winners.length === view.subjects.length) return view
   const others = view.subjects.filter(subject => !winners.includes(subject))
   const twoSides = others.length === 1 || (onTeam(others[0]!.team) && others.every(row => row.team === others[0]!.team))
   for (const subject of winners) subject.placement = 1
   if (twoSides) for (const subject of others) subject.placement = 2
-  return { ...view, outcome: endingOutcome(found)! }
+  return { ...view, outcome: found.outcome }
 }
 
 export const confirmedWinners = (match: PublicMatch) => match.participants.filter(player => player.placement === 1)
@@ -163,4 +169,15 @@ export function withMatchResult(
 
 export function outcomeWinners(view: AnalysisView): AnalysisSubject[] {
   return view.subjects.filter(subject => subject.placement === 1)
+}
+
+/** Match teams can be numbered differently from teams in the save. */
+export function localRating(report: CivupPostgameReport, winners: readonly (number | undefined)[]) {
+  const ratings = report.ratings
+  if (!ratings?.some(row => row.score != null)) return undefined
+  const players = report.players.filter(p => p.classification === 'major')
+  const team = players.find(p => p.slot === winners[0])?.identities[0]?.team
+  const side = players.filter(p => p.identities[0]?.team === team)
+  const winnerTeam = side.length === winners.length && side.every(p => winners.includes(p.slot)) ? team : null
+  return { ratings, labels: playerRatingLabels(report, winnerTeam) }
 }

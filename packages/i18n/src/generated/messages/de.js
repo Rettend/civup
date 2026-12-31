@@ -1178,6 +1178,7 @@
 /** @typedef {{}} Stats_Ban_RateInputs */
 /** @typedef {{}} Stats_BannedInputs */
 /** @typedef {{}} Stats_Best_PlayersInputs */
+/** @typedef {{}} Stats_Biggest_GapsInputs */
 /** @typedef {{}} Stats_BuildInputs */
 /** @typedef {{}} Stats_Captured_TurnsInputs */
 /** @typedef {{}} Stats_ChampionInputs */
@@ -1191,7 +1192,6 @@
 /** @typedef {{}} Stats_Col_ScienceInputs */
 /** @typedef {{}} Stats_Col_ScoreInputs */
 /** @typedef {{}} Stats_CompareInputs */
-/** @typedef {{}} Stats_Compare_PlayersInputs */
 /** @typedef {{}} Stats_Completed_MatchInputs */
 /** @typedef {{}} Stats_Contribution_ExplanationInputs */
 /** @typedef {{}} Stats_CoverageInputs */
@@ -1230,7 +1230,6 @@
 /** @typedef {{}} Stats_Districts_Second_CityInputs */
 /** @typedef {{}} Stats_Districts_Third_CityInputs */
 /** @typedef {{}} Stats_Districts_TotalInputs */
-/** @typedef {{}} Stats_Districts_UnlockedInputs */
 /** @typedef {{}} Stats_DownloadInputs */
 /** @typedef {{}} Stats_DraftInputs */
 /** @typedef {{}} Stats_Draft_PartialInputs */
@@ -1469,7 +1468,14 @@
 /** @typedef {{}} Stats_Rank_PendingInputs */
 /** @typedef {{}} Stats_RankedInputs */
 /** @typedef {{}} Stats_Rated_GamesInputs */
+/** @typedef {{}} Stats_RatingInputs */
 /** @typedef {{}} Stats_Rating_ChangeInputs */
+/** @typedef {{}} Stats_Rating_EconomyInputs */
+/** @typedef {{}} Stats_Rating_ExpansionInputs */
+/** @typedef {{}} Stats_Rating_FightingInputs */
+/** @typedef {{}} Stats_Rating_FrontInputs */
+/** @typedef {{ rank: NonNullable<unknown> }} Stats_Rating_LevelInputs */
+/** @typedef {{}} Stats_Rating_TimingInputs */
 /** @typedef {{}} Stats_Ratings_PendingInputs */
 /** @typedef {{}} Stats_RecordedInputs */
 /** @typedef {{}} Stats_Recorded_GamesInputs */
@@ -1507,16 +1513,16 @@
 /** @typedef {{}} Stats_Setting_WraparoundInputs */
 /** @typedef {{}} Stats_Show_MoreInputs */
 /** @typedef {{}} Stats_Show_ScoreboardInputs */
+/** @typedef {{}} Stats_Spawn_FreshInputs */
+/** @typedef {{}} Stats_Spawn_SpotsInputs */
+/** @typedef {{ count: NonNullable<unknown> }} Stats_Spawn_TilesInputs */
+/** @typedef {{}} Stats_Spawn_WonderInputs */
 /** @typedef {{}} Stats_SquadInputs */
 /** @typedef {{}} Stats_StandardInputs */
-/** @typedef {{}} Stats_Start_AllyInputs */
 /** @typedef {{}} Stats_Start_CoastInputs */
 /** @typedef {{}} Stats_Start_DryInputs */
 /** @typedef {{}} Stats_Start_EnemyInputs */
 /** @typedef {{}} Stats_Start_HillsInputs */
-/** @typedef {{}} Stats_Start_LakeInputs */
-/** @typedef {{}} Stats_Start_OasisInputs */
-/** @typedef {{}} Stats_Start_RiverInputs */
 /** @typedef {{}} Stats_Strong_AgainstInputs */
 /** @typedef {{}} Stats_Strong_WithInputs */
 /** @typedef {{}} Stats_Summary_TruncatedInputs */
@@ -4514,6 +4520,7 @@ export { stats_average } from "./en.js"
 export { stats_ban_rate } from "./en.js"
 export { stats_banned } from "./en.js"
 export { stats_best_players } from "./en.js"
+export { stats_biggest_gaps } from "./en.js"
 export { stats_build } from "./en.js"
 
 export const stats_captured_turns = /** @type {(inputs: Stats_Captured_TurnsInputs) => LocalizedString} */ () => {
@@ -4539,7 +4546,6 @@ export { stats_col_score } from "./en.js"
 export const stats_compare = /** @type {(inputs: Stats_CompareInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Vergleichen`)
 };
-export { stats_compare_players } from "./en.js"
 
 export const stats_completed_match = /** @type {(inputs: Stats_Completed_MatchInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Abgeschlossenes Match`)
@@ -4608,7 +4614,6 @@ export { stats_districts_placed } from "./en.js"
 export { stats_districts_second_city } from "./en.js"
 export { stats_districts_third_city } from "./en.js"
 export { stats_districts_total } from "./en.js"
-export { stats_districts_unlocked } from "./en.js"
 
 export const stats_download = /** @type {(inputs: Stats_DownloadInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Herunterladen`)
@@ -5100,7 +5105,10 @@ export { stats_pace_side_win_chance } from "./en.js"
 export { stats_pace_source_archive } from "./en.js"
 export { stats_pace_source_civgg } from "./en.js"
 export { stats_pace_source_civup } from "./en.js"
-export { stats_pace_starts } from "./en.js"
+
+export const stats_pace_starts = /** @type {(inputs: Stats_Pace_StartsInputs) => LocalizedString} */ () => {
+	return /** @type {LocalizedString} */ (`Spawns`)
+};
 export { stats_pace_team_lead } from "./en.js"
 export { stats_pace_team_lead_label } from "./en.js"
 export { stats_pace_timeline_label } from "./en.js"
@@ -5162,10 +5170,17 @@ export const stats_ranked = /** @type {(inputs: Stats_RankedInputs) => Localized
 export const stats_rated_games = /** @type {(inputs: Stats_Rated_GamesInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Matches mit RP-Einträgen`)
 };
+export { stats_rating } from "./en.js"
 
 export const stats_rating_change = /** @type {(inputs: Stats_Rating_ChangeInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Wertungsänderung`)
 };
+export { stats_rating_economy } from "./en.js"
+export { stats_rating_expansion } from "./en.js"
+export { stats_rating_fighting } from "./en.js"
+export { stats_rating_front } from "./en.js"
+export { stats_rating_level } from "./en.js"
+export { stats_rating_timing } from "./en.js"
 
 export const stats_ratings_pending = /** @type {(inputs: Stats_Ratings_PendingInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Die Wertungen dieser Saison sind noch nicht verfügbar.`)
@@ -5299,6 +5314,10 @@ export const stats_setting_wraparound = /** @type {(inputs: Stats_Setting_Wrapar
 };
 export { stats_show_more } from "./en.js"
 export { stats_show_scoreboard } from "./en.js"
+export { stats_spawn_fresh } from "./en.js"
+export { stats_spawn_spots } from "./en.js"
+export { stats_spawn_tiles } from "./en.js"
+export { stats_spawn_wonder } from "./en.js"
 
 export const stats_squad = /** @type {(inputs: Stats_SquadInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Squad`)
@@ -5307,14 +5326,10 @@ export const stats_squad = /** @type {(inputs: Stats_SquadInputs) => LocalizedSt
 export const stats_standard = /** @type {(inputs: Stats_StandardInputs) => LocalizedString} */ () => {
 	return /** @type {LocalizedString} */ (`Standard`)
 };
-export { stats_start_ally } from "./en.js"
 export { stats_start_coast } from "./en.js"
 export { stats_start_dry } from "./en.js"
 export { stats_start_enemy } from "./en.js"
 export { stats_start_hills } from "./en.js"
-export { stats_start_lake } from "./en.js"
-export { stats_start_oasis } from "./en.js"
-export { stats_start_river } from "./en.js"
 export { stats_strong_against } from "./en.js"
 export { stats_strong_with } from "./en.js"
 export { stats_summary_truncated } from "./en.js"

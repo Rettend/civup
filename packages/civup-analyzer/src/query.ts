@@ -1,6 +1,6 @@
 import type { BenchmarkBundle } from './query-benchmarks.ts'
 import type { QueryAnswer, QueryRequest } from './query-types.ts'
-import { parsePostgameReport } from './postgame.ts'
+import { parseLocalPostgameReport } from './postgame.ts'
 import { queryBenchmarks } from './query-benchmarks.ts'
 import { docs } from './query-docs.ts'
 import { queryEvents } from './query-events.ts'
@@ -22,7 +22,7 @@ async function answer(request: QueryRequest, data?: BenchmarkBundle): Promise<Qu
   check(object(stored), 'invalid_report')
   let report
   try {
-    report = parsePostgameReport('report' in stored ? stored.report : stored)
+    report = parseLocalPostgameReport('report' in stored ? stored.report : stored)
   } catch {
     throw new QueryFailure('invalid_report')
   }

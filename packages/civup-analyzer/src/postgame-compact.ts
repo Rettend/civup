@@ -7,7 +7,7 @@ import type {
   CivupPostgameReport,
 } from './postgame-types.ts'
 import { packPace, unpackPace } from './pace/section.ts'
-import { buildAnalysisTeams } from './postgame-teams.ts'
+import { buildAnalysisTeams, emptyAnalysisValues } from './postgame-teams.ts'
 import { CIVUP_ANALYSIS_METRICS } from './postgame-types.ts'
 
 /**
@@ -138,7 +138,7 @@ export function unpackAnalysisValues(packed: unknown, length: number): CivupAnal
   if (!record(packed)) return null
   const metrics = Object.keys(CIVUP_ANALYSIS_METRICS) as CivupAnalysisMetric[]
   if (Object.keys(packed).some(key => !metrics.includes(key as CivupAnalysisMetric))) return null
-  const values = Array.from({ length }, () => ({}) as CivupAnalysisValues)
+  const values = Array.from({ length }, emptyAnalysisValues)
   for (const metric of metrics) {
     const column = unpackColumn(packed[metric], length, finite)
     if (!column) return null
@@ -147,22 +147,46 @@ export function unpackAnalysisValues(packed: unknown, length: number): CivupAnal
   return values
 }
 
-export function packRows(items: readonly CivupRow[]): CivupPackedRows {
+function matchesShape(shape: string[], head: string[], keys: string[]) {
+  if (shape.length !== head.length + keys.length) return false
+  for (let i = 0; i < head.length; i++) if (shape[i] !== head[i]) return false
+  for (let i = 0; i < keys.length; i++) if (shape[head.length + i] !== keys[i]) return false
+  return true
+}
+
+export function packRows(items: readonly CivupRow[]): CivupPackedRows
+export function packRows<T>(items: readonly T[], project: (item: T, index: number) => CivupRow): CivupPackedRows
+export function packRows<T>(items: readonly T[], project?: (item: T, index: number) => CivupRow): CivupPackedRows {
   const shapes: string[][] = []
   const shapeIndex = new Map<string, number>()
+  const recent = new Map<string, { at: number; headLength: number }>()
   const rows: (number | CivupRowDetail)[][] = []
   const fixedLength = new Map<number, number>()
-  for (const item of items) {
+  for (let i = 0; i < items.length; i++) {
+    const item = project ? project(items[i]!, i) : (items[i] as CivupRow)
     const keys = Object.keys(item.details)
-    const shape = [...item.head, ...keys]
-    const key = JSON.stringify([item.head.length, shape])
-    let at = shapeIndex.get(key)
-    if (at === undefined) {
-      at = shapes.push(shape) - 1
-      shapeIndex.set(key, at)
-      fixedLength.set(at, 1 + item.fixed.length)
+    const type = item.head[0]!
+    const previous = recent.get(type)
+    let at: number | undefined
+    if (previous && previous.headLength === item.head.length && matchesShape(shapes[previous.at]!, item.head, keys)) {
+      at = previous.at
+    } else {
+      const shape = [...item.head, ...keys]
+      const key = JSON.stringify([item.head.length, shape])
+      at = shapeIndex.get(key)
+      if (at === undefined) {
+        at = shapes.push(shape) - 1
+        shapeIndex.set(key, at)
+        fixedLength.set(at, 1 + item.fixed.length)
+      }
+      recent.set(type, { at, headLength: item.head.length })
     }
-    rows.push([at, ...item.fixed, ...keys.map(name => item.details[name]!)])
+    const row: (number | CivupRowDetail)[] = [at]
+    row.length = 1 + item.fixed.length + keys.length
+    let pos = 1
+    for (const value of item.fixed) row[pos++] = value
+    for (const name of keys) row[pos++] = item.details[name]!
+    rows.push(row)
   }
   // A key goes through the table when it holds only strings and numbers, or only number lists, and repeats a lot.
   const byShape = shapes.map(() => [] as (number | CivupRowDetail)[][])
@@ -171,13 +195,28 @@ export function packRows(items: readonly CivupRow[]): CivupPackedRows {
     const start = fixedLength.get(at)!
     const keyCount = rows.length && byShape[at]!.length ? byShape[at]![0]!.length - start : 0
     return Array.from({ length: keyCount }, (_, keyAt) => keyAt).filter(keyAt => {
-      const values = byShape[at]!.map(row => row[start + keyAt]).filter(value => value !== null)
-      const entries = values.every(value => typeof value === 'string' || typeof value === 'number')
-        ? values
-        : values.every(value => Array.isArray(value) && value.every(entry => typeof entry === 'number'))
-          ? values.flat()
-          : null
-      return !!entries && entries.length >= 8 && new Set(entries).size * 2 <= entries.length
+      let count = 0
+      let lists: boolean | undefined
+      const distinct = new Set<number | string>()
+      for (const row of byShape[at]!) {
+        const value = row[start + keyAt]
+        if (value === null) continue
+        if (Array.isArray(value)) {
+          if (lists === false) return false
+          lists = true
+          for (const entry of value) {
+            if (typeof entry !== 'number') return false
+            count++
+            distinct.add(entry)
+          }
+        } else {
+          if (lists || (typeof value !== 'number' && typeof value !== 'string')) return false
+          lists = false
+          count++
+          distinct.add(value)
+        }
+      }
+      return count >= 8 && distinct.size * 2 <= count
     })
   })
   if (!refs.some(list => list.length)) return { shapes, rows }
@@ -188,10 +227,11 @@ export function packRows(items: readonly CivupRow[]): CivupPackedRows {
       for (const keyAt of refs[row[0] as number]!) visit(row, start + keyAt)
     }
   }
+  const count = (item: string | number) => counts.set(item, (counts.get(item) ?? 0) + 1)
   each((row, index) => {
     const value = row[index]
-    for (const item of (Array.isArray(value) ? value : value === null ? [] : [value]) as (string | number)[])
-      counts.set(item, (counts.get(item) ?? 0) + 1)
+    if (typeof value === 'string' || typeof value === 'number') count(value)
+    else if (Array.isArray(value)) for (const item of value as number[]) count(item)
   })
   const values = [...counts].sort((left, right) => right[1] - left[1]).map(([value]) => value)
   const valueIndex = new Map(values.map((value, at) => [value, at]))
@@ -215,6 +255,19 @@ const detail = (value: unknown): value is CivupRowDetail =>
 
 /** Null when the rows are malformed. Shapes must start with `headLength` labels and rows with `fixedLength` integers. */
 export function unpackRows(packed: unknown, headLength: number, fixedLength: number): CivupRow[] | null {
+  return mapRows(packed, headLength, fixedLength, (shape, row, details) => ({
+    head: shape.slice(0, headLength),
+    fixed: row.slice(1, 1 + fixedLength) as number[],
+    details,
+  }))
+}
+
+function mapRows<T>(
+  packed: unknown,
+  headLength: number,
+  fixedLength: number,
+  project: (shape: string[], row: unknown[], details: CivupRow['details'], index: number) => T,
+): T[] | null {
   if (!record(packed) || !Array.isArray(packed.shapes) || !Array.isArray(packed.rows)) return null
   const shapes = packed.shapes
   if (!shapes.every(shape => Array.isArray(shape) && shape.length >= headLength && shape.every(text))) return null
@@ -232,32 +285,38 @@ export function unpackRows(packed: unknown, headLength: number, fixedLength: num
     )
   )
     return null
-  const items: CivupRow[] = []
+  const lookup = (at: unknown) => (integer(at) && at < table.length ? table[at] : undefined)
+  const items: T[] = []
+  const values: unknown[] = []
   for (const row of packed.rows) {
     if (!Array.isArray(row) || !integer(row[0]) || row[0] >= shapes.length) return null
     const shape = shapes[row[0]] as string[]
     if (row.length !== 1 + fixedLength + shape.length - headLength) return null
-    const fixed = row.slice(1, 1 + fixedLength)
-    if (!fixed.every(integer)) return null
-    const values = row.slice(1 + fixedLength)
+    for (let i = 1; i <= fixedLength; i++) if (!integer(row[i])) return null
+    values.length = shape.length - headLength
+    for (let i = 0; i < values.length; i++) values[i] = row[1 + fixedLength + i]
     for (const keyAt of refs[row[0]] as number[]) {
       const value = values[keyAt]
-      const lookup = (at: unknown) => (integer(at) && at < table.length ? table[at] : undefined)
       if (Array.isArray(value)) {
         const resolved = value.map(lookup)
         if (resolved.some(item => item === undefined)) return null
         values[keyAt] = resolved
       } else if (value !== null) {
-        if (lookup(value) === undefined) return null
-        values[keyAt] = lookup(value)
+        const resolved = lookup(value)
+        if (resolved === undefined) return null
+        values[keyAt] = resolved
       }
     }
-    if (!values.every(detail)) return null
-    items.push({
-      head: shape.slice(0, headLength),
-      fixed: fixed as number[],
-      details: Object.fromEntries(shape.slice(headLength).map((key, at) => [key, values[at] as CivupRowDetail])),
-    })
+    const details: CivupRow['details'] = {}
+    for (let i = 0; i < values.length; i++) {
+      const value = values[i]
+      if (!detail(value)) return null
+      const key = shape[headLength + i]!
+      if (key === '__proto__')
+        Object.defineProperty(details, key, { value, enumerable: true, configurable: true, writable: true })
+      else details[key] = value
+    }
+    items.push(project(shape, row, details, items.length))
   }
   return items
 }
@@ -330,13 +389,11 @@ export function compactPostgameReport(report: CivupPostgameReport): CivupCompact
       }
     }),
     events: {
-      ...packRows(
-        events.map(event => ({
-          head: [event.type, event.parserType],
-          fixed: [event.turn, event.slot],
-          details: event.details,
-        })),
-      ),
+      ...packRows(events, event => ({
+        head: [event.type, event.parserType],
+        fixed: [event.turn, event.slot],
+        details: event.details,
+      })),
       ...(customIds && { ids: events.map(event => event.id) }),
     },
   }
@@ -402,11 +459,13 @@ export function expandCompactReport(
     }
   })
   const packedEvents = record(value.events) ? value.events : fail()
-  const rows = unpackRows(packedEvents, 2, 2) ?? fail()
+  if (!Array.isArray(packedEvents.rows)) return fail()
   const ids =
     packedEvents.ids === undefined
       ? null
-      : Array.isArray(packedEvents.ids) && packedEvents.ids.length === rows.length && packedEvents.ids.every(text)
+      : Array.isArray(packedEvents.ids) &&
+          packedEvents.ids.length === packedEvents.rows.length &&
+          packedEvents.ids.every(text)
         ? (packedEvents.ids as string[])
         : fail()
   const { schemaVersion: _version, players: _players, events: _events, pace: packedPace, ...rest } = value
@@ -425,20 +484,22 @@ export function expandCompactReport(
     schemaVersion: 1,
     metrics: CIVUP_ANALYSIS_METRICS,
     players,
-    events: rows.map(({ head, fixed: [turn, slot], details }, index) => {
-      const sourceIndex = sourceOf(turn!)
-      return {
-        id: ids?.[index] ?? `${sourceIndex}:${index}`,
-        type: head[0],
-        turn,
-        previousTurn: turn! - 1,
-        slot,
-        sourceIndex,
-        evidence: 'snapshot-difference',
-        parserType: head[1],
-        details,
-      }
-    }),
+    events:
+      mapRows(packedEvents, 2, 2, (head, row, details, index) => {
+        const turn = row[1] as number
+        const sourceIndex = sourceOf(turn)
+        return {
+          id: ids?.[index] ?? `${sourceIndex}:${index}`,
+          type: head[0],
+          turn,
+          previousTurn: turn - 1,
+          slot: row[2],
+          sourceIndex,
+          evidence: 'snapshot-difference',
+          parserType: head[1],
+          details,
+        }
+      }) ?? fail(),
   }
   return { ...expanded, teams: buildAnalysisTeams(expanded as unknown as CivupPostgameReport) }
 }

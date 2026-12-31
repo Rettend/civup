@@ -712,19 +712,23 @@ export async function buildStoredArchiveReport(
     players,
     events: report.events
       .filter(event => bySlot.has(event.slot))
-      .map(event => ({
-        type: event.type,
-        turn: event.turn,
-        previousTurn: event.previousTurn,
-        playerId: bySlot.get(event.slot)!.playerId,
-        evidence: event.evidence,
-        details: {
-          ...publicArchiveEventDetails(event.details),
-          ...(event.type === 'cityOwnerChanged' &&
-            typeof event.details.name === 'string' &&
-            event.details.name.length <= 128 && { name: event.details.name }),
-        },
-      })),
+      .map(event => {
+        const details: Record<string, number | boolean | string> = publicArchiveEventDetails(event.details)
+        if (
+          event.type === 'cityOwnerChanged' &&
+          typeof event.details.name === 'string' &&
+          event.details.name.length <= 128
+        )
+          details.name = event.details.name
+        return {
+          type: event.type,
+          turn: event.turn,
+          previousTurn: event.previousTurn,
+          playerId: bySlot.get(event.slot)!.playerId,
+          evidence: event.evidence,
+          details,
+        }
+      }),
     goldTransfers:
       report.goldTransfers
         ?.filter(transfer => bySlot.has(transfer.from) && bySlot.has(transfer.to))

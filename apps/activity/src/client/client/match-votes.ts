@@ -49,7 +49,12 @@ export function setMatchVote(matchId: string, team: number, playerId: string | n
 const skippedMatches = () => (readPreference(SKIPPED) ?? '').split(',').filter(Boolean)
 
 /** A vote on a match, usable while the saved picks are still loading. `settled` tells whether anything is left to answer. */
-export function createMatchVote(match: PublicMatch, viewerId: string, reading: Promise<MatchVotes | null>) {
+export function createMatchVote(
+  match: PublicMatch,
+  viewerId: string,
+  reading: Promise<MatchVotes | null>,
+  showOnLoad?: () => boolean,
+) {
   const own = match.participants.find(player => player.playerId === viewerId)?.team
   const teams = [...new Set(match.participants.flatMap(player => player.team ?? []))].filter(
     team => match.gameMode !== '2v2' || team !== own,
@@ -59,6 +64,7 @@ export function createMatchVote(match: PublicMatch, viewerId: string, reading: P
   const saving = new Set<number>()
   const [picks, setPicks] = createSignal<MatchVotes['picks']>({ ...stored })
   const [failed, setFailed] = createSignal(false)
+  const [available, setAvailable] = createSignal<boolean>()
   const [closed, setClosed] = createSignal(false)
   const [skipped, setSkipped] = createSignal(skippedMatches().includes(match.id))
 
@@ -70,8 +76,12 @@ export function createMatchVote(match: PublicMatch, viewerId: string, reading: P
       }
       setPicks({ ...wanted })
       setClosed(!votes?.open)
+      setAvailable(votes != null)
     },
-    error => console.error('The votes of a match could not be read', error),
+    error => {
+      console.error('The votes of a match could not be read', error)
+      setAvailable(true)
+    },
   )
 
   async function save(team: number) {
@@ -101,6 +111,7 @@ export function createMatchVote(match: PublicMatch, viewerId: string, reading: P
     failed,
     closed,
     skipped,
+    visible: () => !skipped() && (showOnLoad ? available() && showOnLoad() : available() !== false),
     settled: () => skipped() || closed() || Object.values(picks()).every(playerId => playerId !== null),
     /** Picks a player, or takes the pick back when they already have it. */
     pick(team: number, playerId: string) {
@@ -117,8 +128,12 @@ export function createMatchVote(match: PublicMatch, viewerId: string, reading: P
 }
 export type MatchVote = ReturnType<typeof createMatchVote>
 
-/** The vote to show with a match, or null. A server not known to have votes is only asked, for the next visit. */
-export function openMatchVote(match: PublicMatch, viewerId?: string | null): MatchVote | null {
+/** On a first visit, check support before revealing any scores. */
+export function openMatchVote(
+  match: PublicMatch,
+  viewerId?: string | null,
+  hasRating?: () => boolean,
+): MatchVote | null {
   const known = supported()
   if (
     !isDesktop() ||
@@ -133,7 +148,7 @@ export function openMatchVote(match: PublicMatch, viewerId?: string | null): Mat
   )
     return null
   const reading = readMatchVotes(match.id)
-  if (known) return createMatchVote(match, viewerId, reading)
+  if (known || hasRating) return createMatchVote(match, viewerId, reading, known ? undefined : hasRating)
   void reading.catch(error => console.error('The votes of a match could not be read', error))
   return null
 }

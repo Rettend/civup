@@ -5,6 +5,7 @@ import { registerAccountRoutes } from '../../src/routes/account.ts'
 import { registerVoiceRoutes } from '../../src/routes/voice.ts'
 import { createAccountAdapter } from '../../src/services/account/adapter.ts'
 import { createAccountAuth, resolveAccountIdentity } from '../../src/services/account/auth.ts'
+import { createDiscordUser } from '../helpers/account.ts'
 import { createSqliteD1Database } from '../helpers/d1.ts'
 import { createTestDatabase, createTestKv } from '../helpers/test-env.ts'
 
@@ -33,15 +34,14 @@ async function setup() {
     DISCORD_PUBLIC_KEY: 'unused',
     DISCORD_TOKEN: 'synthetic-bot',
     DISCORD_CLIENT_SECRET: 'synthetic-client-secret',
-    ACCOUNT_AUTH_SECRET: 'synthetic-account-secret',
+    ACCOUNT_AUTH_SECRET: 'synthetic-account-secret-used-only-for-tests',
     ACCOUNT_APP_ONLY: 'false',
     ACCOUNT_PUBLIC_ORIGIN: origin,
     CIVUP_SECRET: 'synthetic-internal-secret',
   }
   const adapter = createAccountAdapter(env.DB),
-    user = await adapter.createUser({ name: 'Player' })
-  await adapter.linkAccount({ userId: user.id, provider: 'discord', providerAccountId: discordId })
-  const token = await createAccountAuth(env)!.auth.createSession(user.id)
+    user = await createDiscordUser(adapter, discordId, 'Player')
+  const token = (await createAccountAuth(env)!.auth.issueSession(user.id)).token
   const app = new Hono<Env>()
   registerAccountRoutes(app)
   registerVoiceRoutes(app)

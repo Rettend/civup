@@ -1,15 +1,19 @@
 import type { CivReplayTurnSnapshot } from '../civreplay/snapshot.ts'
+import type { ScoreWeights } from '../performance-score.ts'
 import type { CivupPostgameOptions } from '../postgame-report.ts'
 import type { CivupPostgameReport } from '../postgame-types.ts'
+import type { SpawnWeights } from '../spawn-weights.ts'
 import type { PaceSeries } from './findings.ts'
 import type { SavePaceTurn } from './saves.ts'
 import type { CivupPaceDistrict, CivupPaceSection } from './section.ts'
 import { localStartsAllowed, newestSaveTime } from '../local-saves.ts'
+import { collectRatings } from '../player-ratings.ts'
+import { playerSpawns } from '../player-spawns.ts'
 import { compactPostgameReport } from '../postgame-compact.ts'
 import { analyzePostgameReportBytes, zipGameLogs } from '../postgame-report.ts'
 import { summarizeParticipants } from '../postgame-summary.ts'
 import { startFacts } from '../start-facts.ts'
-import { hasOpeningSave } from '../start-types.ts'
+import { hasOpeningSave, hasSpawnSave } from '../start-types.ts'
 import { inferPaceMode } from './benchmarks.ts'
 import { createDistrictTracker } from './districts.ts'
 import { playerSeries } from './findings.ts'
@@ -91,6 +95,8 @@ interface LocalRecordingOptions {
   modifiedAt?: number
   unassigned?: boolean
   ignoreLogs?: boolean
+  scoreWeights?: ScoreWeights | null
+  spawnWeights?: SpawnWeights | null
 }
 
 export function analyzeLocalRecording(
@@ -102,8 +108,13 @@ export function analyzeLocalRecording(
   return analyzeRecording(name, bytes, captureNames, desktop)
 }
 
-export function analyzeRankedReport(name: string, bytes: Uint8Array) {
-  return analyzeRecording(name, bytes, undefined, 'ranked')
+export function analyzeRankedReport(
+  name: string,
+  bytes: Uint8Array,
+  weights?: ScoreWeights | null,
+  spawnWeights?: SpawnWeights | null,
+) {
+  return analyzeRecording(name, bytes, undefined, 'ranked', weights, spawnWeights)
 }
 
 function analyzeRecording(
@@ -111,30 +122,40 @@ function analyzeRecording(
   bytes: Uint8Array,
   captureNames: ReadonlySet<string> | undefined,
   desktop: LocalRecordingOptions | 'ranked' | undefined,
+  weights?: ScoreWeights | null,
+  spawnWeights?: SpawnWeights | null,
 ) {
   const local = desktop === 'ranked' ? undefined : desktop
+  const table = local?.scoreWeights ?? weights
+  const ratings = table ? collectRatings(table) : undefined
   let first: CivReplayTurnSnapshot | undefined
   const timestamps: (string | null)[] = []
   const report = analyzePostgameReportWithPace(name, bytes, {
     attemptId: 'local',
-    includeStarts: desktop === 'ranked',
+    includeStarts: false,
     captureNames,
     gameLogs: local?.ignoreLogs ? null : undefined,
     onSnapshot(snapshot) {
+      ratings?.add(snapshot)
       if (!desktop) return
-      if (local && !timestamps.length && (snapshot.gameTurn === 1 || snapshot.gameTurn === 2)) first = snapshot
+      if (!timestamps.length && (snapshot.gameTurn === 1 || snapshot.gameTurn === 2)) first = snapshot
       timestamps.push(snapshot.timestamp)
     },
   })
   if (!report.coverage.turns.length) throw Error('No readable turns')
+  ratings?.finish(report)
   if (!desktop) return { report: compactPostgameReport(report) }
   const newestSaveAt =
     local?.unassigned || report.coverage.failed.length || report.coverage.unnumberedSourceIndexes.length
       ? null
       : newestSaveTime(name, bytes, captureNames, timestamps, local?.modifiedAt)
-  if (local && first && hasOpeningSave(report) && localStartsAllowed(local.civRunning, newestSaveAt)) {
+  if (first && hasOpeningSave(report) && (!local || localStartsAllowed(local.civRunning, newestSaveAt))) {
     const starts = startFacts(first)
     if (starts?.length) report.starts = starts
+    if (hasSpawnSave(report)) {
+      const spawns = playerSpawns(first, local?.spawnWeights ?? spawnWeights)
+      if (spawns?.length) report.spawns = spawns
+    }
   }
   // The Saves page lists builds without reading the report.
   const builds = Object.fromEntries([...summarizeParticipants(report)].map(([slot, { build }]) => [slot, build]))

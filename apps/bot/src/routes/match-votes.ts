@@ -1,10 +1,10 @@
 import type { Env } from '../env.ts'
 import type { Hono } from 'hono'
-import { getSessionTokenFromRequest } from '@rttnd/gau/core'
 import { desc, eq } from 'drizzle-orm'
 import { bodyLimit } from 'hono/body-limit'
 import { createDb, matchChangeAudit, matches, matchParticipants, sessionDirectory } from '@civup/db'
 import { isTeamMode, parseGameMode, teamCount, teamSize } from '@civup/game'
+import { accountToken } from '../services/account/app-only.ts'
 import { isManualReportDraftData } from '../services/match/draft-data.ts'
 import { matchResultToken } from '../session-runtime/match-changes.ts'
 
@@ -34,7 +34,7 @@ export function registerMatchVoteRoutes(app: Hono<Env>) {
       const request = c.req.raw
       if (
         !voterId ||
-        getSessionTokenFromRequest(request).source !== 'bearer' ||
+        accountToken(request).source !== 'bearer' ||
         request.headers.has('Origin') ||
         request.headers.has('X-CivUp-Activity-Session')
       )

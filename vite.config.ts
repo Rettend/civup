@@ -18,7 +18,6 @@ const generatedFiles = [
   '**/*.generated.*',
   '**/worker-configuration.d.ts',
   'packages/civ6-mod/vendor/**',
-  'vendor/gau/**',
   'packages/db/migrations/meta/**',
   'packages/game/src/leaders.ts',
   'packages/game/src/leaders-beta.ts',

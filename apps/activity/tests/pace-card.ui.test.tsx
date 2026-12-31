@@ -202,7 +202,6 @@ test('the overlay shows each number with its difference in two columns', () => {
       leader={() => ({ name: 'Eleanor of Aquitaine (England)' })}
     />
   ))
-  expect(document.querySelectorAll('.pace-grid > li')).toHaveLength(3)
   expect(within(row('cities')).getByText('+1')).toBeTruthy()
   expect(row('gold').dataset.tone).toBeUndefined()
   expect(row('gold').textContent).toBe('18')
@@ -213,7 +212,7 @@ test.each([
   ['after upkeep', 4, '4'],
   ['below zero', -28, '-28'],
   ['unknown', undefined, '–'],
-])('gold %s keeps its place in the grid', (_, gold, shown) => {
+])('gold %s and missing numbers keep their place in the overlay pairs', (_, gold, shown) => {
   render(() => (
     <PaceCard
       compact
@@ -225,9 +224,14 @@ test.each([
     />
   ))
   expect([...document.querySelectorAll<HTMLElement>('.pace-grid > li')].map(item => item.dataset.metric)).toEqual([
-    'cities',
+    'food',
+    'production',
+    'culture',
+    'science',
     'gold',
     'faith',
+    'population',
+    'cities',
     'militaryStrength',
   ])
   expect(row('gold').textContent).toBe(shown)
