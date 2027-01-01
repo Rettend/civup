@@ -2,6 +2,8 @@
 
 CivUp runs Civilization VI lobbies, drafts and rated matches. The Discord bot handles commands, results and ratings. The Discord Activity and browser share a web client. The Windows app adds local recordings, game analysis and an in-game pace overlay. The bot and Activity run as separate Cloudflare Workers.
 
+Unofficial fan project, not affiliated with or endorsed by Firaxis Games, 2K or Take-Two Interactive. Civilization and related names, icons and artwork belong to their respective owners and are not covered by this project's license.
+
 See the [player guide](GUIDE.md), [server manual](MANUAL.md) and [autosave analyzer guide](packages/civup-analyzer/guide.md).
 
 ## Install
